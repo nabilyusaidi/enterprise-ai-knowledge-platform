@@ -26,9 +26,9 @@ A second use case (IT service management) will run on the same building blocks.
 
 Phase 0: design and setup.
 
-## Tech stack (proposed)
+## Tech stack
 
-Python, FastAPI, pytest, PostgreSQL with pgvector, Docker, GitHub Actions.
+Python 3.13, FastAPI, pytest, uv, Ruff and GitHub Actions ([decision record](docs/decisions/0001-language-and-tooling.md)). Proposed: PostgreSQL with pgvector, Docker.
 
 ## How to run
 
