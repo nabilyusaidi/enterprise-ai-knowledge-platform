@@ -1,0 +1,44 @@
+# Enterprise AI Knowledge Platform
+
+A reusable platform that connects enterprise data sources to retrieval and AI agents.
+Retrieval-augmented generation (RAG) is one capability of the platform, not the whole product.
+
+## Architecture
+
+The platform has seven layers:
+
+1. **Data sources**: the systems that hold the data, such as a SIEM or an ITSM tool.
+2. **Connectors**: read data from each source in a common way.
+3. **Ingestion**: clean, split and embed the data.
+4. **Storage**: PostgreSQL with pgvector for vectors and JSONB for records.
+5. **Retrieval**: find the passages and records that answer a question.
+6. **Agent**: plan steps, call tools, and propose actions for a person to approve.
+7. **App and API**: the interface people and other systems use.
+
+A full architecture document and diagram will follow.
+
+## First use case: security operations
+
+Wazuh alerts come in, the agent investigates them, and it writes a report that cites its sources.
+A second use case (IT service management) will run on the same building blocks.
+
+## Status
+
+Phase 0: design and setup.
+
+## Tech stack (proposed)
+
+Python, FastAPI, pytest, PostgreSQL with pgvector, Docker, GitHub Actions.
+
+## How to run
+
+To follow.
+
+## Project tracking
+
+Work is tracked on the [project board](https://github.com/users/nabilyusaidi/projects/1).
+
+## Copyright
+
+Copyright (c) 2026 Nabil Yusaidi. All rights reserved.
+The code is shared for viewing only.
