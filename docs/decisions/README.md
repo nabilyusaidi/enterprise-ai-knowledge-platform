@@ -1,0 +1,17 @@
+# Decision records
+
+Each important design or technology choice gets a short record here: what was chosen, which options were considered, and why.
+
+## How to add one
+
+1. Copy [template.md](template.md) to a new file named `NNNN-short-title.md`, using the next number.
+2. Fill in each section. Keep it short.
+3. Add it to the list below in the same pull request.
+
+A record is not edited after it is accepted. To change a decision, write a new record and set the old one's status to "Replaced by NNNN".
+
+## Records
+
+| Number | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-language-and-tooling.md) | Language and tooling | Accepted |
