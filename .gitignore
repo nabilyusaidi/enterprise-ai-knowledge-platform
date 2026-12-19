@@ -25,10 +25,18 @@ coverage.xml
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+.pypirc
+.netrc
 
 # Local data and models
 data/
 models/
+*.db
+*.sqlite
+*.log
+.ipynb_checkpoints/
 
 # Editors
 .vscode/
