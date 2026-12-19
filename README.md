@@ -32,7 +32,13 @@ Python, FastAPI, pytest, PostgreSQL with pgvector, Docker, GitHub Actions.
 
 ## How to run
 
-To follow.
+Needs [uv](https://docs.astral.sh/uv/). It installs Python 3.13 and the dependencies.
+
+```bash
+uv sync --locked                          # install the locked versions
+uv run pytest                             # run the tests
+uv run ruff check . && uv run ruff format --check .  # lint and format check
+```
 
 ## Project tracking
 

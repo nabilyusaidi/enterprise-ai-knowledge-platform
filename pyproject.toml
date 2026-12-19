@@ -1,0 +1,36 @@
+[project]
+name = "knowledge-platform"
+version = "0.1.0"
+description = "Connects enterprise data sources to retrieval and AI agents."
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.168",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 99
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "ANN", "T20", "BLE", "ASYNC", "C4", "RET", "PT", "DTZ"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18",
+    "pytest>=9",
+    "ruff>=0.17",
+]
+
+[tool.uv]
+# Skips package releases newer than this, so a hijacked release is not picked up on relock.
+exclude-newer = "7 days"
