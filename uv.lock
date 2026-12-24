@@ -196,6 +196,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -207,7 +208,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "fastapi", specifier = ">=0.168" }]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.168" },
+    { name = "pydantic", specifier = ">=2.14" },
+]
 
 [package.metadata.requires-dev]
 dev = [

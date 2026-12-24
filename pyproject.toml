@@ -5,6 +5,7 @@ description = "Connects enterprise data sources to retrieval and AI agents."
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "fastapi>=0.168",
+    "pydantic>=2.14",
 ]
 
 [build-system]
