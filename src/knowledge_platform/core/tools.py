@@ -16,7 +16,7 @@ UNKNOWN = "input"
 
 
 class AccessLabelError(Exception):
-    """A tool returned evidence that the person may not see."""
+    """A tool or a check tried to use something the person may not see."""
 
 
 class InputError(ValueError):

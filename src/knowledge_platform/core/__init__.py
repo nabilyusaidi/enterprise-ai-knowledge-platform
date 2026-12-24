@@ -22,6 +22,20 @@ from knowledge_platform.core.connector import (
 )
 from knowledge_platform.core.fields import FieldCheckError, FieldList, FieldSpec, FieldType
 from knowledge_platform.core.items import Document, FieldValue, Record, SourceRef
+from knowledge_platform.core.pack import (
+    Check,
+    CheckError,
+    Checklist,
+    CheckPlan,
+    MappingError,
+    Pack,
+    PackRegistry,
+    PackSettingsError,
+    PackSource,
+    RecordCount,
+    UnknownPartError,
+    Verdict,
+)
 from knowledge_platform.core.retrieval import (
     Citation,
     DocumentQuery,
@@ -56,6 +70,10 @@ __all__ = [
     "ActionStateError",
     "ActionStatus",
     "ApprovalMode",
+    "Check",
+    "CheckError",
+    "CheckPlan",
+    "Checklist",
     "CheckpointStore",
     "Citation",
     "Connector",
@@ -72,9 +90,15 @@ __all__ = [
     "Filter",
     "FilterOperator",
     "InputError",
+    "MappingError",
+    "Pack",
+    "PackRegistry",
+    "PackSettingsError",
+    "PackSource",
     "PassageEvidence",
     "RawItem",
     "Record",
+    "RecordCount",
     "RecordEvidence",
     "RecordQuery",
     "RetrievalError",
@@ -85,5 +109,7 @@ __all__ = [
     "Tool",
     "ToolContext",
     "ToolResult",
+    "UnknownPartError",
+    "Verdict",
     "check_filters",
 ]
