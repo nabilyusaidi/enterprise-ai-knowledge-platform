@@ -43,7 +43,7 @@ Two ways in:
 | # | Layer | Takes in | Gives out | Stops at |
 | --- | --- | --- | --- | --- |
 | 1 | Data sources | (outside the platform) | Their own data, through their own APIs | Not our code. Wazuh, the ITSM system, runbook files. |
-| 2 | Connectors | A source's API | Raw items, each tagged with its source id and the source instance it came from | Talking to the source. It logs in, pulls new and changed items, remembers where it stopped, and retries on timeouts. It also carries out approved actions that write to the source (for example creating a ticket). It does not change what an item means. |
+| 2 | Connectors | A source's API | Raw items, each tagged with its source id and the source instance it came from | Talking to the source. It logs in, pulls new and changed items, reports deleted ones, remembers where it stopped, and retries on timeouts. It also carries out approved actions that write to the source (for example creating a ticket). It does not change what an item means. |
 | 3 | Ingestion | Items in the common shape | Records and chunks, ready to store | Preparing. It skips duplicates, splits documents into chunks and creates embeddings. |
 | 4 | Storage | Records, chunks, approvals, jobs | The same, on request | Keeping data. It holds no logic about what the data means. |
 | 5 | Retrieval | Filters and search text | Ranked pieces of evidence, each with its source id | Finding evidence. It never writes an answer. |
@@ -94,7 +94,7 @@ Every source fits one or both of two shapes:
 
 Every record and chunk also carries an access label from the start (proposed), even while there is only one group of users. Retrieval filters on it. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search.
 
-Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. Each unit of work is written in one transaction.
+Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction.
 
 ## How a question is answered
 
