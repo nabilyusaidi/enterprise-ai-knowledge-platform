@@ -46,7 +46,7 @@ Two ways in:
 | 2 | Connectors | A source's API | Raw items, each tagged with its source id and the source instance it came from | Talking to the source. It logs in, pulls new and changed items, reports deleted ones, remembers where it stopped, and retries on timeouts. It also carries out approved actions that write to the source (for example creating a ticket). It does not change what an item means. |
 | 3 | Ingestion | Items in the common shape | Records and chunks, ready to store | Preparing. It skips duplicates, splits documents into chunks and creates embeddings. |
 | 4 | Storage | Records, chunks, approvals, jobs | The same, on request | Keeping data. It holds no logic about what the data means. |
-| 5 | Retrieval | Filters and search text | Ranked pieces of evidence, each with its source id | Finding evidence. It never writes an answer. |
+| 5 | Retrieval | Filters and search text | Ranked pieces of evidence, each with its source id, or a count of matching records | Finding evidence. It never writes an answer. |
 | 6 | AI agent | A question or an alert | Drafts and proposed actions, waiting for a person | Proposing. It never makes anything final. |
 | 7 | App and API | Questions, investigation requests, approvals | Answers, reports and the approval queue | Showing and collecting. It does no searching and calls no model. |
 
@@ -104,7 +104,8 @@ Person types a question                                  (layer 7)
        fields come from the pack: IP, rule, machine, time range, category ...
        plus free search text
   -> the person sees the filters and can edit them       (layer 7)
-  -> exact filter + keyword search + search by meaning   (layer 5)
+  -> records: exact filter                               (layer 5)
+     documents: keyword search + search by meaning
   -> results merged, permissions applied, top-k kept     (layer 5)
   -> the model writes the answer from the numbered evidence only,
      citing each piece by id, or says nothing was found  (layer 6)
