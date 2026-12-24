@@ -2,7 +2,7 @@
 name = "knowledge-platform"
 version = "0.1.0"
 description = "Connects enterprise data sources to retrieval and AI agents."
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "fastapi>=0.168",
 ]
@@ -16,7 +16,7 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 99
-target-version = "py313"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "ANN", "T20", "BLE", "ASYNC", "C4", "RET", "PT", "DTZ"]
