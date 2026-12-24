@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Rejects a commit whose first line is not "type(scope): subject".
+# Keep both lists the same as the tables in .github/CONTRIBUTING.md.
+set -euo pipefail
+
+TYPES="feat|fix|refactor|docs|test|chore|perf|ci"
+SCOPES="core|connectors|embedding|storage|ingestion|retrieval|agent|packs|api|worker"
+SCOPES="$SCOPES|decisions|design|deps|repo"
+MAX_LENGTH=72
+
+GIT_MERGE='^Merge (branch|branches|remote-tracking branch|remote-tracking branches|tag|commit|pull request) '
+GIT_REVERT='^(Revert|Reapply) "'
+
+# The first line that is neither blank nor a git comment, without trailing spaces.
+subject=$(awk '!/^#/ && NF { sub(/[[:space:]]+$/, ""); print; exit }' "$1")
+
+# Git writes these messages itself.
+if [[ "$subject" =~ $GIT_MERGE || "$subject" =~ $GIT_REVERT ]]; then
+  exit 0
+fi
+
+if [[ ! "$subject" =~ ^($TYPES)\(($SCOPES)\):\ [^[:space:]] ]]; then
+  cat >&2 <<MESSAGE
+Commit rejected: the first line must look like "type(scope): subject".
+  Yours:   $subject
+  Example: feat(retrieval): add keyword search
+  Types:   ${TYPES//|/, }
+  Scopes:  ${SCOPES//|/, }
+See .github/CONTRIBUTING.md.
+MESSAGE
+  exit 1
+fi
+
+if (( ${#subject} > MAX_LENGTH )); then
+  echo "Commit rejected: the first line has ${#subject} characters, use at most $MAX_LENGTH." >&2
+  exit 1
+fi
