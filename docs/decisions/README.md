@@ -16,3 +16,4 @@ A record is not edited after it is accepted. To change a decision, write a new r
 | --- | --- | --- |
 | [0001](0001-language-and-tooling.md) | Language and tooling | Accepted |
 | [0002](0002-modular-monolith.md) | Modular monolith with a separate worker process | Accepted |
+| [0003](0003-engine-and-packs.md) | One engine with use-case packs, and a person approves AI work | Accepted |

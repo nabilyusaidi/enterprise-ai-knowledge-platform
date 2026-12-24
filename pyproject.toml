@@ -27,6 +27,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "ANN", "T20", "BLE", "
 [dependency-groups]
 dev = [
     "httpx2>=2.18",
+    "import-linter>=2.17",
     "pytest>=9",
     "ruff>=0.17",
 ]
@@ -34,3 +35,82 @@ dev = [
 [tool.uv]
 # Skips package releases newer than this, so a hijacked release is not picked up on relock.
 exclude-newer = "7 days"
+
+[tool.importlinter]
+root_package = "knowledge_platform"
+
+# Layer order from docs/architecture.md: a package may import only packages on lower rows.
+[[tool.importlinter.contracts]]
+name = "Layers depend in one direction"
+type = "layers"
+containers = ["knowledge_platform"]
+exhaustive = true
+layers = [
+    "api | worker",
+    "packs",
+    "agent",
+    "retrieval | ingestion",
+    "storage | connectors | embedding",
+    "core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Packs never import each other"
+type = "independence"
+modules = ["knowledge_platform.packs.*"]
+
+[[tool.importlinter.contracts]]
+name = "Other packages import core only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.connectors", "knowledge_platform.embedding", "knowledge_platform.storage", "knowledge_platform.ingestion", "knowledge_platform.retrieval", "knowledge_platform.agent", "knowledge_platform.packs", "knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.core.*"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Other packages import connectors only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.core", "knowledge_platform.embedding", "knowledge_platform.storage", "knowledge_platform.ingestion", "knowledge_platform.retrieval", "knowledge_platform.agent", "knowledge_platform.packs", "knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.connectors.*"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Other packages import embedding only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.core", "knowledge_platform.connectors", "knowledge_platform.storage", "knowledge_platform.ingestion", "knowledge_platform.retrieval", "knowledge_platform.agent", "knowledge_platform.packs", "knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.embedding.*"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Other packages import storage only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.core", "knowledge_platform.connectors", "knowledge_platform.embedding", "knowledge_platform.ingestion", "knowledge_platform.retrieval", "knowledge_platform.agent", "knowledge_platform.packs", "knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.storage.*"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Other packages import ingestion only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.core", "knowledge_platform.connectors", "knowledge_platform.embedding", "knowledge_platform.storage", "knowledge_platform.retrieval", "knowledge_platform.agent", "knowledge_platform.packs", "knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.ingestion.*"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Other packages import retrieval only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.core", "knowledge_platform.connectors", "knowledge_platform.embedding", "knowledge_platform.storage", "knowledge_platform.ingestion", "knowledge_platform.agent", "knowledge_platform.packs", "knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.retrieval.*"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Other packages import agent only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.core", "knowledge_platform.connectors", "knowledge_platform.embedding", "knowledge_platform.storage", "knowledge_platform.ingestion", "knowledge_platform.retrieval", "knowledge_platform.packs", "knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.agent.*"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Entry points import a pack only through its top-level package"
+type = "forbidden"
+source_modules = ["knowledge_platform.api", "knowledge_platform.worker"]
+forbidden_modules = ["knowledge_platform.packs.*.*"]
+allow_indirect_imports = true
