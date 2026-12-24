@@ -151,3 +151,50 @@ A `Filter` has a field, an operator and a value. `check_filters` compares filter
 | `contains` | `text_list` | One text |
 
 Filters on `datetime` fields compare moments in time, not text: `11:00+08:00` equals `03:00Z`.
+
+## Tools and actions
+
+The model can use two things. A **tool** only reads, so it runs straight away. An **action** changes something outside the platform, so a person is always involved.
+
+### Tools
+
+A `Tool` has a name, a description, an input type and a function to run.
+
+- **The input is checked first.** `tool.call(arguments, context)` raises `InputError` before the function sees wrong input. Unknown fields are an error too. The message names only declared fields and leaves out the values, so it is safe to log and to send back to the model.
+- **The platform supplies the `ToolContext`**: the access labels of the person and the retriever. The model cannot see or change it.
+- **The evidence is checked afterwards.** If a tool returns evidence with a label the person does not have, the call raises `AccessLabelError`.
+- **A `ToolResult` has a summary and the evidence behind it**, so the answer can cite its sources. Both are data, never instructions: source text can be written by an attacker. The summary must not quote source text, because it reads as written by the platform.
+
+### Actions
+
+An `ActionSpec` describes an action a pack offers: its name, its input type and how it is approved.
+
+| Approval mode | What happens |
+| --- | --- |
+| `approve_before` (default) | Nothing runs until a person approves |
+| `review_after` | It runs, then a person confirms or corrects it |
+
+`review_after` is allowed only when the pack also states that the action `only_edits_a_record` and is `easy_to_undo`. There is no risk level: a low, medium or high score would be a second, less clear rule for the same question.
+
+`spec.propose(...)` checks the arguments and returns an `ActionCase`: one proposed action, the system it will change, the reason and evidence for it, and a log of every step. Without evidence there is no proposal. The platform supplies the case id and the target. They never come from the model.
+
+| Status | Allowed next steps |
+| --- | --- |
+| `waiting_for_approval` | Approve or correct (`ready`), reject (`rejected`) |
+| `ready` | Done (`finished`, or `waiting_for_review` when no person has decided yet), failed (stays `ready` for a retry), reject (`rejected`, which stops it) |
+| `waiting_for_review` | Approve (`finished`), correct (`ready`, so it runs again) |
+| `finished`, `rejected` | None |
+
+- **An impossible step raises `ActionStateError`**, for example running a rejected action, a time earlier than the step before, or a correction that changes nothing.
+- **An action that already ran is corrected, not rejected.** The receipt in the log holds the old values, and correcting it back to them undoes it.
+- **The log is the record.** Each entry has the event, the time, the person who decided, and the arguments when they were set or changed. The status is worked out from the log, so the two cannot disagree. A stored case with an impossible history is rejected when it is loaded.
+- **What was approved is what runs.** Arguments cannot be changed after approval. Arguments with invisible characters, or values that would change when stored, are rejected with `InputError`. Passwords and other secrets never go in arguments.
+- **The case carries the access labels of its evidence.** A person needs all of them to see it.
+- **`case.command()` gives the connector its command.** A retry keeps the same key, so the connector can tell it has already run. A correction gets a new key, because it is a new change.
+- **The approval mode is saved with the case.** Changing the pack later does not change actions already proposed.
+
+Left for later phases:
+
+- **Storage** keeps `case_id` unique, and refuses a decision made on an outdated case, so two people cannot decide the same case differently. The worker claims a case before running it.
+- **The app** takes `person` from the login and checks that they may approve. A case is never loaded from what a browser sends.
+- **The worker** limits how often it retries, and stops at once on a `ConnectorError`. A person can then reject the case to close it.
