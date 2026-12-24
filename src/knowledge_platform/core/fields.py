@@ -4,20 +4,23 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from ipaddress import ip_address
 from types import MappingProxyType
-from typing import Self
+from typing import Annotated, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, Strict, model_validator
 
 from knowledge_platform.core.base import ReadOnlyModel
 from knowledge_platform.core.items import FieldValue, RequiredText
 
 _ISO_DATETIME = re.compile(
-    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})", re.ASCII
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:[0-5]\d)", re.ASCII
 )
+
+
+type FieldName = Annotated[str, Strict(), Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=63)]
 
 
 class FieldType(StrEnum):
@@ -40,7 +43,7 @@ class FieldCheckError(ValueError):
 
 
 class FieldSpec(ReadOnlyModel):
-    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$", max_length=63)
+    name: FieldName
     type: FieldType
     description: RequiredText
     filterable: bool = False
@@ -71,18 +74,22 @@ class FieldList(ReadOnlyModel):
         for name, value in fields.items():
             if name not in types:
                 problems[name] = "not in the field list"
-            elif not _CHECKS[types[name]](value):
+            elif not fits_type(value, types[name]):
                 problems[name] = f"expected {types[name]}"
         if problems:
             raise FieldCheckError(problems)
+
+
+def fits_type(value: FieldValue, field_type: FieldType) -> bool:
+    return _CHECKS[field_type](value)
 
 
 def _is_datetime(value: FieldValue) -> bool:
     if not isinstance(value, str) or not _ISO_DATETIME.fullmatch(value):
         return False
     try:
-        datetime.fromisoformat(value)
-    except ValueError:
+        datetime.fromisoformat(value).astimezone(UTC)
+    except ValueError, OverflowError:
         return False
     return True
 

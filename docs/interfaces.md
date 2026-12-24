@@ -113,3 +113,41 @@ Failures:
 - A failure is never returned as an empty page, because that would look like "nothing new".
 
 Every call to a source has a timeout, set inside the connector.
+
+## Retrieval
+
+Retrieval finds evidence and never writes answers. There are three ways to ask:
+
+| Method | Takes | Gives back |
+| --- | --- | --- |
+| `search_records` | `RecordQuery`: exact filters and a time range, over one source | Records, newest first, or oldest first with `oldest_first` |
+| `count_records` | The same `RecordQuery` | How many match, ignoring the limit |
+| `search_documents` | `DocumentQuery`: search text | Passages of documents, best match first |
+
+Records are found by exact filters only. Documents are found by keyword and by meaning. A question that needs both runs both searches.
+
+Rules:
+
+- **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted.
+- **Every result has a `citation`**: the `ref` of the record, or the `ref` of the document and the number of the passage.
+- **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
+- **A failed search raises `RetrievalError`.** An empty result always means that nothing was found. The message never contains search text or database details.
+- **The time range includes `occurred_from` and stops before `occurred_before`**, so two ranges side by side never count an item twice.
+- **`kinds` narrows the search** to any of the kinds listed, for example `runbook`. Left empty, it means all kinds.
+- **A record must match every filter.** A record without the field does not match.
+- **`score` only compares results of the same search.** It is not a percentage.
+
+A record query names one `source`, because field names belong to the pack for that source.
+
+### Filters
+
+A `Filter` has a field, an operator and a value. `check_filters` compares filters with the pack's field list and raises `FieldCheckError`, which names every wrong field at once. The search form uses it to show errors next to the fields, and the retriever uses it again before searching. A filter that is not well formed, such as an unknown operator, is rejected earlier with a `ValidationError`.
+
+| Operator | Works on | Value |
+| --- | --- | --- |
+| `equals` | Every type except `text_list` | One value |
+| `any_of` | `text`, `ip` | A list with at least one value |
+| `at_least`, `at_most` | `integer`, `number`, `datetime` | One value |
+| `contains` | `text_list` | One text |
+
+Filters on `datetime` fields compare moments in time, not text: `11:00+08:00` equals `03:00Z`.
