@@ -220,9 +220,10 @@ class ActionCase(ReadOnlyModel):
 
 
 class ActionSpec(ReadOnlyModel):
-    """An action a pack offers. The connector carries it out."""
+    """An action a pack offers. The connector of its `source` carries it out."""
 
     name: FieldName
+    source: RequiredText
     description: RequiredText
     input_type: type[BaseModel]
     approval: ApprovalMode = ApprovalMode.APPROVE_BEFORE
@@ -255,21 +256,20 @@ class ActionSpec(ReadOnlyModel):
         self,
         *,
         case_id: str,
-        source: str,
         instance: str,
         arguments: Mapping[str, object],
         reason: str,
         evidence: tuple[Evidence, ...],
         at: datetime,
     ) -> ActionCase:
-        """Start a case. `case_id` must be unique, and `source` and `instance` are the target.
+        """Start a case. `case_id` must be unique, and `instance` is the one to change.
 
-        The platform supplies all three. They never come from the model.
+        The platform supplies both. They never come from the model.
         """
         checked = self.check(arguments)
         return ActionCase(
             case_id=case_id,
-            source=source,
+            source=self.source,
             instance=instance,
             action=self.name,
             approval=self.approval,

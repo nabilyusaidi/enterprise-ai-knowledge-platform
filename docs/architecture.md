@@ -67,7 +67,7 @@ Each layer is mostly engine, with a small part supplied by the pack.
 
 The mapping belongs to the pack because it is specific to a source. The connector changes when the source's API changes; the mapping changes when the source's fields or the common shape change. They are separate steps in the same pack.
 
-**How the engine gets a pack's parts:** the pack contract lives in `core`. Each pack provides one object that follows it: its connector, mapping, field list, checklists, prompts, tools and actions. At startup the entry points (API and worker) read which packs are enabled from configuration, load them, and hand them to the engine. The rest of the engine works only with the contract, so it never imports a pack. The entry points are the one exception.
+**How the engine gets a pack's parts:** the pack contract lives in `core`. Each pack provides one object that follows it: its connectors, a mapping and a field list for each source, checklists, prompts, tools and actions. At startup the entry points (API and worker) read which packs are enabled from configuration, load them, and hand them to the engine. The rest of the engine works only with the contract, so it never imports a pack. The entry points are the one exception.
 
 **How the runner records where a connector stopped:** `connectors` may not import `storage` (they sit on the same row of the [import rules](#code-layout-and-import-rules)). The runner therefore uses a small store interface defined in `core`, and the worker hands it a storage-backed one at startup.
 
@@ -77,7 +77,7 @@ The mapping belongs to the pack because it is specific to a source. The connecto
 
 ## Records and documents
 
-The exact fields and rules are in [interfaces.md](interfaces.md).
+The exact fields and rules are in [interfaces.md](interfaces.md), together with the other contracts.
 
 Every source fits one or both of two shapes:
 
@@ -239,5 +239,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
+| How a check gets settings that are not logins, such as the address ranges of our own network | During the Wazuh pack |
 | How a pack's filterable fields become indexes (migrations per pack, or indexes created from the field list) | During storage work |
 | How logins work | During app and API work |

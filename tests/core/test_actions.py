@@ -41,10 +41,11 @@ class CategoryInput(BaseModel):
 
 
 CREATE_TICKET = ActionSpec(
-    name="create_ticket", description="Opens a ticket", input_type=TicketInput
+    name="create_ticket", source="tickets", description="Opens a ticket", input_type=TicketInput
 )
 SET_CATEGORY = ActionSpec(
     name="set_category",
+    source="tickets",
     description="Sets a ticket's category",
     input_type=CategoryInput,
     approval=ApprovalMode.REVIEW_AFTER,
@@ -56,7 +57,6 @@ SET_CATEGORY = ActionSpec(
 def ticket_case() -> ActionCase:
     return CREATE_TICKET.propose(
         case_id="case-1",
-        source="tickets",
         instance="lab",
         arguments={"subject": "SSH attack"},
         reason="Login succeeded after failures",
@@ -68,7 +68,6 @@ def ticket_case() -> ActionCase:
 def category_case() -> ActionCase:
     return SET_CATEGORY.propose(
         case_id="case-2",
-        source="tickets",
         instance="lab",
         arguments={"category": "network"},
         reason="Mentions VPN",
@@ -90,6 +89,7 @@ def test_review_after_needs_a_small_change_that_is_easy_to_undo(
     with pytest.raises(ValidationError, match="review_after"):
         ActionSpec(
             name="block_ip",
+            source="firewall",
             description="Blocks an address",
             input_type=TicketInput,
             approval=ApprovalMode.REVIEW_AFTER,
@@ -206,7 +206,6 @@ def test_wrong_arguments_are_rejected(arguments: dict[str, object]) -> None:
     with pytest.raises(InputError):
         CREATE_TICKET.propose(
             case_id="case-1",
-            source="tickets",
             instance="lab",
             arguments=arguments,
             reason="r",
@@ -228,7 +227,6 @@ def test_proposal_needs_evidence() -> None:
     with pytest.raises(ValidationError, match="citations"):
         CREATE_TICKET.propose(
             case_id="case-1",
-            source="tickets",
             instance="lab",
             arguments={"subject": "x"},
             reason="r",
@@ -263,7 +261,6 @@ def test_case_survives_a_json_round_trip() -> None:
 def test_approved_arguments_cannot_be_changed() -> None:
     case = CREATE_TICKET.propose(
         case_id="case-1",
-        source="tickets",
         instance="lab",
         arguments={"subject": "x", "tags": ["a"]},
         reason="r",
@@ -324,7 +321,9 @@ class UnusualInput(BaseModel):
     ticket_id: str = Field(default="", alias="ticketId")
 
 
-UNUSUAL = ActionSpec(name="unusual", description="Odd types", input_type=UnusualInput)
+UNUSUAL = ActionSpec(
+    name="unusual", source="tickets", description="Odd types", input_type=UnusualInput
+)
 
 
 @pytest.mark.parametrize(
@@ -349,6 +348,7 @@ def test_small_change_facts_must_be_true_or_false() -> None:
         ActionSpec.model_validate(
             {
                 "name": "x",
+                "source": "tickets",
                 "description": "x",
                 "input_type": TicketInput,
                 "only_edits_a_record": True,

@@ -167,7 +167,7 @@ A `Tool` has a name, a description, an input type and a function to run.
 
 ### Actions
 
-An `ActionSpec` describes an action a pack offers: its name, its input type and how it is approved.
+An `ActionSpec` describes an action a pack offers: its name, the source it changes, its input type and how it is approved.
 
 | Approval mode | What happens |
 | --- | --- |
@@ -176,7 +176,7 @@ An `ActionSpec` describes an action a pack offers: its name, its input type and 
 
 `review_after` is allowed only when the pack also states that the action `only_edits_a_record` and is `easy_to_undo`. There is no risk level: a low, medium or high score would be a second, less clear rule for the same question.
 
-`spec.propose(...)` checks the arguments and returns an `ActionCase`: one proposed action, the system it will change, the reason and evidence for it, and a log of every step. Without evidence there is no proposal. The platform supplies the case id and the target. They never come from the model.
+`spec.propose(...)` checks the arguments and returns an `ActionCase`: one proposed action, the system it will change, the reason and evidence for it, and a log of every step. Without evidence there is no proposal. The spec names the source to change. The platform supplies the case id and the instance. Neither comes from the model.
 
 | Status | Allowed next steps |
 | --- | --- |
@@ -198,3 +198,50 @@ Left for later phases:
 - **Storage** keeps `case_id` unique, and refuses a decision made on an outdated case, so two people cannot decide the same case differently. The worker claims a case before running it.
 - **The app** takes `person` from the login and checks that they may approve. A case is never loaded from what a browser sends.
 - **The worker** limits how often it retries, and stops at once on a `ConnectorError`. A person can then reject the case to close it.
+
+## Packs
+
+A pack is one `Pack` object with everything a use case supplies. The engine works with that object and never imports the pack.
+
+| Part | What it is |
+| --- | --- |
+| `name`, `description` | What the pack is called and what it is for |
+| `sources` | One `PackSource` per source: its name, whether it gives records or documents, its mapping and its field list |
+| `checklists` | How to investigate one kind of record |
+| `question_instructions` | What the model is told when it answers a typed question |
+| `tools`, `actions` | What the AI agent may use, see [Tools and actions](#tools-and-actions) |
+| `connect` | Creates the connectors from settings |
+
+A pack can have several sources. A security pack, for example, has alerts, runbooks and an asset list, each with its own mapping and fields.
+
+### Loading
+
+- Each pack is a subpackage of `knowledge_platform.packs` and offers its object under the name `PACK`.
+- The entry points (API and worker) read the names of the enabled packs from configuration, import them, and build one `PackRegistry`. The engine gets the registry and looks parts up in it: `source(name)`, `action(name)` and `checklist(record)`. A part that no enabled pack has raises `UnknownPartError`.
+- **Packs may not clash.** Two enabled packs cannot share a pack name, a source, a tool name or an action name, and a tool and an action cannot have the same name. The registry rejects them at startup. It also needs at least one pack.
+- **Only the worker calls `pack.connectors(settings)`**, so the API process never holds the login details of a source. The worker passes each pack its own settings only. A missing or wrong setting raises `PackSettingsError`, which leaves out the values.
+
+### Mapping
+
+`source.map(raw)` runs the pack's mapping on one item and checks the result:
+
+- The result must be the declared type, a record or a document.
+- The fields of a record must match the field list.
+- The `ref` must be unchanged, so a citation always leads to the real item.
+- Every failure, including a crash in the mapping, is a `MappingError` with the item's `ref` and without its content. The runner reports the item and goes on with the rest.
+
+### Checklists
+
+A `Checklist` applies to one kind of record from one source. It has checks, at least two possible verdicts, and instructions for the model.
+
+A `Check` has a question and a planner: a function that takes the record and the access labels, and returns a `CheckPlan`.
+
+| `CheckPlan` part | Example |
+| --- | --- |
+| `facts`: read from the record itself, without a search | "The address is inside our network" |
+| `searches`: a `RecordQuery`, a `RecordCount` or a `DocumentQuery` | Alerts from the same address in the last 30 days |
+
+- **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The report says the check did not apply. It is never left out without a word.
+- **A check cannot widen access.** `check.plan(record, access_labels)` raises `AccessLabelError` when the record or a search has a label that was not given.
+- **A check that fails raises `CheckError`** with the name of the check. The report says so, and the other checks still run.
+- **Facts are data, never instructions**, because they can quote the source.
