@@ -20,7 +20,7 @@ Every source is mapped to one or both of two shapes. A **record** has fixed fiel
 
 Rules:
 
-- **All three parts of `ref` are required.** An id is unique only within the instance that issued it. Two Wazuh servers can both issue the same id.
+- **All three parts of `ref` are required.** An id is unique only within the instance that issued it. Two Wazuh servers can both issue the same id. Within an instance the id must be unique across all kinds, so a source that numbers tickets and articles separately needs a prefix, such as `article:42`.
 - **`access_label` has no default.** An item without one is rejected, so a forgotten label cannot expose data. A label is lower case letters, digits, `_` and `-`, and starts with a letter, so two labels cannot look the same and differ.
 - **Times are `datetime` objects with a time zone**, and are converted to UTC. The mapping parses the source's own time format. A time without a zone is rejected, because guessing the zone would put alerts in the wrong order.
 - **Items are read-only.** To change one, use `item.model_copy(update={...})`. It returns a new item and checks it again.
@@ -76,3 +76,40 @@ record = Record(
 )
 field_list.check(record.fields)
 ```
+
+## Connectors
+
+A connector talks to one instance of one source. It reads changes, and may also carry out approved actions there. It does not change what an item means: that is the mapping's job.
+
+| Type | What it is |
+| --- | --- |
+| `Connector` | What every connector provides: `source`, `instance` and `fetch(cursor)` |
+| `FetchPage` | One page of changes: `items`, `deleted`, `cursor` and `has_more` |
+| `RawItem` | One item as the source sent it: its `ref` and its `payload` |
+| `ActionConnector` | A connector that also has `perform(command)` |
+| `ActionCommand`, `ActionReceipt` | An approved action to carry out, and the item it created or changed |
+| `CheckpointStore` | Remembers where each connector stopped, per source and instance |
+
+Reading:
+
+- **The cursor belongs to the connector.** It is text that only the connector understands, such as a time or a page number. `None` means start from the beginning.
+- **Save the cursor only after the page is stored.** After a crash the same page is read again. Items are then seen twice, which the duplicate check handles, and none are lost.
+- **Deleted items are listed in `deleted`.** A source that cannot report deletions leaves it empty.
+- **A page comes from one source instance**, and an item cannot be both changed and deleted in it. The runner checks that it is the connector's own instance, and that the cursor moves when `has_more` is true.
+- **A payload is read-only at every level**: lists arrive as tuples. It may still hold characters or numbers that the database refuses, so the mapping cleans them before anything is stored.
+- **Permissions stay in the payload.** When the source says who may see an item, the connector includes that, and the mapping turns it into an access label.
+- **Login details are given to the connector when it is created.** They never appear in a page or an error message.
+
+Acting:
+
+- **Every command has a unique key and names its target** (`source` and `instance`). The connector looks for the key in the source before acting, so a retry never creates the same ticket twice.
+- **The receipt says which item was created or changed.** When the action edited an item, `previous` holds the old values, so a person can restore them.
+- **Not every connector can act.** `isinstance(connector, ActionConnector)` tells which have a `perform` method. It does not check the method's arguments.
+
+Failures:
+
+- `TemporaryConnectorError`: a timeout, a rate limit or a fault in the source. The runner tries again later, after `retry_after` seconds when the source gave a wait.
+- `ConnectorError`: a retry will not help, for example a rejected login. The runner stops and reports it.
+- A failure is never returned as an empty page, because that would look like "nothing new".
+
+Every call to a source has a timeout, set inside the connector.
