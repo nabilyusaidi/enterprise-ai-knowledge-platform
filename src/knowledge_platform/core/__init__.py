@@ -1,5 +1,14 @@
 """Shared types and contracts: record and document shapes, connector and pack contracts."""
 
+from knowledge_platform.core.actions import (
+    ActionCase,
+    ActionEvent,
+    ActionLogEntry,
+    ActionSpec,
+    ActionStateError,
+    ActionStatus,
+    ApprovalMode,
+)
 from knowledge_platform.core.connector import (
     ActionCommand,
     ActionConnector,
@@ -27,11 +36,26 @@ from knowledge_platform.core.retrieval import (
     SearchResults,
     check_filters,
 )
+from knowledge_platform.core.tools import (
+    AccessLabelError,
+    InputError,
+    Tool,
+    ToolContext,
+    ToolResult,
+)
 
 __all__ = [
+    "AccessLabelError",
+    "ActionCase",
     "ActionCommand",
     "ActionConnector",
+    "ActionEvent",
+    "ActionLogEntry",
     "ActionReceipt",
+    "ActionSpec",
+    "ActionStateError",
+    "ActionStatus",
+    "ApprovalMode",
     "CheckpointStore",
     "Citation",
     "Connector",
@@ -47,6 +71,7 @@ __all__ = [
     "FieldValue",
     "Filter",
     "FilterOperator",
+    "InputError",
     "PassageEvidence",
     "RawItem",
     "Record",
@@ -57,5 +82,8 @@ __all__ = [
     "SearchResults",
     "SourceRef",
     "TemporaryConnectorError",
+    "Tool",
+    "ToolContext",
+    "ToolResult",
     "check_filters",
 ]
