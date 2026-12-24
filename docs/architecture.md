@@ -77,6 +77,8 @@ The mapping belongs to the pack because it is specific to a source. The connecto
 
 ## Records and documents
 
+The exact fields and rules are in [interfaces.md](interfaces.md).
+
 Every source fits one or both of two shapes:
 
 | Source | Records | Documents |
@@ -115,7 +117,7 @@ The same embedding model is used for chunks at ingestion and for search text at 
 
 ## How an alert is investigated
 
-The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist (field names from Wazuh's documented alert format, to be checked against real alerts in Phase 1):
+The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist (field names from the Wazuh 4 alert format, to be checked against real alerts in Phase 1; Wazuh 5 uses different names, and the pack's mapping translates either to its own):
 
 | # | Check | Question | Fields used | Kind of search |
 | --- | --- | --- | --- | --- |
@@ -228,6 +230,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 
 | Item | Decided when |
 | --- | --- |
+| Which Wazuh version to run: 4.14 or 5.0, which has a different event format | Phase 1 |
 | Which local embedding model | During ingestion work |
 | Batch or near-real-time ingestion | During ingestion work |
 | Agent framework or our own tool loop | During AI agent work |
