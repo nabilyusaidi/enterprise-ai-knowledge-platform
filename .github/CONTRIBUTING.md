@@ -55,3 +55,10 @@ Commit messages that git writes itself, for merges and reverts, are allowed. The
 ## Pull requests
 
 GitHub fills in the [template](pull_request_template.md) when you open a pull request. Complete every section and go through the self-review list before you merge.
+
+## Secret scan
+
+CI scans the full history for passwords and keys with [gitleaks](https://github.com/gitleaks/gitleaks), on every pull request into `main` and on `main` itself. If it finds something:
+
+- **Real secret:** cancel or replace it at its source first. Removing the line is not enough, because the secret stays in the git history. Then remove the commit from the branch. If it is already on `main`, add its fingerprint to `.gitleaksignore` once the secret no longer works.
+- **False alarm:** add the fingerprint from the scan output to `.gitleaksignore` in the root folder, and say in the pull request why it is safe. Comments such as `gitleaks:allow` have no effect.
