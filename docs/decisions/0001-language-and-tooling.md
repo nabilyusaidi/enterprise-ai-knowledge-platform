@@ -1,6 +1,6 @@
 # 0001: Language and tooling
 
-- **Status:** Accepted
+- **Status:** Accepted. The Python version is replaced by [0004](0004-python-3-14.md)
 - **Date:** 2026-12-19
 
 ## Context

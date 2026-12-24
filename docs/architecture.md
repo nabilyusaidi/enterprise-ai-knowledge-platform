@@ -207,7 +207,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 
 **Decided:**
 
-- Python 3.13, FastAPI, pytest, uv, Ruff, GitHub Actions ([0001](decisions/0001-language-and-tooling.md))
+- Python 3.14 ([0004](decisions/0004-python-3-14.md)); FastAPI, pytest, uv, Ruff, GitHub Actions ([0001](decisions/0001-language-and-tooling.md))
 - Modular monolith with an API process and a worker process ([0002](decisions/0002-modular-monolith.md))
 - PostgreSQL for storage and the job table, run with Docker Compose ([0002](decisions/0002-modular-monolith.md))
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))

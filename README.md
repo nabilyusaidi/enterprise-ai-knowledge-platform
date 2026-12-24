@@ -28,11 +28,11 @@ Phase 0: design and setup.
 
 ## Tech stack
 
-Python 3.13, FastAPI, pytest, uv, Ruff and GitHub Actions ([decision record](docs/decisions/0001-language-and-tooling.md)). PostgreSQL and Docker Compose ([decision record](docs/decisions/0002-modular-monolith.md)). Proposed: pgvector.
+Python 3.14, FastAPI, pytest, uv, Ruff and GitHub Actions (decision records [0001](docs/decisions/0001-language-and-tooling.md) and [0004](docs/decisions/0004-python-3-14.md)). PostgreSQL and Docker Compose ([decision record](docs/decisions/0002-modular-monolith.md)). Proposed: pgvector.
 
 ## How to run
 
-Needs [uv](https://docs.astral.sh/uv/). It installs Python 3.13 and the dependencies.
+Needs [uv](https://docs.astral.sh/uv/). It installs Python 3.14 and the dependencies.
 
 ```bash
 uv sync --locked                          # install the locked versions
