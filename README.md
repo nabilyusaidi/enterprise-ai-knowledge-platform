@@ -15,7 +15,7 @@ The platform has seven layers:
 6. **Agent**: plan steps, call tools, and propose actions for a person to approve.
 7. **App and API**: the interface people and other systems use.
 
-A full architecture document and diagram will follow.
+The full design is in [docs/architecture.md](docs/architecture.md).
 
 ## First use case: security operations
 
@@ -28,7 +28,7 @@ Phase 0: design and setup.
 
 ## Tech stack
 
-Python 3.13, FastAPI, pytest, uv, Ruff and GitHub Actions ([decision record](docs/decisions/0001-language-and-tooling.md)). Proposed: PostgreSQL with pgvector, Docker.
+Python 3.13, FastAPI, pytest, uv, Ruff and GitHub Actions ([decision record](docs/decisions/0001-language-and-tooling.md)). PostgreSQL and Docker Compose ([decision record](docs/decisions/0002-modular-monolith.md)). Proposed: pgvector.
 
 ## How to run
 

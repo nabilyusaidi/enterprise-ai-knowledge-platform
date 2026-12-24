@@ -1,0 +1,239 @@
+# Architecture
+
+- **Status:** Accepted
+- **Last updated:** 2026-12-24
+
+This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
+
+## What the platform does
+
+**Input:** records and documents from outside systems. The first source is Wazuh, a security monitoring system that produces alerts as JSON. The second is an IT service management (ITSM) system, with tickets and knowledge articles.
+
+**Output:** answers and investigation reports that cite their sources, plus proposed actions such as "create an incident ticket". A person approves or rejects each one.
+
+Two ways in:
+
+- **Ask:** a person types a question ("any critical alerts from 203.0.113.7 since Monday?") and gets a cited answer.
+- **Investigate:** a person picks an alert. The platform runs a fixed checklist of searches, writes a report with a suggested verdict (real, noise, or needs a person), and proposes actions.
+
+## Principles
+
+1. **One engine, one pack per use case.** The shared machinery (ingestion, storage, retrieval, the AI agent machinery, the API) is built once. Everything specific to a use case lives in a pack that plugs into the engine. The engine never contains code for a particular source such as Wazuh.
+2. **AI prepares, a person decides.** The platform searches, collects evidence, writes drafts and proposes actions. A verdict or action becomes final only when a person approves it, or, for small changes that are easy to undo, when a person has had the chance to check and correct it. See [Approvals](#approvals).
+3. **Every claim cites a source.** Each piece of evidence keeps the id of the record or document it came from, from the connector all the way to the report. When the evidence does not answer the question, the platform says so instead of guessing.
+4. **Layers depend in one direction.** A layer may use the layers below it, never the layers above. Layers talk through their public interfaces only. See [Code layout and import rules](#code-layout-and-import-rules).
+5. **Only the AI agent layer calls the language model.** Retrieval finds evidence; it never writes answers. Prompts, model choice and model cost are controlled in one place.
+
+## Terms
+
+| Term | Meaning |
+| --- | --- |
+| Record | A structured item with fixed fields, such as an alert or a ticket. Searched mostly by exact filters. |
+| Document | Free text, such as a runbook, a knowledge article or an approved report. Split into chunks and searched by meaning. |
+| Chunk | A passage of a document, a few paragraphs long, stored with its embedding, its source id and its metadata. |
+| Embedding | A list of numbers that captures the meaning of a piece of text. Texts with similar meaning have similar numbers. |
+| Top-k | The number of best-scoring results kept after a search (for example the top 5). |
+| Runbook | A short written set of steps for handling one kind of situation: what to check, how to decide, what to do. |
+| Pack | Everything specific to one use case: connector, mapping, field list, checklist, prompts, tools and actions. |
+| AI agent | The software that plans searches, writes reports and proposes actions. |
+| Service desk staff | The people who work tickets in the ITSM system. |
+
+## The seven layers
+
+| # | Layer | Takes in | Gives out | Stops at |
+| --- | --- | --- | --- | --- |
+| 1 | Data sources | (outside the platform) | Their own data, through their own APIs | Not our code. Wazuh, the ITSM system, runbook files. |
+| 2 | Connectors | A source's API | Raw items, each tagged with its source id and the source instance it came from | Talking to the source. It logs in, pulls new and changed items, remembers where it stopped, and retries on timeouts. It also carries out approved actions that write to the source (for example creating a ticket). It does not change what an item means. |
+| 3 | Ingestion | Items in the common shape | Records and chunks, ready to store | Preparing. It skips duplicates, splits documents into chunks and creates embeddings. |
+| 4 | Storage | Records, chunks, approvals, jobs | The same, on request | Keeping data. It holds no logic about what the data means. |
+| 5 | Retrieval | Filters and search text | Ranked pieces of evidence, each with its source id | Finding evidence. It never writes an answer. |
+| 6 | AI agent | A question or an alert | Drafts and proposed actions, waiting for a person | Proposing. It never makes anything final. |
+| 7 | App and API | Questions, investigation requests, approvals | Answers, reports and the approval queue | Showing and collecting. It does no searching and calls no model. |
+
+Data flows upwards: a source's items pass through layers 2, 3 and 4 into storage. Questions flow downwards: layer 7 passes them to layer 6, which asks layer 5 for evidence, which reads from layer 4.
+
+## Engine and use-case packs
+
+Each layer is mostly engine, with a small part supplied by the pack.
+
+| Layer | Engine (built once) | Pack (one per use case) |
+| --- | --- | --- |
+| 2 Connectors | The connector contract (fetch, and optionally carry out an action); the runner that schedules connectors, records where each one stopped, and retries | The connector for its source |
+| 3 Ingestion | Skipping duplicates, splitting into chunks, creating embeddings, writing to storage | The mapping from a raw item to the common shape |
+| 4 Storage | Tables for records, chunks, approvals, the action log, jobs and where each connector stopped | Which extra fields exist and which of them get an index |
+| 5 Retrieval | Exact filter, keyword search, search by meaning, merging results, top-k, permissions | Which fields can be filtered on |
+| 6 AI agent | Calling the model, the step-by-step tool loop, citation rules, the approval queue, the action log | Checklists, prompts, tools, possible verdicts, actions and the approval mode of each |
+| 7 App and API | Ask, investigate, the approval queue | How its records and reports are shown |
+
+The mapping belongs to the pack because it is specific to a source. The connector changes when the source's API changes; the mapping changes when the source's fields or the common shape change. They are separate steps in the same pack.
+
+**How the engine gets a pack's parts:** the pack contract lives in `core`. Each pack provides one object that follows it: its connector, mapping, field list, checklists, prompts, tools and actions. At startup the entry points (API and worker) read which packs are enabled from configuration, load them, and hand them to the engine. The rest of the engine works only with the contract, so it never imports a pack. The entry points are the one exception.
+
+**How the runner records where a connector stopped:** `connectors` may not import `storage` (they sit on the same row of the [import rules](#code-layout-and-import-rules)). The runner therefore uses a small store interface defined in `core`, and the worker hands it a storage-backed one at startup.
+
+**Build order:** the engine is built first, with the pack contract designed in Phase 0. It is tested against real Wazuh alerts and runbooks saved in Phase 1. The live Wazuh connector comes after the engine (decision record [0003](decisions/0003-engine-and-packs.md)).
+
+**The test of this split:** adding a use case means writing a new pack. If the engine has to change, it has learned something specific to one source, and that is a design fault.
+
+## Records and documents
+
+Every source fits one or both of two shapes:
+
+| Source | Records | Documents |
+| --- | --- | --- |
+| Wazuh | Alerts | |
+| Runbooks | | Runbooks |
+| ITSM system | Tickets | Knowledge articles |
+| The platform itself | Approvals, action log | Approved investigation reports |
+
+- **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh: source IP, rule, machine, level) get their own indexes, because the investigation checklist filters on them with time ranges.
+- **Documents** are split into chunks. Each chunk keeps its embedding, its source id and its metadata, so a citation can point back to the exact document.
+- **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
+
+Every record and chunk also carries an access label from the start (proposed), even while there is only one group of users. Retrieval filters on it. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search.
+
+Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. Each unit of work is written in one transaction.
+
+## How a question is answered
+
+```
+Person types a question                                  (layer 7)
+  -> the model fills in a search form                    (layer 6)
+       fields come from the pack: IP, rule, machine, time range, category ...
+       plus free search text
+  -> the person sees the filters and can edit them       (layer 7)
+  -> exact filter + keyword search + search by meaning   (layer 5)
+  -> results merged, permissions applied, top-k kept     (layer 5)
+  -> the model writes the answer from the numbered evidence only,
+     citing each piece by id, or says nothing was found  (layer 6)
+  -> answer shown with its citations                     (layer 7)
+```
+
+The pack's field list becomes a typed form, and the model fills it in through a structured tool call. The code checks every field before the search runs. The filled form is shown to the person, who can edit the filters and then runs the search. A field that fails the check shows its error next to it, and the search waits until it is fixed. The model never writes database queries.
+
+The same embedding model is used for chunks at ingestion and for search text at retrieval; if they differ, the numbers do not match. A single shared embedder is used by both layers.
+
+## How an alert is investigated
+
+The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist (field names from Wazuh's documented alert format, to be checked against real alerts in Phase 1):
+
+| # | Check | Question | Fields used | Kind of search |
+| --- | --- | --- | --- | --- |
+| 1 | Source IP | Inside or outside our network? Seen before? Which machines did it touch? | `data.srcip` | Address range check; exact filter over 30 days |
+| 2 | Rule | What does it mean, how serious is it, which attack stage? | `rule.id`, `rule.level`, `rule.groups`, `rule.mitre` | Lookup |
+| 3 | Usual or unusual | Does this rule fire here every day, or rarely? | `rule.id`, `agent.name` | Count over 30 days |
+| 4 | Target | Which machine and which account, and how important are they? | `agent.name`, `data.dstuser` | Exact filter; asset list |
+| 5 | Did it work | After the failures, did the same IP log in successfully? | `data.srcip`, `rule.groups` | Exact filter on the time after the alert |
+| 6 | What happened next | Other alerts on that machine soon after: new user, changed files, new service? | `agent.name`, time | Exact filter, next 60 minutes |
+| 7 | Seen before | Have we investigated something like this, and what was the verdict? | Rule description | Search by meaning over approved reports |
+| 8 | What to do | What does the runbook say for this kind of alert? | Rule groups, rule description | Search by meaning over runbooks |
+
+The result is a draft report: a suggested verdict, the reasons, and a citation for each reason. Checks 5 and 6 settle most cases. The AI agent may run follow-up searches after the checklist (proposed); the checklist itself always runs in full.
+
+Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For Phase 1 (proposed): runbooks are Markdown files in the repository, loaded as documents; the asset list is a small CSV file, loaded as records.
+
+An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
+
+## Approvals
+
+The platform produces four kinds of output:
+
+| Kind | Example | Changes anything outside the platform | Who decides |
+| --- | --- | --- | --- |
+| Finding | "This IP hit 3 machines last week" | No | Nobody: it is evidence |
+| Draft | Investigation report with a suggested verdict | Not until approved | A person approves or rejects it first |
+| Automatic action | Set a ticket's category and subcategory | Yes | Runs on its own; a person checks it afterwards and can correct it |
+| Approved action | Block an IP, close an incident | Yes | Waits for a person first |
+
+- **Approve before** is the default. Nothing happens until a person says yes.
+- **Review after** is allowed only for changes that are easy to undo and only change a record, such as a ticket's category.
+- The pack sets which mode each of its actions uses.
+- Every approval, rejection and correction is stored with who made it, when, and what they changed. Corrections are also the data for measuring how often the AI agent was right.
+
+**The loop:** an approved report goes back in through ingestion as a document. Check 7 then finds it in later investigations. Only verdicts a person has confirmed are ever stored as past cases.
+
+## Processes
+
+The code runs as two processes from one codebase (decision record [0002](decisions/0002-modular-monolith.md)):
+
+| Process | Runs | Why separate |
+| --- | --- | --- |
+| API | Layers 5, 6 and 7 for requests a person is waiting for: questions, approvals | Must answer in seconds |
+| Worker | Layers 2 and 3: pulling from sources, splitting, embedding. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, and embedding batches on the GPU |
+
+Both processes load the embedding model. The API only embeds one short search text per question; the worker embeds documents in batches. Whether the API runs it on the GPU or the CPU is decided with the model choice, within the machine's 16 GB of RAM and 12 GB of GPU memory.
+
+Both share PostgreSQL (layer 4), which also holds the job table. The API hands work to the worker by adding a job; no message broker is used. Job claiming must be safe when more than one worker runs.
+
+An approved or automatic action that calls an outside system (for example creating an ITSM ticket) is added as a job and carried out by the worker through the pack's connector (proposed). A failed call can then be retried without a person approving it again. Each action carries a unique key, and the connector checks for it before acting, so a retry never creates the same ticket twice.
+
+## Code layout and import rules
+
+One Python package, `knowledge_platform`. This extends the layout in decision record 0002 with `embedding`, `packs` and `worker`:
+
+| Package | Contents |
+| --- | --- |
+| `core` | Shared types and contracts: the common record and document shapes, the connector contract, the pack contract |
+| `connectors` | The connector runner |
+| `embedding` | The shared embedder (proposed) |
+| `storage` | Database access and migrations |
+| `ingestion` | Duplicate checks, splitting, embedding, writing |
+| `retrieval` | Searches, merging, permissions |
+| `agent` | Model calls, tool loop, checklists, approvals |
+| `packs` | One subpackage per use case, for example `packs.wazuh` |
+| `api` | The FastAPI application |
+| `worker` | The worker process |
+
+Allowed import directions, top to bottom. A package may import packages on lower rows only. Packages on the same row may not import each other.
+
+```
+api, worker                        entry points; the only code that loads packs
+packs                              may use any package on a lower row; packs never import each other
+agent
+retrieval, ingestion
+storage, connectors, embedding
+core                               imports nothing from the platform
+```
+
+Two further rules:
+
+- Outside its own package, a layer is imported only through its top-level package (`knowledge_platform.storage`), never through its internal modules (`knowledge_platform.storage.tables`).
+- Below the entry points, no package imports a pack. Packs are loaded by the entry points from configuration.
+- Every module and package directly under `knowledge_platform` must have a row, so a new package cannot sit outside these rules.
+
+These rules are checked in CI by import-linter (its rules are in `pyproject.toml`), so a change that breaks them fails the build. The check sees only `import` statements: loading a module by name at run time (for example with `importlib`) is not seen, so review checks that only the entry points load packs.
+
+## Decided and proposed
+
+**Decided:**
+
+- Python 3.13, FastAPI, pytest, uv, Ruff, GitHub Actions ([0001](decisions/0001-language-and-tooling.md))
+- Modular monolith with an API process and a worker process ([0002](decisions/0002-modular-monolith.md))
+- PostgreSQL for storage and the job table, run with Docker Compose ([0002](decisions/0002-modular-monolith.md))
+- Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
+
+**Proposed:**
+
+- pgvector for embeddings in PostgreSQL
+- A shared `embedding` package used by ingestion and retrieval
+- A local embedding model, run on the GPU; the model is chosen during ingestion work
+- A hosted language model for answers and the AI agent. The data is lab data only: no company or client data goes to it
+- No embeddings for raw alerts
+- An access label on every record and chunk from the start
+- Investigations and approved outside actions run as worker jobs, and each action has a unique key so a retry is safe
+- Runbooks as Markdown files and the asset list as a CSV file in Phase 1
+- Volume: one Wazuh instance in a lab, thousands of alerts a day at most, kept for at least 90 days
+
+## Open items
+
+| Item | Decided when |
+| --- | --- |
+| Which local embedding model | During ingestion work |
+| Batch or near-real-time ingestion | During ingestion work |
+| Agent framework or our own tool loop | During AI agent work |
+| Which actions the Wazuh pack offers, and the approval mode of each | During the Wazuh pack |
+| Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
+| Roles, and which fields each role may see | Per use case, during app and API work |
+| Where the asset list comes from in a real deployment | During the Wazuh pack |
+| How a pack's filterable fields become indexes (migrations per pack, or indexes created from the field list) | During storage work |
+| How logins work | During app and API work |
