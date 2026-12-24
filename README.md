@@ -36,9 +36,12 @@ Needs [uv](https://docs.astral.sh/uv/). It installs Python 3.14 and the dependen
 
 ```bash
 uv sync --locked                          # install the locked versions
+git config core.hooksPath .githooks       # check commit messages before each commit
 uv run pytest                             # run the tests
 uv run ruff check . && uv run ruff format --check .  # lint and format check
 ```
+
+Commit and pull request rules are in [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## Project tracking
 
