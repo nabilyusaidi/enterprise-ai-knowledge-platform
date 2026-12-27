@@ -57,6 +57,8 @@ echo "Creating the passwords..."
 indexer_password=$(new_password)
 dashboard_password=$(new_password)
 api_password=$(new_password)
+enrolment_password=$(new_password)
+lab_password=$(new_password)
 cluster_key=$(openssl rand -hex 16)
 indexer_hash=$(hash_password "$indexer_password")
 dashboard_hash=$(hash_password "$dashboard_password")
@@ -79,12 +81,15 @@ kibanaserver:
   description: "The dashboard's own connection to the indexer"
 USERS
 
+echo "$enrolment_password" >local/authd.pass
+
 # Written last: .env marks a finished setup.
 cat >local/env.tmp <<ENV
 WAZUH_INDEXER_PASSWORD=$indexer_password
 WAZUH_DASHBOARD_PASSWORD=$dashboard_password
 WAZUH_API_PASSWORD=$api_password
 WAZUH_CLUSTER_KEY=$cluster_key
+WAZUH_LAB_PASSWORD=$lab_password
 ENV
 mv local/env.tmp .env
 
