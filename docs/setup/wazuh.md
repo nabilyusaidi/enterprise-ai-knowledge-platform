@@ -29,7 +29,7 @@ docker compose ps                # all three should be running
 | Path | Contents |
 | --- | --- |
 | `deploy/wazuh/.env` | The passwords |
-| `deploy/wazuh/local/` | The certificates with their private keys, and the indexer's user list |
+| `deploy/wazuh/local/` | The certificates with their private keys, the indexer's user list, and the password for enrolling agents |
 
 ## Open the dashboard
 
@@ -80,7 +80,7 @@ Every port is open to this PC only, not to the rest of the network.
 | 1514 | Events from agents |
 | 1515 | Enrolling a new agent |
 
-Enrolling an agent needs no password. Set one before opening port 1515 to other machines.
+Enrolling an agent needs the password in `deploy/wazuh/local/authd.pass`. To add test machines and create alerts, see [Create alerts with the lab machines](lab-machines.md).
 
 ## Stop, start and restart
 
@@ -90,9 +90,19 @@ docker compose up --detach       # start again
 docker compose logs --follow     # read the logs
 ```
 
-These commands leave out the Tailscale container. To include it, add `--profile remote`, for example `docker compose --profile remote stop`.
+These commands leave out the Tailscale container and the lab machines. To include them, add `--profile remote` and `--profile lab`, for example `docker compose --profile remote --profile lab stop`.
 
 The data is kept in Docker volumes, so it survives a stop, `docker compose down` and a reboot. After a reboot the containers start again when Docker starts, unless they were stopped by hand.
+
+## Update an install without an enrolment password
+
+An install made before the lab machines were added has no enrolment password, and the manager does not start without it. Add the two new passwords once, from `deploy/wazuh`:
+
+```bash
+(umask 077 && echo "Wz1-$(openssl rand -hex 16)" > local/authd.pass)
+echo "WAZUH_LAB_PASSWORD=Wz1-$(openssl rand -hex 16)" >> .env
+docker compose up --detach
+```
 
 ## Start again from nothing
 
@@ -101,7 +111,7 @@ The passwords are stored in the volumes at the first start, so changing `.env` l
 **This deletes every alert, and the sign-in of the Tailscale container.** Remove the old `wazuh` machine in the Tailscale admin console too.
 
 ```bash
-docker compose --profile remote down --volumes
+docker compose --profile remote --profile lab down --volumes
 sudo rm -r local .env
 ./setup.sh
 docker compose up --detach
@@ -114,6 +124,7 @@ docker compose up --detach
 The files are based on the single-node setup of [wazuh-docker v4.14.12](https://github.com/wazuh/wazuh-docker/tree/v4.14.12/single-node). The differences:
 
 - The default passwords are replaced by random ones, and the unused demo users are removed.
+- Enrolling an agent needs a password.
 - Ports are open to this PC only, and the syslog port (514) is not opened.
 - Each container has a memory limit.
 - Images are fixed by digest as well as version, so the same files are used on every install.

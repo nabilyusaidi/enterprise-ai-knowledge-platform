@@ -11,6 +11,22 @@ x-common: &common
       max-size: 10m
       max-file: "3"
 
+# A test machine with a Wazuh agent. It can reach the manager, but not the indexer or dashboard.
+x-lab-machine: &lab-machine
+  <<: *common
+  build: ./lab
+  image: wazuh-lab-machine
+  profiles: [lab]
+  mem_limit: 256m
+  memswap_limit: 256m
+  pids_limit: 256
+  cap_drop: [NET_RAW, MKNOD]
+  environment:
+    # Not required here, so Wazuh starts without it. The machines refuse to start without it.
+    LAB_PASSWORD: ${WAZUH_LAB_PASSWORD:-}
+  depends_on:
+    - wazuh.manager
+
 services:
   wazuh.manager:
     <<: *common
@@ -54,6 +70,17 @@ services:
       - ./local/certs/wazuh.manager.pem:/etc/ssl/filebeat.pem:ro
       - ./local/certs/wazuh.manager-key.pem:/etc/ssl/filebeat.key:ro
       - ./config/manager.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      # A missing file stops the start with an error; the short form would create a folder.
+      - &enrolment-password
+        type: bind
+        source: ./local/authd.pass
+        target: /wazuh-config-mount/etc/authd.pass
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - default
+      - lab
     depends_on:
       wazuh.indexer:
         condition: service_healthy
@@ -139,7 +166,52 @@ services:
     networks:
       - remote
 
+  # Test machines for the lab. Start with: docker compose --profile lab up --detach
+  web-01:
+    <<: *lab-machine
+    hostname: web-01
+    volumes:
+      - web-01-agent:/var/ossec/etc
+      - ./lab/agent.conf:/var/ossec/etc/ossec.conf:ro
+      - <<: *enrolment-password
+        target: /run/lab/authd.pass
+    networks:
+      lab:
+        ipv4_address: 10.77.38.11
+
+  # The machine that is attacked in the situations.
+  db-01:
+    <<: *lab-machine
+    hostname: db-01
+    volumes:
+      - db-01-agent:/var/ossec/etc
+      - ./lab/agent.conf:/var/ossec/etc/ossec.conf:ro
+      - <<: *enrolment-password
+        target: /run/lab/authd.pass
+    networks:
+      lab:
+        ipv4_address: 10.77.38.12
+
+  # The outsider in the situations: a machine Wazuh does not watch.
+  intruder:
+    <<: *lab-machine
+    hostname: intruder
+    init: true
+    command: [sleep, infinity]
+    networks:
+      lab:
+        ipv4_address: 10.77.38.66
+
 networks:
+  # Fixed addresses, so the same machine has the same address in every alert.
+  # No way out to the internet or to other services on this PC.
+  lab:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: 10.77.38.0/24
   # Keeps the Tailscale container away from the indexer and the manager.
   remote:
 
@@ -157,3 +229,5 @@ volumes:
   filebeat-var:
   indexer-data:
   tailscale-state:
+  web-01-agent:
+  db-01-agent:
