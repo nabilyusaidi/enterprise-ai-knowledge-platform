@@ -18,3 +18,4 @@ A record is not edited after it is accepted. To change a decision, write a new r
 | [0002](0002-modular-monolith.md) | Modular monolith with a separate worker process | Accepted |
 | [0003](0003-engine-and-packs.md) | One engine with use-case packs, and a person approves AI work | Accepted |
 | [0004](0004-python-3-14.md) | Python 3.14 | Accepted |
+| [0005](0005-wazuh-4-14.md) | Wazuh 4.14.12 | Accepted |
