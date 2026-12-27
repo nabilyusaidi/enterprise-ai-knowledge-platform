@@ -1,7 +1,7 @@
 # Architecture
 
 - **Status:** Accepted
-- **Last updated:** 2026-12-24
+- **Last updated:** 2026-12-26
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -118,7 +118,7 @@ The same embedding model is used for chunks at ingestion and for search text at 
 
 ## How an alert is investigated
 
-The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist (field names from the Wazuh 4 alert format, to be checked against real alerts in Phase 1; Wazuh 5 uses different names, and the pack's mapping translates either to its own):
+The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist (field names from the Wazuh 4.14 alert format, to be checked against real alerts in Phase 1; the pack's mapping translates them to its own names):
 
 | # | Check | Question | Fields used | Kind of search |
 | --- | --- | --- | --- | --- |
@@ -214,6 +214,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - Modular monolith with an API process and a worker process ([0002](decisions/0002-modular-monolith.md))
 - PostgreSQL for storage and the job table, run with Docker Compose ([0002](decisions/0002-modular-monolith.md))
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
+- Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
 
 **Proposed:**
 
@@ -231,7 +232,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 
 | Item | Decided when |
 | --- | --- |
-| Which Wazuh version to run: 4.14 or 5.0, which has a different event format | Phase 1 |
 | Which local embedding model | During ingestion work |
 | Batch or near-real-time ingestion | During ingestion work |
 | Agent framework or our own tool loop | During AI agent work |
