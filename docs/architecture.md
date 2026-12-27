@@ -1,7 +1,7 @@
 # Architecture
 
 - **Status:** Accepted
-- **Last updated:** 2026-12-26
+- **Last updated:** 2026-12-27
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -215,6 +215,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - PostgreSQL for storage and the job table, run with Docker Compose ([0002](decisions/0002-modular-monolith.md))
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
 - Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
+- Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
 
 **Proposed:**
 
