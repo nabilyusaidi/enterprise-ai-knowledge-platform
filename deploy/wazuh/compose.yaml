@@ -109,9 +109,39 @@ services:
       - ./local/certs/wazuh.dashboard-key.pem:/usr/share/wazuh-dashboard/certs/wazuh-dashboard-key.pem:ro
       - ./local/certs/root-ca.pem:/usr/share/wazuh-dashboard/certs/root-ca.pem:ro
       - ./config/dashboard.yml:/usr/share/wazuh-dashboard/config/opensearch_dashboards.yml:ro
+    networks:
+      - default
+      - remote
     depends_on:
       wazuh.indexer:
         condition: service_healthy
+
+  # Opens the dashboard, and nothing else, to a private Tailscale network.
+  # Starts only with: docker compose --profile remote up --detach
+  tailscale:
+    <<: *common
+    image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    profiles: [remote]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TS_HOSTNAME: wazuh
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_AUTH_ONCE: "true"
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./config/tailscale:/config:ro
+    networks:
+      - remote
+
+networks:
+  # Keeps the Tailscale container away from the indexer and the manager.
+  remote:
 
 volumes:
   manager-api:
@@ -126,3 +156,4 @@ volumes:
   filebeat-etc:
   filebeat-var:
   indexer-data:
+  tailscale-state:
