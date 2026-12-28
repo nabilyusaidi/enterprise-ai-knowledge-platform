@@ -1,0 +1,597 @@
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from app_rights import app_rights
+from pydantic import BaseModel
+from sqlalchemy import Connection, event, text
+from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from knowledge_platform.core import (
+    ActionCase,
+    ActionReceipt,
+    ActionSpec,
+    ActionStatus,
+    ApprovalMode,
+    PassageEvidence,
+    SourceRef,
+)
+from knowledge_platform.storage import (
+    ActionCaseExistsError,
+    OutdatedActionCaseError,
+    StoredActionCaseError,
+    add_action_case,
+    load_action_case,
+    load_approval_queue,
+    save_action_case,
+)
+
+pytestmark = pytest.mark.anyio
+
+NOW = datetime(2026, 12, 29, 3, 0, 0, 123456, tzinfo=UTC)
+LATER = NOW + timedelta(minutes=5)
+SOC = frozenset({"soc"})
+WAIT_SECONDS = 5
+
+
+class TicketInput(BaseModel):
+    subject: str
+    weight: float = 1.0
+    parts: dict[str, list[int]] = {}
+
+
+CREATE_TICKET = ActionSpec(
+    name="create_ticket", source="tickets", description="Opens a ticket", input_type=TicketInput
+)
+SET_SUBJECT = ActionSpec(
+    name="set_subject",
+    source="tickets",
+    description="Changes a ticket",
+    input_type=TicketInput,
+    approval=ApprovalMode.REVIEW_AFTER,
+    only_edits_a_record=True,
+    easy_to_undo=True,
+)
+RECEIPT = ActionReceipt(
+    ref=SourceRef(source="tickets", instance="lab", source_id="42"),
+    already_done=False,
+    # A source can send characters that a text column refuses.
+    previous={"subject": "old \x00 \ud800", "tags": ["a", None]},
+)
+
+
+def new_case(
+    case_id: str = "case-1",
+    *,
+    spec: ActionSpec = CREATE_TICKET,
+    labels: tuple[str, ...] = ("soc",),
+    at: datetime = NOW,
+    subject: str = "SSH attack",
+) -> ActionCase:
+    return spec.propose(
+        case_id=case_id,
+        instance="lab",
+        arguments={"subject": subject, "weight": 1e16, "parts": {"b": [2, 1], "a": []}},
+        reason="Login succeeded after failures",
+        evidence=tuple(
+            PassageEvidence(
+                ref=SourceRef(source="runbooks", instance="repo", source_id=f"{label}.md"),
+                kind="runbook",
+                title="SSH brute force",
+                access_label=label,
+                passage=2,
+                text="Open a ticket.",
+                score=0.8,
+            )
+            for label in labels
+        ),
+        at=at,
+    )
+
+
+async def store(engine: AsyncEngine, *cases: ActionCase) -> None:
+    async with engine.begin() as connection:
+        for case in cases:
+            await add_action_case(connection, case)
+
+
+async def load(engine: AsyncEngine, case_id: str = "case-1") -> ActionCase | None:
+    async with engine.connect() as connection:
+        return await load_action_case(connection, case_id, SOC)
+
+
+async def test_a_new_case_reads_back_unchanged(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+
+    found = await load(app_engine)
+
+    assert found == case
+    # Equality treats 1e16 and 10**16 as the same value.
+    assert found is not None
+    assert repr(found.log[0].arguments) == repr(case.log[0].arguments)
+
+
+async def test_a_long_history_reads_back_unchanged(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    steps = [
+        lambda case: case.correct(
+            CREATE_TICKET, person="maria", at=LATER, arguments={"subject": "New"}, comment="Typo"
+        ),
+        lambda case: case.failed(at=LATER, comment="Timeout"),
+        lambda case: case.done(RECEIPT, at=LATER),
+    ]
+    for step in steps:
+        case = step(case)
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, case)
+
+        assert await load(app_engine) == case
+
+    assert case.status is ActionStatus.FINISHED
+
+
+async def test_several_steps_can_be_saved_together(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    case = case.approve(person="maria", at=LATER).done(RECEIPT, at=LATER)
+
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, case)
+
+    assert await load(app_engine) == case
+
+
+async def test_a_case_id_is_used_once(app_engine: AsyncEngine) -> None:
+    first = new_case()
+    await store(app_engine, first)
+
+    with pytest.raises(ActionCaseExistsError, match="case-1"):
+        await store(app_engine, new_case(subject="Other"))
+
+    assert await load(app_engine) == first
+
+
+async def test_nothing_is_stored_without_a_commit(app_engine: AsyncEngine) -> None:
+    async with app_engine.connect() as connection:
+        await add_action_case(connection, new_case())
+        await connection.rollback()
+
+    assert await load(app_engine) is None
+
+
+async def test_the_second_decision_is_refused(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    approved = case.approve(person="maria", at=LATER)
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, approved)
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(OutdatedActionCaseError, match="case-1"):
+            await save_action_case(connection, case.reject(person="ali", at=LATER))
+        # The error did not break the transaction, and stored nothing.
+        await connection.commit()
+
+    assert await load(app_engine) == approved
+
+
+async def _wait_until_blocked(engine: AsyncEngine) -> None:
+    async with engine.connect() as connection, asyncio.timeout(WAIT_SECONDS):
+        # Another connection holds the lock, so only the server can tell.
+        while not await connection.scalar(  # noqa: ASYNC110
+            text(
+                "SELECT count(*) FROM pg_locks WHERE NOT granted AND pid IN"
+                " (SELECT pid FROM pg_stat_activity WHERE datname = current_database())"
+            )
+        ):
+            await asyncio.sleep(0.01)
+
+
+async def _decide_at_the_same_moment(
+    engine: AsyncEngine, first: ActionCase, second: ActionCase, *, first_commits: bool
+) -> None:
+    async def save_second(connection: AsyncConnection) -> None:
+        await save_action_case(connection, second)
+        await connection.commit()
+
+    async with engine.connect() as one, engine.connect() as two:
+        await save_action_case(one, first)
+        waiting = asyncio.create_task(save_second(two))
+        try:
+            await _wait_until_blocked(engine)
+        finally:
+            await (one.commit() if first_commits else one.rollback())
+            async with asyncio.timeout(WAIT_SECONDS):
+                await waiting
+
+
+async def test_two_decisions_at_the_same_moment(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    approved = case.approve(person="maria", at=LATER)
+    # Two steps, so a second one that slipped through would show.
+    rejected = case.approve(person="ali", at=LATER).reject(person="ali", at=LATER)
+
+    with pytest.raises(OutdatedActionCaseError):
+        await _decide_at_the_same_moment(app_engine, approved, rejected, first_commits=True)
+
+    assert await load(app_engine) == approved
+
+
+async def test_the_second_decision_counts_when_the_first_is_undone(
+    app_engine: AsyncEngine,
+) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    rejected = case.reject(person="ali", at=LATER)
+
+    await _decide_at_the_same_moment(
+        app_engine, case.approve(person="maria", at=LATER), rejected, first_commits=False
+    )
+
+    assert await load(app_engine) == rejected
+
+
+async def test_saving_the_same_steps_again_changes_nothing(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    approved = case.approve(person="maria", at=LATER)
+
+    for _ in range(2):
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, approved)
+
+    assert await load(app_engine) == approved
+
+
+async def test_the_same_save_twice_at_the_same_moment_counts_once(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    approved = case.approve(person="maria", at=LATER)
+
+    await _decide_at_the_same_moment(app_engine, approved, approved, first_commits=True)
+
+    assert await load(app_engine) == approved
+
+
+async def test_a_retry_counts_as_saved_after_a_later_step(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    approved = case.approve(person="maria", at=LATER)
+    finished = approved.done(RECEIPT, at=LATER)
+
+    for version in (approved, finished, approved):
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, version)
+
+    assert await load(app_engine) == finished
+
+
+@pytest.mark.parametrize(("stored", "given"), [(2, 2.0), (1, True), (0.0, -0.0)])
+async def test_values_that_only_python_calls_equal_are_different(
+    app_engine: AsyncEngine, stored: object, given: object
+) -> None:
+    def ran(value: object) -> ActionCase:
+        receipt = RECEIPT.model_copy(update={"previous": {"value": value}})
+        return new_case(spec=SET_SUBJECT).done(receipt, at=LATER)
+
+    await store(app_engine, ran(stored))
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(OutdatedActionCaseError):
+            await save_action_case(connection, ran(given).approve(person="maria", at=LATER))
+
+
+async def test_a_case_with_another_past_is_refused(app_engine: AsyncEngine) -> None:
+    case = new_case()
+    await store(app_engine, case)
+    others = [
+        new_case(subject="Other").approve(person="maria", at=LATER),
+        case.model_copy(update={"reason": "Another reason"}),
+        case.model_copy(update={"access_labels": {"public"}}),
+    ]
+
+    for other in others:
+        async with app_engine.connect() as connection:
+            with pytest.raises(OutdatedActionCaseError):
+                await save_action_case(connection, other)
+
+
+async def test_a_case_that_is_not_stored_cannot_be_saved(app_engine: AsyncEngine) -> None:
+    async with app_engine.connect() as connection:
+        with pytest.raises(OutdatedActionCaseError, match="not stored"):
+            await save_action_case(connection, new_case())
+
+
+@pytest.mark.parametrize("table", ["action_cases", "action_log"])
+@pytest.mark.parametrize(
+    "statement",
+    ["UPDATE {} SET case_id = 'x'", "DELETE FROM {}", "TRUNCATE {} CASCADE"],
+)
+async def test_the_app_account_can_only_add(
+    app_engine: AsyncEngine, table: str, statement: str
+) -> None:
+    await store(app_engine, new_case())
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(ProgrammingError) as caught:
+            await connection.execute(text(statement.format(table)))
+
+    assert type(caught.value.orig).__name__ == "InsufficientPrivilege"
+
+
+async def test_the_app_account_has_exactly_these_rights(app_engine: AsyncEngine) -> None:
+    async with app_engine.connect() as connection:
+        on_cases = await app_rights(connection, "action_cases")
+        on_log = await app_rights(connection, "action_log")
+        may_run_the_trigger = await connection.scalar(
+            text(
+                "SELECT has_function_privilege('public', 'copy_step_to_action_case()', 'EXECUTE')"
+                " OR has_function_privilege('copy_step_to_action_case()', 'EXECUTE')"
+            )
+        )
+
+    assert on_cases == {
+        "SELECT",
+        "INSERT (case_id)",
+        "INSERT (source)",
+        "INSERT (instance)",
+        "INSERT (action)",
+        "INSERT (approval)",
+        "INSERT (reason)",
+        "INSERT (citations)",
+        "INSERT (access_labels)",
+    }
+    assert on_log == {"SELECT", "INSERT"}
+    assert not may_run_the_trigger
+
+
+@pytest.mark.parametrize("time", ["infinity", "-infinity"])
+async def test_an_infinite_time_is_refused(app_engine: AsyncEngine, time: str) -> None:
+    await store(app_engine, new_case())
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(IntegrityError, match="real_time"):
+            await connection.execute(
+                text(
+                    "INSERT INTO action_log (case_id, step, event, at, comment, status)"
+                    " VALUES ('case-1', 2, 'approved', CAST(CAST(:time AS text) AS timestamptz),"
+                    " '', 'waiting_for_approval')"
+                ),
+                {"time": time},
+            )
+
+
+async def test_a_step_cannot_be_left_out(app_engine: AsyncEngine) -> None:
+    await store(app_engine, new_case())
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(IntegrityError, match="does not follow"):
+            await connection.execute(
+                text(
+                    "INSERT INTO action_log (case_id, step, event, at, comment, status)"
+                    " VALUES ('case-1', 3, 'failed', now(), '', 'ready')"
+                )
+            )
+
+
+async def test_a_case_without_a_label_is_refused(app_engine: AsyncEngine) -> None:
+    async with app_engine.connect() as connection:
+        with pytest.raises(IntegrityError, match="has_access_label"):
+            await connection.execute(
+                text(
+                    "INSERT INTO action_cases (case_id, source, instance, action, approval,"
+                    " reason, citations, access_labels) VALUES"
+                    " ('x', 's', 'i', 'a', 'approve_before', 'r', '[]', '{}')"
+                )
+            )
+
+
+@pytest.mark.parametrize(
+    ("labels", "visible"),
+    [
+        (set(), False),
+        ({"soc"}, False),
+        ({"soc", "other"}, False),
+        ({"soc", "hr"}, True),
+        ({"soc", "hr", "other"}, True),
+    ],
+)
+async def test_a_person_needs_every_label(
+    app_engine: AsyncEngine, labels: set[str], visible: bool
+) -> None:
+    case = new_case(labels=("soc", "hr"))
+    await store(app_engine, case)
+
+    async with app_engine.connect() as connection:
+        found = await load_action_case(connection, "case-1", labels)
+        queue = await load_approval_queue(connection, labels, limit=10)
+
+    assert found == (case if visible else None)
+    assert queue.cases == ((case,) if visible else ())
+    # A hidden case does not show in any other way either.
+    assert not queue.has_more
+
+
+async def test_a_hidden_case_does_not_use_up_the_limit(app_engine: AsyncEngine) -> None:
+    visible = new_case("visible", at=LATER)
+    await store(app_engine, new_case("hidden", labels=("hr",)), visible)
+
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=1)
+
+    assert queue.cases == (visible,)
+    assert not queue.has_more
+
+
+async def test_the_queue_holds_only_cases_that_wait_for_a_person(app_engine: AsyncEngine) -> None:
+    proposed = new_case("proposed")
+    ran = new_case("ran", spec=SET_SUBJECT).done(RECEIPT, at=LATER)
+    others = [
+        new_case("ready", spec=SET_SUBJECT),
+        new_case("failed", spec=SET_SUBJECT).failed(at=LATER, comment="Timeout"),
+        new_case("approved").approve(person="maria", at=LATER),
+        new_case("rejected").reject(person="maria", at=LATER),
+        new_case("finished").approve(person="maria", at=LATER).done(RECEIPT, at=LATER),
+        new_case("reviewed", spec=SET_SUBJECT)
+        .done(RECEIPT, at=LATER)
+        .approve(person="maria", at=LATER),
+    ]
+    await store(app_engine, *others, ran, proposed)
+
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=10)
+
+    assert queue.cases == (proposed, ran)
+
+
+async def test_the_queue_has_a_fixed_order_and_a_limit(app_engine: AsyncEngine) -> None:
+    newest = new_case("a", at=LATER)
+    same_time = [new_case("c"), new_case("b")]
+    await store(app_engine, newest, *same_time)
+
+    async with app_engine.connect() as connection:
+        full = await load_approval_queue(connection, SOC, limit=3)
+        cut = await load_approval_queue(connection, SOC, limit=2)
+
+    assert [case.case_id for case in full.cases] == ["b", "c", "a"]
+    assert not full.has_more
+    assert [case.case_id for case in cut.cases] == ["b", "c"]
+    assert cut.has_more
+
+
+async def test_a_decided_case_does_not_use_up_the_limit(app_engine: AsyncEngine) -> None:
+    decided = new_case("decided").approve(person="maria", at=LATER)
+    waiting = new_case("waiting", at=LATER)
+    await store(app_engine, decided, waiting)
+
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=1)
+
+    assert queue.cases == (waiting,)
+    assert not queue.has_more
+
+
+@pytest.mark.parametrize("limit", [0, 101])
+async def test_the_queue_limit_has_bounds(app_engine: AsyncEngine, limit: int) -> None:
+    async with app_engine.connect() as connection:
+        with pytest.raises(ValueError, match="1 to 100"):
+            await load_approval_queue(connection, SOC, limit=limit)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "UPDATE action_log SET status = 'waiting_for_review'",
+        "UPDATE action_log SET event = 'done'",
+        "UPDATE action_log SET step = 2",
+        "UPDATE action_cases SET approval = 'review_after'",
+        "UPDATE action_cases SET status = 'finished'",
+        "UPDATE action_cases SET steps = 2",
+        "DELETE FROM action_log",
+    ],
+)
+async def test_an_impossible_stored_case_is_noticed(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, damage: str
+) -> None:
+    await store(app_engine, new_case(subject="secret text"))
+    async with owner_engine.begin() as connection:
+        await connection.execute(text(damage))
+
+    with pytest.raises(StoredActionCaseError, match="case-1") as caught:
+        await load(app_engine)
+
+    assert "secret text" not in f"{caught.value} {caught.value.__cause__}"
+
+
+@pytest.mark.parametrize("limit", [1, 2, 10])
+async def test_a_damaged_case_does_not_hold_up_the_queue(
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    limit: int,
+) -> None:
+    broken = [new_case(f"broken-{number}", subject="secret text") for number in range(3)]
+    good = [new_case("good-1", at=LATER), new_case("good-2", at=LATER)]
+    await store(app_engine, *broken, *good)
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("UPDATE action_log SET event = 'done' WHERE case_id LIKE 'broken%'")
+        )
+
+    with caplog.at_level(logging.ERROR):
+        async with app_engine.connect() as connection:
+            queue = await load_approval_queue(connection, SOC, limit=limit)
+
+    assert queue.cases == tuple(good[:limit])
+    assert queue.has_more == (limit < len(good))
+    assert queue.damaged == ("broken-0", "broken-1", "broken-2")
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Stored action case is damaged case_id='broken-{number}'" for number in range(3)
+    ]
+    assert "secret text" not in caplog.text
+
+
+async def test_a_damaged_case_is_named_only_to_a_person_with_its_labels(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    await store(app_engine, new_case(labels=("hr",)))
+    async with owner_engine.begin() as connection:
+        await connection.execute(text("UPDATE action_log SET event = 'done'"))
+
+    async with app_engine.connect() as connection:
+        assert (await load_approval_queue(connection, SOC, limit=10)).damaged == ()
+
+
+async def test_the_queue_reads_only_waiting_cases(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    waiting = [new_case(f"waiting-{number}", at=LATER) for number in range(10)]
+    await store(app_engine, *waiting)
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text(
+                """
+                INSERT INTO action_cases
+                SELECT 'decided-' || number, 'tickets', 'lab', 'create_ticket', 'approve_before',
+                       'r', '[]', '{soc}', 2, 'rejected', now()
+                FROM generate_series(1, 20000) AS number
+                """
+            )
+        )
+    async with owner_engine.connect() as connection:
+        await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await connection.execute(text("VACUUM ANALYZE action_cases"))
+
+    queries: list[tuple[str, object]] = []
+
+    def remember(
+        _connection: Connection, _cursor: object, statement: str, parameters: object, *_: object
+    ) -> None:
+        queries.append((statement, parameters))
+
+    event.listen(app_engine.sync_engine, "before_cursor_execute", remember)
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=20)
+        event.remove(app_engine.sync_engine, "before_cursor_execute", remember)
+        statement, parameters = next(item for item in queries if "changed_at >" not in item[0])
+        plan = await connection.exec_driver_sql(
+            f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", parameters
+        )
+        top = plan.scalar_one()[0]["Plan"]
+
+    def scans(node: dict) -> list[tuple[str | None, float]]:
+        below = [found for child in node.get("Plans", []) for found in scans(child)]
+        if "Relation Name" not in node:
+            return below
+        read = node["Actual Rows"] + node.get("Rows Removed by Filter", 0)
+        return [(node.get("Index Name"), read), *below]
+
+    assert queue.cases == tuple(waiting)
+    assert scans(top) == [("ix_action_cases_waiting", 10)]
+    # The index is in the order of the queue, so nothing has to be sorted.
+    assert "'Sort'" not in str(top)

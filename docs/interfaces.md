@@ -100,7 +100,7 @@ Reading:
 - **Save the cursor only after the page is stored.** After a crash the same page is read again. Items are then seen twice, which the duplicate check handles, and none are lost. `DatabaseCheckpointStore` never commits by itself: store the page and save the cursor on one connection, in one transaction.
 - **Deleted items are listed in `deleted`.** A source that cannot report deletions leaves it empty.
 - **A page comes from one source instance**, and an item cannot be both changed and deleted in it. The runner checks that it is the connector's own instance, and that the cursor moves when `has_more` is true.
-- **A payload is read-only at every level**: lists arrive as tuples. It may still hold characters or numbers that the database refuses, so the mapping cleans them before anything is stored.
+- **A payload is read-only at every level**: lists arrive as tuples. It may still hold characters or numbers that the database refuses, so the mapping cleans them before anything is stored. NaN and infinite numbers are refused straight away, because JSON does not have them.
 - **Permissions stay in the payload.** When the source says who may see an item, the connector includes that, and the mapping turns it into an access label.
 - **Login details are given to the connector when it is created.** They never appear in a page or an error message.
 
@@ -198,9 +198,28 @@ An `ActionSpec` describes an action a pack offers: its name, the source it chang
 - **`case.command()` gives the connector its command.** A retry keeps the same key, so the connector can tell it has already run. A correction gets a new key, because it is a new change.
 - **The approval mode is saved with the case.** Changing the pack later does not change actions already proposed.
 
+### Storing cases
+
+The functions are in `knowledge_platform.storage`. Each one uses the caller's transaction.
+
+| Function | What it does |
+| --- | --- |
+| `add_action_case` | Stores a new case. An id that is taken raises `ActionCaseExistsError` |
+| `save_action_case` | Adds the new steps of a case |
+| `load_action_case` | Returns one case, or `None` |
+| `load_approval_queue` | Returns the cases that wait for a person, the longest waiting first |
+
+- **A decision on an outdated case is refused.** `save_action_case` raises `OutdatedActionCaseError` when the given case does not continue the stored one: another step was stored since, anything else differs, or the case is not stored at all. When two people decide at the same moment, the second one gets this error.
+- **A retry is safe.** When every step of the given case is already stored, it counts as saved, also when the same save runs twice at once or a later step was added since.
+- **The app must decide on the case the person saw.** If it loads a newer one and applies the decision to that, storage cannot tell.
+- **Rows are only added.** The platform's database account cannot change or delete a case or a log entry. A database trigger copies the number, status and time of the newest step to the case, and refuses a step that does not follow the last one.
+- **A person needs every label of a case.** Without them, `load_action_case` returns `None`, the same as for a case that does not exist.
+- **A stored case is checked when it is loaded.** The steps must follow each other, the history must be possible, and the status on the case must match its log. If not, `load_action_case` and `save_action_case` raise `StoredActionCaseError`.
+- **The queue skips a damaged case**, so it cannot hold up the others. Its id is in `damaged` and in the error log, and the app shows that something is missing. The queue looks only at cases whose stored status is waiting. If someone changes that status by hand, or adds a log row without these functions, the case can be missing from the queue without a message, until it is loaded by its id.
+
 Left for later phases:
 
-- **Storage** keeps `case_id` unique, and refuses a decision made on an outdated case, so two people cannot decide the same case differently. The worker claims a case before running it.
+- **The worker** claims a case before running it.
 - **The app** takes `person` from the login and checks that they may approve. A case is never loaded from what a browser sends.
 - **The worker** limits how often it retries, and stops at once on a `ConnectorError`. A person can then reject the case to close it.
 

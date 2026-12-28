@@ -1,5 +1,6 @@
 """Nested JSON that cannot be changed after it is accepted."""
 
+import math
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Annotated
@@ -26,6 +27,9 @@ def thaw(value: object, depth: int = 0) -> object:
         return {key: thaw(item, depth + 1) for key, item in value.items()}
     if isinstance(value, list | tuple):
         return [thaw(item, depth + 1) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        # JSON has no such number, and writing it would silently turn it into null.
+        raise ValueError("must not contain NaN or an infinite number")
     return value
 
 

@@ -207,3 +207,14 @@ def test_command_needs_a_key() -> None:
 def test_retry_delay_must_be_a_real_wait(seconds: float) -> None:
     with pytest.raises(ValueError, match="retry_after"):
         TemporaryConnectorError("busy", retry_after=seconds)
+
+
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), float("-inf")])
+def test_payload_refuses_a_number_that_json_does_not_have(number: float) -> None:
+    with pytest.raises(ValidationError, match="NaN or an infinite number"):
+        RawItem(ref=ref("1"), payload={"user": {"scores": [1.5, number]}})
+
+
+def test_a_receipt_refuses_a_number_that_json_does_not_have() -> None:
+    with pytest.raises(ValidationError, match="NaN or an infinite number"):
+        ActionReceipt(ref=ref("1"), already_done=False, previous={"score": float("nan")})
