@@ -1,10 +1,25 @@
 version: 2
 updates:
+  # Every entry waits 7 days, so a hijacked release is not picked up at once.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker-compose
     directory: /deploy/platform
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # A new Python version is a decision of its own, see docs/decisions/0004-python-3-14.md.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

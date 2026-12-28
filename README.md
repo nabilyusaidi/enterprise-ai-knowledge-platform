@@ -43,6 +43,8 @@ uv run ruff check . && uv run ruff format --check .  # lint and format check
 
 The storage tests need a running database. They are skipped when its settings are missing, and fail when the settings are there but the database is not running: see [Set up the database](docs/setup/database.md).
 
+To run the API in a container: see [Build and run the image](docs/setup/image.md).
+
 Commit and pull request rules are in [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## Project tracking
