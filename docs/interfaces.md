@@ -34,7 +34,7 @@ Rules:
 
 ## Field list
 
-A pack declares its record fields in a `FieldList`. Each `FieldSpec` has a name, a type, a description, and whether people can filter on it. The search form, the filters and the database indexes will be built from this list. `metadata` has no field list and is not checked beyond the rules above.
+A pack declares its record fields in a `FieldList`. Each `FieldSpec` has a name, a type, a description, and whether people can filter on it. The search form and the filters will be built from this list. `metadata` has no field list and is not checked beyond the rules above.
 
 | Type | Accepts |
 | --- | --- |

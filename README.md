@@ -28,7 +28,7 @@ Phase 2: storage. Finished phases are listed in the [changelog](CHANGELOG.md).
 
 ## Tech stack
 
-Python 3.14, FastAPI, pytest, uv, Ruff and GitHub Actions (decision records [0001](docs/decisions/0001-language-and-tooling.md) and [0004](docs/decisions/0004-python-3-14.md)). PostgreSQL and Docker Compose ([decision record](docs/decisions/0002-modular-monolith.md)). Proposed: pgvector.
+Python 3.14, FastAPI, pytest, uv, Ruff and GitHub Actions (decision records [0001](docs/decisions/0001-language-and-tooling.md) and [0004](docs/decisions/0004-python-3-14.md)). PostgreSQL 18 with pgvector, SQLAlchemy Core and Alembic ([0007](docs/decisions/0007-database-access.md)), run with Docker Compose ([0002](docs/decisions/0002-modular-monolith.md)).
 
 ## How to run
 
