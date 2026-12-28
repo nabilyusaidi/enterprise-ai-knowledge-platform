@@ -1,0 +1,100 @@
+[
+  {
+    "@timestamp": "2026-12-28T10:10:37.964Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.77.38.11",
+      "name": "web-01"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/ssh/sshd_config' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '3542' to '3567'\nOld modification time was: '1798452414', now it is '1798452637'\nOld md5sum was: '2ee4363f9c3b99940a80adf3202d8809'\nNew md5sum is : '621b652879105af3df9a344ea55794ab'\nOld sha1sum was: '261be25eff28b80ec6ed957f5e3f40466b69fe3d'\nNew sha1sum is : '9dfff681cc4277c92ac96a4e15b28e6a76501faf'\nOld sha256sum was: 'e5c45aa4dbbcced4cdc9e83aabb6971f559edf52b63ad6c2587ca7839f8c2a16'\nNew sha256sum is : '9d1af0b4c5358ab2c4fa3687c84893c4d5d0cab83db14259776dab19e56541bd'\n",
+    "id": "1798452637.106278",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 26,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "132a133\n> # lab change 1228-101037\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 34801914,
+      "md5_after": "621b652879105af3df9a344ea55794ab",
+      "md5_before": "2ee4363f9c3b99940a80adf3202d8809",
+      "mode": "realtime",
+      "mtime_after": "2026-12-28T10:10:37",
+      "mtime_before": "2026-12-28T10:06:54",
+      "path": "/etc/ssh/sshd_config",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "9dfff681cc4277c92ac96a4e15b28e6a76501faf",
+      "sha1_before": "261be25eff28b80ec6ed957f5e3f40466b69fe3d",
+      "sha256_after": "9d1af0b4c5358ab2c4fa3687c84893c4d5d0cab83db14259776dab19e56541bd",
+      "sha256_before": "e5c45aa4dbbcced4cdc9e83aabb6971f559edf52b63ad6c2587ca7839f8c2a16",
+      "size_after": "3567",
+      "size_before": "3542",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-28T10:10:37.964+0000"
+  }
+]

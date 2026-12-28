@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
@@ -63,6 +63,8 @@ class Alert:
     level: int
     description: str
     path: str
+    # The whole alert, as Wazuh stored it.
+    source: Mapping[str, object] = field(default_factory=dict)
 
 
 def run_in(machine: str, script: str, *arguments: str) -> None:
@@ -200,6 +202,7 @@ def parse_alerts(response: Mapping[str, object]) -> list[Alert]:
             level=hit["_source"]["rule"]["level"],
             description=hit["_source"]["rule"]["description"],
             path=hit["_source"].get("syscheck", {}).get("path", ""),
+            source=hit["_source"],
         )
         for hit in response["hits"]["hits"]  # type: ignore[index]
     ]
@@ -209,7 +212,6 @@ def fetch_alerts(password: str, machine: str, since: datetime) -> list[Alert]:
     query = {
         "size": MAX_ALERTS,
         "sort": [{"timestamp": "asc"}],
-        "_source": ["timestamp", "rule.id", "rule.level", "rule.description", "syscheck.path"],
         "query": {
             "bool": {
                 "filter": [
@@ -282,8 +284,8 @@ def format_alerts(alerts: list[Alert]) -> str:
     return "\n".join(lines) or "  none"
 
 
-def run(name: str) -> int:
-    """Runs a situation, shows its alerts, and returns 1 when an expected one is missing."""
+def create_alerts(name: str) -> tuple[list[Alert], list[ExpectedAlert]]:
+    """Runs a situation and shows its alerts. Returns them, and the expected ones missing."""
     situation = SITUATIONS[name]
     password = read_indexer_password(WAZUH_FOLDER / ".env")
 
@@ -298,15 +300,19 @@ def run(name: str) -> int:
         sys.stderr.write(f"Missing: rule {expected.rule_id} ({expected.meaning})\n")
     if missing:
         sys.stderr.write("Some alerts come at most once a minute. Wait a minute and try again.\n")
+    return alerts, missing
+
+
+def run(name: str) -> int:
+    """Returns 1 when an expected alert is missing."""
+    _alerts, missing = create_alerts(name)
     return 1 if missing else 0
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Run one lab situation and show its alerts.")
-    parser.add_argument("situation", choices=SITUATIONS)
-    name = parser.parse_args().situation
+def report_errors(action: Callable[[], int]) -> int:
+    """Runs the action. A failure becomes advice on the error output and exit code 1."""
     try:
-        return run(name)
+        return action()
     except FileNotFoundError as error:
         sys.stderr.write(f"Not found: {error.filename}. Run deploy/wazuh/setup.sh first.\n")
     except ValueError as error:
@@ -319,6 +325,13 @@ def main() -> int:
     except OSError as error:
         sys.stderr.write(f"The indexer did not answer ({error}). Check that Wazuh is running.\n")
     return 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run one lab situation and show its alerts.")
+    parser.add_argument("situation", choices=SITUATIONS)
+    name = parser.parse_args().situation
+    return report_errors(lambda: run(name))
 
 
 if __name__ == "__main__":

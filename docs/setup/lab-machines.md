@@ -50,6 +50,8 @@ Wait a minute before you repeat a sign-in situation: Wazuh gives the "many failu
 
 Run one situation at a time on the same machine. Otherwise the list also shows the alerts of the other one.
 
+To save the alerts of all situations as test samples, see [the samples](../../samples/wazuh/README.md).
+
 ## What creates no alert of its own
 
 - **The sign-in after many failures** has no "successful sign-in" alert (5715). Wazuh gives one alert per event, and here that is 40112. A search for successful sign-ins must include both rules.

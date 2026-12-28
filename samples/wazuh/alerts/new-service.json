@@ -1,0 +1,76 @@
+[
+  {
+    "@timestamp": "2026-12-28T10:11:16.191Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.77.38.11",
+      "name": "web-01"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/systemd/system/lab-1228-101115.service' added\nMode: realtime\n",
+    "id": "1798452676.137675",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 12,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 34808333,
+      "md5_after": "3565ebdd263d5f160f0694d7c5315c6a",
+      "mode": "realtime",
+      "mtime_after": "2026-12-28T10:11:16",
+      "path": "/etc/systemd/system/lab-1228-101115.service",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "0cab91461bbab30bd4079ae473f3929c7a9c21a2",
+      "sha256_after": "67f943dfd546f0e20c3691604f185a4bf14498c92517c9785fdb416fd7467bf5",
+      "size_after": "72",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-28T10:11:16.191+0000"
+  }
+]
