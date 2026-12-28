@@ -54,6 +54,37 @@ jobs:
         if: failure() && steps.database.outcome != 'skipped'
         run: docker compose --file deploy/platform/compose.yaml logs --tail 50
 
+  build-image:
+    name: Build image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build --tag knowledge-platform:ci .
+
+      # It prints the container's log when a check fails.
+      - name: Start the image and check it
+        run: deploy/platform/check-image.sh knowledge-platform:ci
+
+      - name: Start the database
+        id: database
+        run: |
+          deploy/platform/setup.sh
+          docker compose --file deploy/platform/compose.yaml up --detach --wait --wait-timeout 90
+
+      - name: Run the migrations from the image
+        env:
+          PLATFORM_IMAGE: knowledge-platform:ci
+        run: deploy/platform/check-migrations.sh
+
+      - name: Show the database log
+        if: failure() && steps.database.outcome != 'skipped'
+        run: docker compose --file deploy/platform/compose.yaml logs --tail 50
+
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-24.04

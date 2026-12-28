@@ -48,5 +48,31 @@ services:
         max-size: 10m
         max-file: "3"
 
+  # Updates the tables, then stops. Starts only when asked for: docker compose run --rm migrate
+  # Guide: docs/setup/image.md
+  migrate:
+    profiles: [migrate]
+    image: ${PLATFORM_IMAGE:-knowledge-platform}
+    # The image is built on this machine, so it must never come from a public registry.
+    pull_policy: never
+    command: python -m knowledge_platform.storage.migrate
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 128
+    # Only what a migration needs, so not the other two passwords.
+    environment:
+      DATABASE_HOST: database
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: knowledge
+      # The connection stays inside the private network of these containers.
+      DATABASE_SSL_MODE: disable
+      DATABASE_OWNER_PASSWORD: ${DATABASE_OWNER_PASSWORD:?run ./setup.sh first}
+
 volumes:
   database-data:

@@ -1,0 +1,46 @@
+# Build and run the image
+
+One Docker image holds the platform. Its default command starts the API, which has only `/health` so far.
+
+## Build
+
+From the root of the repository:
+
+```bash
+docker build --tag knowledge-platform .
+```
+
+Only `pyproject.toml`, `uv.lock` and `src/` go into the build. `.dockerignore` keeps everything else out, including `.env` files, keys and logs.
+
+## Run the API
+
+```bash
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --publish 127.0.0.1:8000:8000 knowledge-platform
+```
+
+Open <http://127.0.0.1:8000/health>. It answers `{"status":"ok"}`.
+
+Keep `127.0.0.1` in the `--publish` option. Without it, other devices on your network can reach the API, which has no login yet.
+
+## Run the migrations
+
+The same image can update the [database](database.md). Build the image first. Then, from `deploy/platform`, with the database set up:
+
+```bash
+docker compose run --rm migrate
+```
+
+It starts the database when it is not running yet. The container gets the password of `knowledge_owner` only, and connects over the private network of the containers. Build the image again after every update of the code, because the migrations are inside it.
+
+## Check the image
+
+From the root of the repository:
+
+```bash
+deploy/platform/check-image.sh knowledge-platform
+```
+
+This starts the image with a read-only file system and no extra rights. It checks that `/health` answers, that Docker reports the container as healthy, that the process is not root, and that no development packages are inside.
+
+CI runs this script on every pull request, in the job "Build image". The job then runs `deploy/platform/check-migrations.sh`, which updates an empty database twice with the image. The second run must change nothing.

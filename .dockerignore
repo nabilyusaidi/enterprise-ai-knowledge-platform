@@ -1,0 +1,12 @@
+# Nothing goes into the build unless it is listed here.
+*
+!pyproject.toml
+!uv.lock
+!src/
+**/__pycache__/
+# Secrets and logs stay out at every depth, also inside the folders above.
+**/.env*
+**/*.env
+**/*.pem
+**/*.key
+**/*.log
