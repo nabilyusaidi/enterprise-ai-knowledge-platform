@@ -1,0 +1,57 @@
+# Set up the database
+
+This guide starts PostgreSQL 18 with pgvector on one PC with Docker. The choice is explained in decision record [0007](../decisions/0007-database-access.md).
+
+## Start
+
+From `deploy/platform`:
+
+```bash
+./setup.sh                             # once: writes new passwords to .env
+docker compose up --detach --wait
+```
+
+Then create or update the tables, from the root of the repository:
+
+```bash
+uv run --env-file deploy/platform/.env python -m knowledge_platform.storage.migrate
+```
+
+Run this command again after every update. It does nothing when the tables are up to date.
+
+The database listens on `127.0.0.1` only, on port 5442. To use another port, change `DATABASE_PORT` in `.env` and start again. All settings are listed in `deploy/platform/.env.example`.
+
+## Accounts
+
+| Account | Used for | Can change tables |
+| --- | --- | --- |
+| `knowledge_owner` | Migrations and tests | Yes |
+| `knowledge_app` | The API and the worker | No. Each migration grants what it needs, table by table |
+| `postgres` | Setting up the server. The platform never signs in with it | Yes |
+
+## Run the tests
+
+```bash
+uv run --env-file deploy/platform/.env pytest
+```
+
+Each run makes a database of its own and removes it afterwards, so your data is not touched. Without the settings, the tests that need a database are skipped. In CI they fail instead.
+
+## Add a table
+
+1. Describe it with SQLAlchemy in a module of `knowledge_platform.storage`, attached to the shared `metadata`, and import that module in the package's `__init__.py`.
+2. Add a file to `src/knowledge_platform/storage/migrations/versions/` with the next number. Its `down_revision` is the number before it. Create the table there, and grant `knowledge_app` only the rights it needs.
+3. Run the tests. One of them fails when the tables, columns, types or indexes of the two descriptions differ. It does not compare default values, check constraints or grants, so test those yourself.
+
+Migrations only go forward. To undo one, write a new one.
+
+## Stop, or start over
+
+`docker compose stop` keeps the data. To delete **all data** and the passwords:
+
+```bash
+docker compose down --volumes
+rm .env
+```
+
+If `docker compose up` reports the database as unhealthy on the very first start, creating the accounts failed. Look at `docker compose logs`, fix the cause, and start over as above.

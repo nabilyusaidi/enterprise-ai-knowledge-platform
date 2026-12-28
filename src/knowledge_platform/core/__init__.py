@@ -9,6 +9,7 @@ from knowledge_platform.core.actions import (
     ActionStatus,
     ApprovalMode,
 )
+from knowledge_platform.core.base import ReadOnlyModel
 from knowledge_platform.core.connector import (
     ActionCommand,
     ActionConnector,
@@ -97,6 +98,7 @@ __all__ = [
     "PackSource",
     "PassageEvidence",
     "RawItem",
+    "ReadOnlyModel",
     "Record",
     "RecordCount",
     "RecordEvidence",

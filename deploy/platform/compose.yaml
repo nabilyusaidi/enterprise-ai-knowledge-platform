@@ -1,0 +1,52 @@
+# The platform's database. Run ./setup.sh once before the first start.
+# Guide: docs/setup/database.md
+name: knowledge-platform
+
+services:
+  database:
+    # PostgreSQL 18.7 with pgvector 1.0.0, see docs/decisions/0007-database-access.md
+    image: pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+    restart: unless-stopped
+    user: postgres
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    memswap_limit: 1g
+    shm_size: 256m
+    pids_limit: 256
+    # Terse: the longer error messages repeat whole rows, and those can hold passwords.
+    command: postgres -c shared_buffers=256MB -c log_error_verbosity=terse
+    # Open to this machine only.
+    ports:
+      - "127.0.0.1:${DATABASE_PORT:-5442}:5432"
+    environment:
+      POSTGRES_PASSWORD: ${DATABASE_ADMIN_PASSWORD:?run ./setup.sh first}
+      DATABASE_OWNER_PASSWORD: ${DATABASE_OWNER_PASSWORD:?run ./setup.sh first}
+      DATABASE_APP_PASSWORD: ${DATABASE_APP_PASSWORD:?run ./setup.sh first}
+    volumes:
+      # From version 18 the image keeps its data in a folder per version below this path.
+      - database-data:/var/lib/postgresql
+      # A missing file stops the start with an error; the short form would create a folder.
+      - type: bind
+        source: ./config/create-accounts.sql
+        target: /docker-entrypoint-initdb.d/create-accounts.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Over TCP, because the first start runs a temporary server that listens on a socket only.
+      # Signs in with the app account: when the first start failed halfway, it does not exist.
+      test: ["CMD", "psql", "--host=127.0.0.1", "--username=knowledge_app", "--dbname=knowledge", "--no-password", "--quiet", "--command=SELECT 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+      start_interval: 1s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  database-data:
