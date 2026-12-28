@@ -60,7 +60,7 @@ Each layer is mostly engine, with a small part supplied by the pack.
 | --- | --- | --- |
 | 2 Connectors | The connector contract (fetch, and optionally carry out an action); the runner that schedules connectors, records where each one stopped, and retries | The connector for its source |
 | 3 Ingestion | Skipping duplicates, splitting into chunks, creating embeddings, writing to storage | The mapping from a raw item to the common shape |
-| 4 Storage | Tables for records, chunks, approvals, the action log, jobs and where each connector stopped | Which extra fields exist and which of them get an index |
+| 4 Storage | Tables for records, chunks, approvals, the action log, jobs and where each connector stopped; one index that covers the fields of every pack | Which extra fields exist |
 | 5 Retrieval | Exact filter, keyword search, search by meaning, merging results, top-k, permissions | Which fields can be filtered on |
 | 6 AI agent | Calling the model, the step-by-step tool loop, citation rules, the approval queue, the action log | Checklists, prompts, tools, possible verdicts, actions and the approval mode of each |
 | 7 App and API | Ask, investigate, the approval queue | How its records and reports are shown |
@@ -89,7 +89,7 @@ Every source fits one or both of two shapes:
 | ITSM system | Tickets | Knowledge articles |
 | The platform itself | Approvals, action log | Approved investigation reports |
 
-- **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) get their own indexes, because the investigation checklist filters on them with time ranges.
+- **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) share one index for exact matches, because the investigation checklist filters on them with time ranges. "At least" and "at most" filters do not use it. A new filterable field needs no new index ([0007](decisions/0007-database-access.md)).
 - **Documents** are split into chunks. Each chunk keeps its embedding, its source id and its metadata, so a citation can point back to the exact document.
 - **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
 
@@ -238,6 +238,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - Python 3.14 ([0004](decisions/0004-python-3-14.md)); FastAPI, pytest, uv, Ruff, GitHub Actions ([0001](decisions/0001-language-and-tooling.md))
 - Modular monolith with an API process and a worker process ([0002](decisions/0002-modular-monolith.md))
 - PostgreSQL for storage and the job table, run with Docker Compose ([0002](decisions/0002-modular-monolith.md))
+- PostgreSQL 18 with pgvector for embeddings, SQLAlchemy Core with psycopg 3, and Alembic for migrations ([0007](decisions/0007-database-access.md))
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
 - Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
 - Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
@@ -245,7 +246,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 
 **Proposed:**
 
-- pgvector for embeddings in PostgreSQL
 - A shared `embedding` package used by ingestion and retrieval
 - A local embedding model, run on the GPU; the model is chosen during ingestion work
 - A hosted language model for answers and the AI agent. The data is lab data only: no company or client data goes to it
@@ -266,5 +266,4 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
 | How a check gets settings that are not logins, such as the address ranges of our own network | During the Wazuh pack |
-| How a pack's filterable fields become indexes (migrations per pack, or indexes created from the field list) | During storage work |
 | How logins work | During app and API work |

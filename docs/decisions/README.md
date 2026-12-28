@@ -20,3 +20,4 @@ A record is not edited after it is accepted. To change a decision, write a new r
 | [0004](0004-python-3-14.md) | Python 3.14 | Accepted |
 | [0005](0005-wazuh-4-14.md) | Wazuh 4.14.12 | Accepted |
 | [0006](0006-public-datasets.md) | No public security datasets for now | Accepted |
+| [0007](0007-database-access.md) | PostgreSQL 18 with SQLAlchemy Core, Alembic and one shared index for pack fields | Accepted |
