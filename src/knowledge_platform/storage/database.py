@@ -2,12 +2,15 @@
 
 from types import MappingProxyType
 
-from sqlalchemy import URL
+import psycopg
+from sqlalchemy import URL, Engine, ExceptionContext, event
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from knowledge_platform.storage.settings import DatabaseSettings
 
 MILLISECONDS = 1000
+# The SQLSTATE class of values the server cannot read. Its main message quotes the value.
+_BAD_VALUE_CLASS = "22"
 # The server cannot report anything when the network to it is gone. These give up after about
 # 25 seconds without a sign of life, also while a query is running.
 _NETWORK_CHECKS = MappingProxyType(
@@ -50,7 +53,7 @@ def connection_arguments(
 
 def create_database_engine(settings: DatabaseSettings) -> AsyncEngine:
     """Create the engine a process shares. The caller disposes of it at shutdown."""
-    return create_async_engine(
+    engine = create_async_engine(
         database_url(settings),
         pool_size=settings.pool_size,
         max_overflow=0,
@@ -62,3 +65,32 @@ def create_database_engine(settings: DatabaseSettings) -> AsyncEngine:
             settings, statement_timeout_seconds=settings.statement_timeout_seconds
         ),
     )
+    hide_row_values(engine.sync_engine)
+    return engine
+
+
+def hide_row_values(engine: Engine) -> None:
+    """Keep stored values out of error messages, which end up in logs.
+
+    The server adds details such as the whole refused row. The class of the error, its SQLSTATE
+    and its main message, with the name of the constraint, stay.
+
+    The values are still in `error.orig.diag` and `error.params`, so never log those. A message
+    raised by a trigger is kept as it is, so triggers must not put stored text in it.
+    """
+    event.listen(engine, "handle_error", _shorten_message)
+
+
+def _shorten_message(context: ExceptionContext) -> None:
+    error = context.original_exception
+    # Without a SQLSTATE the message comes from the driver, which adds no values.
+    if not isinstance(error, psycopg.Error) or error.sqlstate is None:
+        return
+    quotes_value = error.sqlstate.startswith(_BAD_VALUE_CLASS)
+    reason = "the server cannot read a value" if quotes_value else error.diag.message_primary
+    message = f"{reason} (SQLSTATE {error.sqlstate})"
+    # Both are changed in place: a replacement would still carry the original as its cause.
+    error.args = (message,)
+    if context.sqlalchemy_exception is not None:
+        kind = type(error)
+        context.sqlalchemy_exception.args = (f"({kind.__module__}.{kind.__name__}) {message}",)

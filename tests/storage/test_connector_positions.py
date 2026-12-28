@@ -67,7 +67,7 @@ async def test_the_position_does_not_move_when_storing_the_page_fails(
             await DatabaseCheckpointStore(connection).save("wazuh", "lab", "page 2")
             await connection.execute(text("SELECT 1 / 0"))
 
-    with pytest.raises(DBAPIError, match="division by zero"):
+    with pytest.raises(DBAPIError, match="DivisionByZero"):
         await store_page()
 
     assert await _load(app_engine, "wazuh", "lab") == "page 1"

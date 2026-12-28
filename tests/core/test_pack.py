@@ -387,7 +387,7 @@ def test_mapping_error_counts_unknown_names_and_stays_short() -> None:
 
 
 def test_mapping_error_shortens_a_long_id() -> None:
-    ref = SourceRef(source="sensors", instance="lab", source_id="x" * 100_000)
+    ref = SourceRef(source="sensors", instance="lab", source_id="x" * 512)
 
     with pytest.raises(MappingError) as caught:
         READINGS.map(RawItem(ref=ref, payload={}))
