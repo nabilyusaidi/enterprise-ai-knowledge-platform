@@ -1,8 +1,8 @@
 import asyncio
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fake_retriever import FakeRetriever
 from pydantic import ValidationError
 
 from knowledge_platform.core import (
@@ -16,11 +16,9 @@ from knowledge_platform.core import (
     FilterOperator,
     PassageEvidence,
     Record,
-    RecordEvidence,
     RecordQuery,
     RetrievalError,
     Retriever,
-    SearchResults,
     SourceRef,
     check_filters,
 )
@@ -62,69 +60,6 @@ def equals(field: str, value: object) -> Filter:
     return Filter.model_validate({"field": field, "operator": "equals", "value": value})
 
 
-def as_comparable(name: str, value: object) -> object:
-    if name == "seen" and isinstance(value, str):
-        return datetime.fromisoformat(value)
-    return value
-
-
-def matches(record: Record, item: Filter) -> bool:
-    if item.field not in record.fields:
-        return False
-    found = as_comparable(item.field, record.fields[item.field])
-    wanted = as_comparable(item.field, item.value)
-    compare: dict[FilterOperator, Callable[[], bool]] = {
-        FilterOperator.EQUALS: lambda: found == wanted,
-        FilterOperator.ANY_OF: lambda: found in wanted,  # type: ignore[operator]
-        FilterOperator.AT_LEAST: lambda: found >= wanted,  # type: ignore[operator]
-        FilterOperator.AT_MOST: lambda: found <= wanted,  # type: ignore[operator]
-        FilterOperator.CONTAINS: lambda: wanted in found,  # type: ignore[operator]
-    }
-    return compare[item.operator]()
-
-
-class FakeRetriever:
-    def __init__(self, records: list[Record], passages: list[PassageEvidence]) -> None:
-        self._records = records
-        self._passages = passages
-
-    def _matching(self, query: RecordQuery) -> list[Record]:
-        check_filters(query.filters, FIELDS)
-        found = [
-            record
-            for record in self._records
-            if record.access_label in query.access_labels
-            and record.ref.source == query.source
-            and (query.occurred_from is None or record.occurred_at >= query.occurred_from)
-            and (query.occurred_before is None or record.occurred_at < query.occurred_before)
-            and (not query.kinds or record.kind in query.kinds)
-            and all(matches(record, item) for item in query.filters)
-        ]
-        return sorted(found, key=lambda record: record.occurred_at, reverse=not query.oldest_first)
-
-    async def search_records(self, query: RecordQuery) -> SearchResults[RecordEvidence]:
-        found = self._matching(query)
-        return SearchResults[RecordEvidence](
-            evidence=tuple(RecordEvidence(record=record) for record in found[: query.limit]),
-            has_more=len(found) > query.limit,
-        )
-
-    async def count_records(self, query: RecordQuery) -> int:
-        return len(self._matching(query))
-
-    async def search_documents(self, query: DocumentQuery) -> SearchResults[PassageEvidence]:
-        found = [
-            item
-            for item in self._passages
-            if item.access_label in query.access_labels
-            and (not query.kinds or item.kind in query.kinds)
-            and query.text.lower() in f"{item.title} {item.text}".lower()
-        ]
-        return SearchResults[PassageEvidence](
-            evidence=tuple(found[: query.limit]), has_more=len(found) > query.limit
-        )
-
-
 class BrokenRetriever(FakeRetriever):
     async def count_records(self, query: RecordQuery) -> int:
         raise RetrievalError("the database did not answer")
@@ -142,7 +77,7 @@ PASSAGE = PassageEvidence(
 
 
 def retriever(*records: Record) -> Retriever:
-    return FakeRetriever(list(records), [PASSAGE])
+    return FakeRetriever(FIELDS, records, [PASSAGE])
 
 
 def test_every_result_cites_its_source() -> None:
@@ -167,6 +102,28 @@ def test_items_with_another_label_are_never_returned_or_counted() -> None:
 
     assert [item.record.title for item in results.evidence] == ["Alert 1"]
     assert asyncio.run(engine.count_records(record_query())) == 1
+
+
+def test_records_without_a_time_are_left_out_of_a_time_range() -> None:
+    timeless = alert(5).model_copy(update={"occurred_at": None})
+    engine = retriever(alert(1), timeless)
+
+    since = record_query(occurred_from=START)
+    until = record_query(occurred_before=START + timedelta(days=30))
+
+    assert asyncio.run(engine.count_records(record_query())) == 2
+    assert asyncio.run(engine.count_records(since)) == 1
+    assert asyncio.run(engine.count_records(until)) == 1
+
+
+@pytest.mark.parametrize("oldest_first", [False, True])
+def test_records_without_a_time_come_last(oldest_first: bool) -> None:
+    timeless = alert(5).model_copy(update={"occurred_at": None})
+    engine = retriever(timeless, alert(1), alert(2))
+
+    results = asyncio.run(engine.search_records(record_query(oldest_first=oldest_first)))
+
+    assert results.evidence[-1].record == timeless
 
 
 def test_filters_and_time_range_narrow_the_search() -> None:
@@ -231,7 +188,7 @@ def test_a_cut_list_says_so_and_the_count_ignores_the_limit() -> None:
 
 def test_a_failed_search_is_an_error() -> None:
     with pytest.raises(RetrievalError):
-        asyncio.run(BrokenRetriever([], []).count_records(record_query()))
+        asyncio.run(BrokenRetriever(FIELDS, []).count_records(record_query()))
 
 
 @pytest.mark.parametrize("labels", [None, [], ["SOC"], [""]])

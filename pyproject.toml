@@ -14,6 +14,8 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Lets every test folder import the shared helpers in tests/.
+pythonpath = ["tests"]
 
 [tool.ruff]
 line-length = 99
