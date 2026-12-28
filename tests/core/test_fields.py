@@ -62,6 +62,8 @@ def test_filterable_lists_only_marked_fields() -> None:
         ("first_seen", "2026-12-24T03:00:00"),
         ("first_seen", "2026-12-24x03:00:00+08:00"),
         ("first_seen", "2026-13-24T03:00:00+08:00"),
+        # PostgreSQL cannot read a time zone this large.
+        ("first_seen", "2026-12-24T03:00:00+16:00"),
         ("rule_groups", "sshd"),
         ("rule_groups", (1, 2)),
         ("full_log", 7),

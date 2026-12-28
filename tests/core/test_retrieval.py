@@ -210,6 +210,46 @@ def test_limit_is_bounded(limit: object) -> None:
         record_query(limit=limit)
 
 
+def values(count: int) -> tuple[str, ...]:
+    return tuple(str(number) for number in range(count))
+
+
+def test_a_search_of_the_largest_size_is_accepted() -> None:
+    many = Filter(field="source_ip", operator="any_of", value=values(100))
+    long = equals("source_ip", "x" * 1000)
+
+    query = record_query(kinds=values(50), filters=(many, long) * 10)
+
+    assert (len(query.kinds), len(query.filters)) == (50, 20)
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"kinds": values(51)}, "at most 50"),
+        ({"filters": (equals("source_ip", "x"),) * 21}, "at most 20"),
+        ({"kinds": ["x" * 1001]}, "at most 1000"),
+        ({"source": "x" * 1001}, "at most 1000"),
+    ],
+)
+def test_a_search_that_is_too_large_is_refused(changes: dict[str, object], problem: str) -> None:
+    with pytest.raises(ValidationError, match=problem):
+        record_query(**changes)
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        (values(101), "at most 100 values"),
+        ("x" * 1001, "at most 1000 characters"),
+        (("a", "x" * 1001), "at most 1000 characters"),
+    ],
+)
+def test_a_filter_that_is_too_large_is_refused(value: object, problem: str) -> None:
+    with pytest.raises(ValidationError, match=problem):
+        Filter(field="source_ip", operator="any_of", value=value)
+
+
 def test_time_range_must_go_forward() -> None:
     with pytest.raises(ValidationError, match="occurred_from"):
         record_query(occurred_from=START, occurred_before=START)

@@ -43,7 +43,8 @@ def connection_arguments(
     statement_timeout = statement_timeout_seconds * MILLISECONDS
     return {
         "connect_timeout": settings.connect_timeout_seconds,
-        "options": f"-c statement_timeout={statement_timeout}",
+        # In another time zone, a time at the edge of year 1 or 9999 cannot be read by Python.
+        "options": f"-c statement_timeout={statement_timeout} -c timezone=UTC",
         "sslmode": settings.ssl_mode,
         # A false server cannot ask for the password as plain text.
         "require_auth": "scram-sha-256",

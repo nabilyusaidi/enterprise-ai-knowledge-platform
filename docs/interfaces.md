@@ -42,7 +42,7 @@ A pack declares its record fields in a `FieldList`. Each `FieldSpec` has a name,
 | `integer` | A whole number |
 | `number` | A whole or decimal number |
 | `boolean` | True or false |
-| `datetime` | ISO 8601 text with seconds and a time zone, for example `2026-12-24T03:00:00Z` |
+| `datetime` | ISO 8601 text with seconds and a time zone of less than 16 hours, for example `2026-12-24T03:00:00Z` |
 | `ip` | An IPv4 or IPv6 address as text, in its standard short form, so an exact filter finds every match |
 | `text_list` | A list of texts |
 
@@ -135,9 +135,11 @@ Rules:
 - **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted.
 - **Every result has a `citation`**: the `ref` of the record, or the `ref` of the document and the number of the passage.
 - **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
+- **A search has a maximum size:** 20 filters, 50 kinds, 100 values in one `any_of` and 1,000 characters in a filter text, a kind or a source. A larger one is refused before it reaches the database. In PostgreSQL a search also stops at the time limit in the settings, and after about 70 seconds at the latest.
 - **A failed search raises `RetrievalError`.** An empty result always means that nothing was found. The message never contains search text or database details.
 - **The time range includes `occurred_from` and stops before `occurred_before`**, so two ranges side by side never count an item twice.
 - **A record without a time never matches a time range.** In a search without a range it comes last, whether the order is newest or oldest first. PostgreSQL puts empty times first in a newest-first search, so the query has to ask for them last.
+- **Records with the same time have a fixed order.** The one stored first counts as the oldest. The same goes for records without a time.
 - **`kinds` narrows the search** to any of the kinds listed, for example `runbook`. Left empty, it means all kinds.
 - **A record must match every filter.** A record without the field does not match.
 - **`score` only compares results of the same search.** It is not a percentage.
@@ -155,7 +157,12 @@ A `Filter` has a field, an operator and a value. `check_filters` compares filter
 | `at_least`, `at_most` | `integer`, `number`, `datetime` | One value |
 | `contains` | `text_list` | One text |
 
-Filters on `datetime` fields compare moments in time, not text: `11:00+08:00` equals `03:00Z`.
+- **Filters on `datetime` fields compare moments in time**, not text: `11:00+08:00` equals `03:00Z`.
+- **Numbers compare by the value that is written**, so `5` equals `5.0`. A number never equals true or false.
+- **Text compares exactly**, with capitals and spaces. No character has a special meaning.
+- **A stored value of the wrong type does not match**, the same as a missing field. The check of the field list keeps such values out when a source is mapped.
+
+In PostgreSQL, `search_records` and `count_records` of `knowledge_platform.storage` follow these rules. They take the engine, the query and the field list of its source.
 
 ## Tools and actions
 

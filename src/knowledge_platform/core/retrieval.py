@@ -25,8 +25,15 @@ from knowledge_platform.core.items import (
 )
 
 MAX_RESULTS = 100
+# A search is built before the database can stop it, so a very large one would hold up the process.
+MAX_FILTERS = 20
+MAX_KINDS = 50
+MAX_FILTER_VALUES = 100
+MAX_FILTER_TEXT = 1000
 
 type AccessLabels = Annotated[frozenset[AccessLabel], Field(min_length=1)]
+type ShortText = Annotated[RequiredText, Field(max_length=MAX_FILTER_TEXT)]
+type Kinds = Annotated[frozenset[ShortText], Field(max_length=MAX_KINDS)]
 type Limit = Annotated[int, Strict(), Field(ge=1, le=MAX_RESULTS)]
 
 
@@ -58,6 +65,15 @@ class Filter(ReadOnlyModel):
     field: FieldName
     operator: FilterOperator
     value: FieldValue
+
+    @model_validator(mode="after")
+    def _is_not_too_large(self) -> Self:
+        values = self.value if isinstance(self.value, tuple) else (self.value,)
+        if len(values) > MAX_FILTER_VALUES:
+            raise ValueError(f"a filter takes at most {MAX_FILTER_VALUES} values")
+        if any(isinstance(value, str) and len(value) > MAX_FILTER_TEXT for value in values):
+            raise ValueError(f"a text in a filter has at most {MAX_FILTER_TEXT} characters")
+        return self
 
 
 def check_filters(filters: tuple[Filter, ...], field_list: FieldList) -> None:
@@ -93,11 +109,11 @@ class RecordQuery(ReadOnlyModel):
     """
 
     access_labels: AccessLabels
-    source: RequiredText
-    kinds: frozenset[RequiredText] = frozenset()
+    source: ShortText
+    kinds: Kinds = frozenset()
     occurred_from: UtcDatetime | None = None
     occurred_before: UtcDatetime | None = None
-    filters: tuple[Filter, ...] = ()
+    filters: tuple[Filter, ...] = Field(default=(), max_length=MAX_FILTERS)
     oldest_first: bool = False
     limit: Limit
 
@@ -117,7 +133,7 @@ class DocumentQuery(ReadOnlyModel):
 
     access_labels: AccessLabels
     text: RequiredText
-    kinds: frozenset[RequiredText] = frozenset()
+    kinds: Kinds = frozenset()
     limit: Limit
 
 

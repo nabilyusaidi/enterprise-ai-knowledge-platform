@@ -15,8 +15,9 @@ from pydantic import Field, Strict, model_validator
 from knowledge_platform.core.base import ReadOnlyModel
 from knowledge_platform.core.items import FieldValue, RequiredText
 
+# PostgreSQL reads time zones of less than 16 hours. Real ones stop at 14.
 _ISO_DATETIME = re.compile(
-    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:[0-5]\d)", re.ASCII
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-](0\d|1[0-5]):[0-5]\d)", re.ASCII
 )
 
 

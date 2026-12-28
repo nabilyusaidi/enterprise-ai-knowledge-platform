@@ -110,7 +110,7 @@ def test_every_connection_has_its_limits() -> None:
     arguments = connection_arguments(settings, statement_timeout_seconds=900)
 
     assert arguments["connect_timeout"] == settings.connect_timeout_seconds
-    assert arguments["options"] == "-c statement_timeout=900000"
+    assert arguments["options"] == "-c statement_timeout=900000 -c timezone=UTC"
     assert arguments["keepalives"] == 1
     # A long statement limit must not make a lost network go unnoticed.
     assert arguments["tcp_user_timeout"] == 25_000
