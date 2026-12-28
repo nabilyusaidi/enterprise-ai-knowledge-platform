@@ -4,8 +4,11 @@ version = "0.2.0"
 description = "Connects enterprise data sources to retrieval and AI agents."
 requires-python = ">=3.14,<3.15"
 dependencies = [
+    "alembic>=1.20",
     "fastapi>=0.168",
+    "psycopg[binary]>=3.3",
     "pydantic>=2.14",
+    "sqlalchemy[asyncio]>=2.1",
 ]
 
 [build-system]
@@ -16,6 +19,8 @@ build-backend = "uv_build"
 testpaths = ["tests"]
 # Lets every test folder import the shared helpers in tests/.
 pythonpath = ["tests"]
+# The long form prints the arguments of every call, and those of a failed connection hold a password.
+addopts = "--tb=short"
 
 [tool.ruff]
 line-length = 99
@@ -29,6 +34,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "ANN", "T20", "BLE", "
 
 [dependency-groups]
 dev = [
+    "anyio>=4",
     "httpx2>=2.18",
     "import-linter>=2.17",
     "pytest>=9",

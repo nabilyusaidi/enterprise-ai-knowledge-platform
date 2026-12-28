@@ -40,8 +40,19 @@ jobs:
       - name: Check import boundaries
         run: uv run lint-imports pyproject.toml --no-cache
 
+      # The passwords are made for this run only. The machine is thrown away afterwards.
+      - name: Start the database
+        id: database
+        run: |
+          deploy/platform/setup.sh
+          docker compose --file deploy/platform/compose.yaml up --detach --wait --wait-timeout 90
+
       - name: Run tests
-        run: uv run pytest
+        run: uv run --env-file deploy/platform/.env pytest
+
+      - name: Show the database log
+        if: failure() && steps.database.outcome != 'skipped'
+        run: docker compose --file deploy/platform/compose.yaml logs --tail 50
 
   secret-scan:
     name: Secret scan
