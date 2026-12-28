@@ -1,8 +1,8 @@
 # Wazuh samples
 
-Real alerts from our own [Wazuh lab](../../docs/setup/wazuh.md), version 4.14.12, for tests that must run without a Wazuh server.
+Real alerts from our own [Wazuh lab](../../docs/setup/wazuh.md), version 4.14.12, for tests that must run without a Wazuh server. With them come the two things that Wazuh does not provide: runbooks, and a list of what each machine and account is worth.
 
-## Files
+## Alerts
 
 Each file in `alerts/` is a JSON list with every alert that one [lab situation](../../docs/setup/lab-machines.md#run-a-situation) created on the machine in the table, oldest first. An alert has the fields that the Wazuh indexer stores for it (`_source`), without the search details around them.
 
@@ -18,6 +18,40 @@ Each file in `alerts/` is a JSON list with every alert that one [lab situation](
 The files also hold the other alerts that came with these: failed logins reported by the login system (5503, 5551), sessions that open and close (5501, 5502), and the system files that a new account changes (550, 553, 554).
 
 All files come from one run on one day, in the order of the table. So a search across files finds related alerts, for example the same outsider in `failed-logins.json` and `failed-then-success.json`.
+
+## Runbooks
+
+Each file in `runbooks/` covers one kind of alert: what it means, what to check, how to decide and what to do. The verdicts are the ones from the [architecture](../../docs/architecture.md): real, noise, or needs a person. The actions are proposals for a person to approve.
+
+| File | Rules |
+| --- | --- |
+| `failed-logins-unknown-account.md` | 5710, 5712, 5503, 5551 |
+| `failed-logins-real-account.md` | 5760, 5763, 5503, 5551 |
+| `login-after-failures.md` | 40112 |
+| `successful-login.md` | 5715, 5501, 5502 |
+| `administrator-command.md` | 5402, 5403 |
+| `new-account.md` | 5901, 5902 |
+| `changed-file.md` | 550, 553, 554 |
+| `new-service.md` | 554 |
+
+A rule can have two runbooks, because the rule alone does not decide which one fits:
+
+- **5503 and 5551** have no `data.dstuser` when the account does not exist.
+- **554** is a new service only when `syscheck.path` is in a `systemd` folder.
+
+## Asset list
+
+`assets.csv` has one row for each machine and account in the alerts.
+
+| Column | Contents |
+| --- | --- |
+| `type` | `machine` or `account` |
+| `name` | As it appears in the alerts |
+| `address` | IP address of a machine. Empty for accounts, and for the manager, whose address is not in the alerts |
+| `importance` | `high`, `medium` or `low`: how bad it is when someone else controls it |
+| `description` | What it is |
+
+The importance values are invented for the lab. The outsider's address is not in the list, because it is not ours.
 
 ## What was replaced
 
@@ -40,10 +74,12 @@ With the lab machines running, from the root of the repository:
 uv run python deploy/wazuh/lab/save_samples.py
 ```
 
-It takes about two minutes and replaces all six files. It saves nothing if an expected alert is missing, or if an alert holds:
+It takes about two minutes and replaces all six alert files. It saves nothing if an expected alert is missing, or if an alert holds:
 
 - a lab password, a password hash or a private key
 - an IPv4 address outside the two networks above
 - an unknown name in its machine or account fields
 
 It does not check names that appear only in the log line, so read the changes before you commit them.
+
+The `temp-` account gets a new name in every run. Change its row in `assets.csv` to the new name; a test fails until you do.
