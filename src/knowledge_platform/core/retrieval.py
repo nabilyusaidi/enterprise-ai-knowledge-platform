@@ -88,7 +88,8 @@ def _value_fits(item: Filter, field_type: FieldType) -> bool:
 class RecordQuery(ReadOnlyModel):
     """An exact search over the records of one source, newest first unless `oldest_first`.
 
-    A record must match every filter.
+    A record must match every filter. A record without a time never matches a time range, and
+    comes last in either order.
     """
 
     access_labels: AccessLabels

@@ -97,6 +97,15 @@ def test_time_is_converted_to_utc() -> None:
     assert record.occurred_at.tzinfo is UTC
 
 
+def test_record_may_say_that_it_has_no_time() -> None:
+    assert make_record(occurred_at=None).occurred_at is None
+
+
+def test_document_always_needs_a_time() -> None:
+    with pytest.raises(ValidationError, match="updated_at"):
+        make_document(updated_at=None)
+
+
 def test_unknown_key_is_rejected() -> None:
     with pytest.raises(ValidationError, match="severity"):
         make_record(severity="high")

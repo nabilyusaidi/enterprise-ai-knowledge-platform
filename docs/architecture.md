@@ -1,7 +1,7 @@
 # Architecture
 
 - **Status:** Accepted
-- **Last updated:** 2026-12-27
+- **Last updated:** 2026-12-29
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -85,10 +85,11 @@ Every source fits one or both of two shapes:
 | --- | --- | --- |
 | Wazuh | Alerts | |
 | Runbooks | | Runbooks |
+| Asset list | Machines and accounts, without a time | |
 | ITSM system | Tickets | Knowledge articles |
 | The platform itself | Approvals, action log | Approved investigation reports |
 
-- **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh: source IP, rule, machine, level) get their own indexes, because the investigation checklist filters on them with time ranges.
+- **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) get their own indexes, because the investigation checklist filters on them with time ranges.
 - **Documents** are split into chunks. Each chunk keeps its embedding, its source id and its metadata, so a citation can point back to the exact document.
 - **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
 
@@ -118,24 +119,48 @@ The same embedding model is used for chunks at ingestion and for search text at 
 
 ## How an alert is investigated
 
-The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist (field names from the Wazuh 4.14 alert format, to be checked against real alerts in Phase 1; the pack's mapping translates them to its own names):
+The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist uses the pack's own field names, which the [table below](#wazuh-alert-fields) explains:
 
 | # | Check | Question | Fields used | Kind of search |
 | --- | --- | --- | --- | --- |
-| 1 | Source IP | Inside or outside our network? Seen before? Which machines did it touch? | `data.srcip` | Address range check; exact filter over 30 days |
-| 2 | Rule | What does it mean, how serious is it, which attack stage? | `rule.id`, `rule.level`, `rule.groups`, `rule.mitre` | Lookup |
-| 3 | Usual or unusual | Does this rule fire here every day, or rarely? | `rule.id`, `agent.name` | Count over 30 days |
-| 4 | Target | Which machine and which account, and how important are they? | `agent.name`, `data.dstuser` | Exact filter; asset list |
-| 5 | Did it work | After the failures, did the same IP log in successfully? | `data.srcip`, `rule.groups` | Exact filter on the time after the alert |
-| 6 | What happened next | Other alerts on that machine soon after: new user, changed files, new service? | `agent.name`, time | Exact filter, next 60 minutes |
-| 7 | Seen before | Have we investigated something like this, and what was the verdict? | Rule description | Search by meaning over approved reports |
-| 8 | What to do | What does the runbook say for this kind of alert? | Rule groups, rule description | Search by meaning over runbooks |
+| 1 | Source IP | Inside or outside our network? Seen before? Which machines did it touch? | `source_ip` | Address range check; exact filter over 30 days |
+| 2 | Rule | What does it mean, how serious is it, which attack stage? | `title`, `rule_id`, `rule_level`, `rule_groups`, `mitre_techniques`, `mitre_tactics` | Read from the alert |
+| 3 | Usual or unusual | Does this rule fire here every day, or rarely? | `rule_id`, `machine` | Count over 30 days |
+| 4 | Target | Which machine and which account, and how important are they? | `machine`, `account` | Exact filter; asset list |
+| 5 | Did it work | After the failures, did the same IP log in successfully? | `source_ip`, `activity`, `occurred_at` | Exact filter on the time after the alert |
+| 6 | What happened next | Other alerts on that machine soon after: new user, changed files, new service? | `machine`, `activity`, `occurred_at` | Exact filter, next 60 minutes |
+| 7 | Seen before | Have we investigated something like this, and what was the verdict? | `title` | Search by meaning over approved reports |
+| 8 | What to do | What does the runbook say for this kind of alert? | `title`, `rule_groups` | Search by meaning over runbooks |
 
 The result is a draft report: a suggested verdict, the reasons, and a citation for each reason. Checks 5 and 6 settle most cases. The AI agent may run follow-up searches after the checklist (proposed); the checklist itself always runs in full.
 
-Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For Phase 1 (proposed): runbooks are Markdown files in the repository, loaded as documents; the asset list is a small CSV file, loaded as records.
+Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, loaded as documents, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
+
+### Wazuh alert fields
+
+Checked against the saved alerts from Wazuh 4.14.12 in `samples/wazuh/`. A field that an alert does not have is left out.
+
+| Our field | Comes from | Notes |
+| --- | --- | --- |
+| `rule_id`, `rule_level`, `rule_groups` | `rule.id`, `rule.level`, `rule.groups` | The description of the rule is the `title` of the record |
+| `mitre_techniques`, `mitre_tactics` | `rule.mitre.id`, `rule.mitre.tactic` | Not every rule has them |
+| `activity` | `rule.id`, `syscheck.path` | What happened, for example `login_failed`, `login_succeeded`, `file_changed` or `service_added` |
+| `machine` | `agent.name` | |
+| `source_ip` | `data.srcip` | Only on sign-in alerts |
+| `account` | `data.dstuser`, or `data.srcuser` for rules 5710 and 5712 | The account that was used, tried or created |
+| `acting_account` | `data.srcuser`, except for rules 5710 and 5712 | Who acted, for example the person who ran `sudo` |
+| `file_path`, `changed_attributes`, `file_diff` | `syscheck.path`, `syscheck.changed_attributes`, `syscheck.diff` | File alerts do not name the person who made the change |
+| `command` | `data.command` | |
+| `log` | `full_log` | |
+
+`activity` exists because the rule groups do not answer checks 5 and 6:
+
+- A sign-in after many failures (40112) is not in the group `authentication_success`. A session that opens (5501) is, but it has no source address.
+- Wazuh reports a new service only as a new file (554). The folder shows that it is a service.
+
+Rules 5503 and 5551 name no account when the account does not exist. The 5710 alerts for the same attempts do. One failed attempt can therefore raise several alerts, so a count of `login_failed` alerts is not a count of attempts.
 
 ## Approvals
 
@@ -216,6 +241,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
 - Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
 - Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
+- Runbooks as Markdown files and the asset list as a CSV file, until a real deployment needs another source
 
 **Proposed:**
 
@@ -226,7 +252,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - No embeddings for raw alerts
 - An access label on every record and chunk from the start
 - Investigations and approved outside actions run as worker jobs, and each action has a unique key so a retry is safe
-- Runbooks as Markdown files and the asset list as a CSV file in Phase 1
 - Volume: one Wazuh instance in a lab, thousands of alerts a day at most, kept for at least 90 days
 
 ## Open items

@@ -12,7 +12,7 @@ Every source is mapped to one or both of two shapes. A **record** has fixed fiel
 | `kind` | yes | yes | What it is, for example `alert`, `ticket` or `runbook` |
 | `title` | yes | yes | Short text shown to people |
 | `access_label` | yes | yes | Who may see it |
-| `occurred_at` | yes | | When it happened |
+| `occurred_at` | yes | | When it happened, or `None` for an item without a time |
 | `updated_at` | | yes | When the source last changed it |
 | `fields` | yes | | The pack's own fields |
 | `text` | | yes | The full text |
@@ -23,6 +23,8 @@ Rules:
 - **All three parts of `ref` are required.** An id is unique only within the instance that issued it. Two Wazuh servers can both issue the same id. Within an instance the id must be unique across all kinds, so a source that numbers tickets and articles separately needs a prefix, such as `article:42`.
 - **`access_label` has no default.** An item without one is rejected, so a forgotten label cannot expose data. A label is lower case letters, digits, `_` and `-`, and starts with a letter, so two labels cannot look the same and differ.
 - **Times are `datetime` objects with a time zone**, and are converted to UTC. The mapping parses the source's own time format. A time without a zone is rejected, because guessing the zone would put alerts in the wrong order.
+- **A record without a time says so.** A machine in an asset list did not happen at a moment, so its mapping sets `occurred_at=None`. There is no default: a mapping that forgets the time is rejected. The time an item was loaded is never used instead, because the item would then look like something recent.
+- **A document always has `updated_at`.** A text file does not hold its own date, so the connector puts the date in the payload.
 - **Items are read-only.** To change one, use `item.model_copy(update={...})`. It returns a new item and checks it again.
 - **Unknown keys are rejected**, which catches spelling mistakes in a mapping.
 - **Text may not contain the NUL character or half of a surrogate pair**, because PostgreSQL cannot store them. The mapping removes them before creating the item.
@@ -45,6 +47,8 @@ A pack declares its record fields in a `FieldList`. Each `FieldSpec` has a name,
 | `text_list` | A list of texts |
 
 - **The pack chooses the names**, in lower snake case, for example `source_ip`. They are not copied from the source. Source systems rename fields between versions, and only the mapping should have to change.
+- **A source field can have two meanings.** Wazuh puts the account that was tried in `data.srcuser` for some rules, and the person who acted for others. The mapping separates them into two fields, so a filter finds only what it asks for.
+- **A field can be worked out by the mapping.** Filters compare whole values, so "a file in a `systemd` folder" cannot be a filter. The mapping reads the path and sets `activity` to `service_added`.
 - **`FieldList.check(fields)`** raises `FieldCheckError` when a field is not declared or has the wrong type. The error names every problem at once and leaves out the values. The code that maps a source calls it; creating a `Record` does not.
 - **Missing fields are allowed.** Sources often leave fields out: an alert about a changed file has no source IP.
 
@@ -133,6 +137,7 @@ Rules:
 - **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
 - **A failed search raises `RetrievalError`.** An empty result always means that nothing was found. The message never contains search text or database details.
 - **The time range includes `occurred_from` and stops before `occurred_before`**, so two ranges side by side never count an item twice.
+- **A record without a time never matches a time range.** In a search without a range it comes last, whether the order is newest or oldest first. PostgreSQL puts empty times first in a newest-first search, so the query has to ask for them last.
 - **`kinds` narrows the search** to any of the kinds listed, for example `runbook`. Left empty, it means all kinds.
 - **A record must match every filter.** A record without the field does not match.
 - **`score` only compares results of the same search.** It is not a percentage.

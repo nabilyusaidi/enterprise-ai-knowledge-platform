@@ -92,9 +92,13 @@ class _Item(ReadOnlyModel):
 
 
 class Record(_Item):
-    """A structured item, such as an alert or a ticket. `fields` holds the pack's own fields."""
+    """A structured item, such as an alert or a ticket. `fields` holds the pack's own fields.
 
-    occurred_at: UtcDatetime
+    `occurred_at` is None for an item that did not happen at a moment, such as a machine in an
+    asset list. It has no default, so a mapping cannot leave a time out by mistake.
+    """
+
+    occurred_at: UtcDatetime | None
     fields: Fields = Field(default_factory=dict, validate_default=True)
 
 

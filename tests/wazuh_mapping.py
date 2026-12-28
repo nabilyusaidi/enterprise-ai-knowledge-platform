@@ -1,0 +1,183 @@
+"""Maps the saved Wazuh samples to records and documents, to test the shapes on real data.
+
+The Wazuh pack will get its own mapping. The alert fields are explained in docs/architecture.md.
+"""
+
+import re
+from collections.abc import Mapping
+from datetime import datetime
+from ipaddress import ip_address
+from pathlib import PurePosixPath
+from types import MappingProxyType
+
+from knowledge_platform.core import (
+    Document,
+    FieldList,
+    FieldSpec,
+    FieldType,
+    FieldValue,
+    PackSource,
+    RawItem,
+    Record,
+)
+
+ACCESS_LABEL = "soc"
+
+_ACTIVITIES = MappingProxyType(
+    {
+        "5503": "login_failed",
+        "5710": "login_failed",
+        "5760": "login_failed",
+        "5551": "repeated_login_failures",
+        "5712": "repeated_login_failures",
+        "5763": "repeated_login_failures",
+        "5715": "login_succeeded",
+        "40112": "login_succeeded",
+        "5501": "session_opened",
+        "5502": "session_closed",
+        "5402": "administrator_command",
+        "5403": "administrator_command",
+        "5901": "group_created",
+        "5902": "account_created",
+        "550": "file_changed",
+        "553": "file_deleted",
+        "554": "file_added",
+    }
+)
+# In these rules data.srcuser is the account that was tried. Elsewhere it is who acted.
+_UNKNOWN_ACCOUNT_RULES = frozenset({"5710", "5712"})
+
+
+def _spec(
+    name: str, description: str, *, field_type: FieldType = FieldType.TEXT, filterable: bool = True
+) -> FieldSpec:
+    return FieldSpec(name=name, type=field_type, description=description, filterable=filterable)
+
+
+ALERT_FIELDS = FieldList(
+    specs=(
+        _spec("rule_id", "Wazuh rule that raised the alert"),
+        _spec("rule_level", "Severity, 0 to 15", field_type=FieldType.INTEGER),
+        _spec("rule_groups", "Groups of the rule", field_type=FieldType.TEXT_LIST),
+        _spec("mitre_techniques", "MITRE ATT&CK technique ids", field_type=FieldType.TEXT_LIST),
+        _spec("mitre_tactics", "MITRE ATT&CK attack stages", field_type=FieldType.TEXT_LIST),
+        _spec("activity", "What happened: one value for all rules that mean the same"),
+        _spec("machine", "Machine the alert is about"),
+        _spec("source_ip", "Address the activity came from", field_type=FieldType.IP),
+        _spec("account", "Account that was used, tried or created"),
+        _spec("acting_account", "Account of the person who acted"),
+        _spec("file_path", "File that was added, changed or deleted"),
+        _spec("changed_attributes", "What changed about the file", field_type=FieldType.TEXT_LIST),
+        _spec("file_diff", "Changed lines of the file", filterable=False),
+        _spec("command", "Command that was run as administrator", filterable=False),
+        _spec("log", "Original log line", filterable=False),
+    )
+)
+
+ASSET_FIELDS = FieldList(
+    specs=(
+        _spec("name", "Name as it appears in the alerts"),
+        _spec("address", "IP address of a machine", field_type=FieldType.IP),
+        _spec("importance", "high, medium or low"),
+        _spec("description", "What it is", filterable=False),
+    )
+)
+
+
+def _map_alert(raw: RawItem) -> Record:
+    alert = raw.payload
+    rule = alert["rule"]
+    data = alert.get("data", {})
+    file = alert.get("syscheck", {})
+    mitre = rule.get("mitre", {})
+    account, acting_account = _accounts(rule["id"], data)
+    return Record(
+        ref=raw.ref,
+        kind="alert",
+        title=rule["description"],
+        occurred_at=datetime.fromisoformat(alert["timestamp"]),
+        access_label=ACCESS_LABEL,
+        fields=_without_missing(
+            {
+                "rule_id": rule["id"],
+                "rule_level": rule["level"],
+                "rule_groups": rule["groups"],
+                "mitre_techniques": mitre.get("id"),
+                "mitre_tactics": mitre.get("tactic"),
+                "activity": _activity(rule["id"], file.get("path")),
+                "machine": alert["agent"]["name"],
+                "source_ip": _address(data.get("srcip")),
+                "account": account,
+                "acting_account": acting_account,
+                "file_path": file.get("path"),
+                "changed_attributes": file.get("changed_attributes"),
+                "file_diff": file.get("diff"),
+                "command": data.get("command"),
+                "log": alert.get("full_log"),
+            }
+        ),
+    )
+
+
+def _map_runbook(raw: RawItem) -> Document:
+    text = raw.payload["text"]
+    title = re.match(r"# (.+)", text)
+    rules = re.search(r"^\*\*Rules:\*\* (.+)$", text, re.MULTILINE)
+    if title is None or rules is None:
+        raise ValueError("a runbook needs a title and a line with its rules")
+    return Document(
+        ref=raw.ref,
+        kind="runbook",
+        title=title[1],
+        updated_at=datetime.fromisoformat(raw.payload["updated_at"]),
+        access_label=ACCESS_LABEL,
+        text=text,
+        metadata={"rules": rules[1].split(", ")},
+    )
+
+
+def _map_asset(raw: RawItem) -> Record:
+    row = raw.payload
+    return Record(
+        ref=raw.ref,
+        kind=row["type"],
+        title=row["name"],
+        occurred_at=None,
+        access_label=ACCESS_LABEL,
+        fields=_without_missing(
+            {
+                "name": row["name"],
+                "address": _address(row["address"] or None),
+                "importance": row["importance"],
+                "description": row["description"],
+            }
+        ),
+    )
+
+
+def _accounts(rule_id: str, data: Mapping[str, str]) -> tuple[str | None, str | None]:
+    """Return the account the alert is about, and the account of the person who acted."""
+    if rule_id in _UNKNOWN_ACCOUNT_RULES:
+        return data.get("srcuser"), None
+    return data.get("dstuser"), data.get("srcuser")
+
+
+def _activity(rule_id: str, file_path: str | None) -> str | None:
+    activity = _ACTIVITIES.get(rule_id)
+    # Wazuh has no rule of its own for a new service: only the folder tells.
+    if activity == "file_added" and file_path and "systemd" in PurePosixPath(file_path).parts:
+        return "service_added"
+    return activity
+
+
+def _address(value: str | None) -> str | None:
+    return None if value is None else str(ip_address(value))
+
+
+def _without_missing(fields: Mapping[str, FieldValue | None]) -> dict[str, FieldValue]:
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+ALERTS = PackSource(source="wazuh", item_type=Record, mapping=_map_alert, field_list=ALERT_FIELDS)
+RUNBOOKS = PackSource(source="runbooks", item_type=Document, mapping=_map_runbook)
+ASSETS = PackSource(source="assets", item_type=Record, mapping=_map_asset, field_list=ASSET_FIELDS)
