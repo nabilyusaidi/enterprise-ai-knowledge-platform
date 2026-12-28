@@ -97,7 +97,7 @@ A connector talks to one instance of one source. It reads changes, and may also 
 Reading:
 
 - **The cursor belongs to the connector.** It is text that only the connector understands, such as a time or a page number. `None` means start from the beginning.
-- **Save the cursor only after the page is stored.** After a crash the same page is read again. Items are then seen twice, which the duplicate check handles, and none are lost.
+- **Save the cursor only after the page is stored.** After a crash the same page is read again. Items are then seen twice, which the duplicate check handles, and none are lost. `DatabaseCheckpointStore` never commits by itself: store the page and save the cursor on one connection, in one transaction.
 - **Deleted items are listed in `deleted`.** A source that cannot report deletions leaves it empty.
 - **A page comes from one source instance**, and an item cannot be both changed and deleted in it. The runner checks that it is the connector's own instance, and that the cursor moves when `has_more` is true.
 - **A payload is read-only at every level**: lists arrive as tuples. It may still hold characters or numbers that the database refuses, so the mapping cleans them before anything is stored.
