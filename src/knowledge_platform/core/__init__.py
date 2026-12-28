@@ -22,7 +22,8 @@ from knowledge_platform.core.connector import (
     TemporaryConnectorError,
 )
 from knowledge_platform.core.fields import FieldCheckError, FieldList, FieldSpec, FieldType
-from knowledge_platform.core.items import Document, FieldValue, Record, SourceRef
+from knowledge_platform.core.items import Document, FieldValue, Record, RequiredText, SourceRef
+from knowledge_platform.core.json_data import JsonObject
 from knowledge_platform.core.pack import (
     Check,
     CheckError,
@@ -91,6 +92,7 @@ __all__ = [
     "Filter",
     "FilterOperator",
     "InputError",
+    "JsonObject",
     "MappingError",
     "Pack",
     "PackRegistry",
@@ -103,6 +105,7 @@ __all__ = [
     "RecordCount",
     "RecordEvidence",
     "RecordQuery",
+    "RequiredText",
     "RetrievalError",
     "Retriever",
     "SearchResults",
