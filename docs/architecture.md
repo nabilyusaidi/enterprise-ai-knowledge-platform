@@ -30,7 +30,7 @@ Two ways in:
 | --- | --- |
 | Record | A structured item with fixed fields, such as an alert or a ticket. Searched mostly by exact filters. |
 | Document | Free text, such as a runbook, a knowledge article or an approved report. Split into chunks and searched by meaning. |
-| Chunk | A passage of a document, a few paragraphs long, stored with its embedding, its source id and its metadata. |
+| Chunk | A passage of a document, a few paragraphs long, stored with its number in the document and its embedding. |
 | Embedding | A list of numbers that captures the meaning of a piece of text. Texts with similar meaning have similar numbers. |
 | Top-k | The number of best-scoring results kept after a search (for example the top 5). |
 | Runbook | A short written set of steps for handling one kind of situation: what to check, how to decide, what to do. |
@@ -90,12 +90,12 @@ Every source fits one or both of two shapes:
 | The platform itself | Approvals, action log | Approved investigation reports |
 
 - **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) share one index for exact matches, because the investigation checklist filters on them with time ranges. "At least" and "at most" filters do not use it. A new filterable field needs no new index ([0007](decisions/0007-database-access.md)).
-- **Documents** are split into chunks. Each chunk keeps its embedding, its source id and its metadata, so a citation can point back to the exact document.
+- **Documents** are split into chunks. Each chunk keeps its number, its embedding, and the names of the embedding model and the splitting rules that made it. It belongs to one stored document, which holds the source id, the access label and the metadata, so a citation can point back to the exact passage.
 - **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
 
-Every record and chunk also carries an access label from the start (proposed), even while there is only one group of users. Retrieval filters on it. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search.
+Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Retrieval filters on it. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search. A chunk always has the label of its document.
 
-Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction.
+Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. A changed document gets all its new chunks, and the old ones are removed. A new date on a document is saved, but does not count as new content. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction.
 
 ## How a question is answered
 
@@ -250,7 +250,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - A local embedding model, run on the GPU; the model is chosen during ingestion work
 - A hosted language model for answers and the AI agent. The data is lab data only: no company or client data goes to it
 - No embeddings for raw alerts
-- An access label on every record and chunk from the start
+- An access label on every record and document from the start
 - Investigations and approved outside actions run as worker jobs, and each action has a unique key so a retry is safe
 - Volume: one Wazuh instance in a lab, thousands of alerts a day at most, kept for at least 90 days
 

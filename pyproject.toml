@@ -6,6 +6,7 @@ requires-python = ">=3.14,<3.15"
 dependencies = [
     "alembic>=1.20",
     "fastapi>=0.168",
+    "pgvector>=0.5",
     "psycopg[binary]>=3.3",
     "pydantic>=2.14",
     "sqlalchemy[asyncio]>=2.1",

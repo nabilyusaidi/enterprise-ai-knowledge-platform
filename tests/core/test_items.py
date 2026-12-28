@@ -58,6 +58,15 @@ def test_source_ref_rejects_blank_parts(part: str, value: str) -> None:
         SourceRef.model_validate(REF.model_dump() | {part: value})
 
 
+@pytest.mark.parametrize(("part", "limit"), [("source", 63), ("instance", 63), ("source_id", 512)])
+def test_source_ref_parts_have_a_length_limit(part: str, limit: int) -> None:
+    longest = REF.model_dump() | {part: "é" * limit}
+
+    assert getattr(SourceRef.model_validate(longest), part) == "é" * limit
+    with pytest.raises(ValidationError):
+        SourceRef.model_validate(longest | {part: "é" * (limit + 1)})
+
+
 @pytest.mark.parametrize("name", ["ref", "kind", "title", "occurred_at", "access_label"])
 def test_record_requires_common_fields(name: str) -> None:
     values = make_record().model_dump()

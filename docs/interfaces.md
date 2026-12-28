@@ -20,7 +20,7 @@ Every source is mapped to one or both of two shapes. A **record** has fixed fiel
 
 Rules:
 
-- **All three parts of `ref` are required.** An id is unique only within the instance that issued it. Two Wazuh servers can both issue the same id. Within an instance the id must be unique across all kinds, so a source that numbers tickets and articles separately needs a prefix, such as `article:42`.
+- **All three parts of `ref` are required.** An id is unique only within the instance that issued it. Two Wazuh servers can both issue the same id. Within an instance the id must be unique across all kinds, so a source that numbers tickets and articles separately needs a prefix, such as `article:42`. `source` and `instance` have at most 63 characters, and `source_id` at most 512.
 - **`access_label` has no default.** An item without one is rejected, so a forgotten label cannot expose data. A label is lower case letters, digits, `_` and `-`, and starts with a letter, so two labels cannot look the same and differ.
 - **Times are `datetime` objects with a time zone**, and are converted to UTC. The mapping parses the source's own time format. A time without a zone is rejected, because guessing the zone would put alerts in the wrong order.
 - **A record without a time says so.** A machine in an asset list did not happen at a moment, so its mapping sets `occurred_at=None`. There is no default: a mapping that forgets the time is rejected. The time an item was loaded is never used instead, because the item would then look like something recent.

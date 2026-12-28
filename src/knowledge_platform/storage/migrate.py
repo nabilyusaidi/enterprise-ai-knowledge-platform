@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool
 
-from knowledge_platform.storage.database import connection_arguments, database_url
+from knowledge_platform.storage.database import connection_arguments, database_url, hide_row_values
 from knowledge_platform.storage.settings import (
     DatabaseAccount,
     DatabaseSettings,
@@ -38,6 +38,7 @@ def migrate(settings: DatabaseSettings) -> None:
             settings, statement_timeout_seconds=STATEMENT_TIMEOUT_SECONDS
         ),
     )
+    hide_row_values(engine)
     config = Config()
     config.set_main_option("script_location", str(MIGRATIONS_FOLDER).replace("%", "%%"))
     config.set_main_option("path_separator", "os")

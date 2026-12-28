@@ -77,11 +77,12 @@ class SourceRef(ReadOnlyModel):
     """Identifies an item in the system it came from.
 
     An id is unique only within the instance that issued it, so the three parts stay together.
+    Their lengths are limited, because the database keeps all three in one index entry.
     """
 
-    source: RequiredText
-    instance: RequiredText
-    source_id: RequiredText
+    source: RequiredText = Field(max_length=63)
+    instance: RequiredText = Field(max_length=63)
+    source_id: RequiredText = Field(max_length=512)
 
 
 class _Item(ReadOnlyModel):

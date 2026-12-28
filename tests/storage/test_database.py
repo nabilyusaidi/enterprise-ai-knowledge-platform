@@ -1,3 +1,6 @@
+import traceback
+from collections.abc import AsyncIterator
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
@@ -114,3 +117,46 @@ async def test_an_error_does_not_show_the_values_of_the_query(app_engine: AsyncE
             )
 
     assert "secret-value" not in str(caught.value)
+
+
+@pytest.fixture
+async def table_with_rules(owner_engine: AsyncEngine) -> AsyncIterator[None]:
+    async with owner_engine.begin() as connection:
+        await connection.execute(text("CREATE TABLE guarded (content text UNIQUE, size int)"))
+        await connection.execute(
+            text("ALTER TABLE guarded ADD CONSTRAINT ck_guarded_size CHECK (size > 0)")
+        )
+        await connection.execute(text("GRANT SELECT, INSERT ON guarded TO knowledge_app"))
+    yield
+    async with owner_engine.begin() as connection:
+        await connection.execute(text("DROP TABLE guarded"))
+
+
+@pytest.mark.parametrize(
+    ("statement", "value", "kind", "expected"),
+    [
+        ("INSERT INTO guarded VALUES (:value, 0)", "secret-1", "CheckViolation", "guarded_size"),
+        (
+            "INSERT INTO guarded SELECT :value, length(:value) FROM generate_series(1, 2)",
+            "secret-1",
+            "UniqueViolation",
+            "guarded_content_key",
+        ),
+        ("SELECT CAST(:value AS int)", "secret-1", "InvalidTextRepresentation", "22P02"),
+        ("SELECT CAST(:value AS json)", "secret-1", "InvalidTextRepresentation", "22P02"),
+    ],
+)
+@pytest.mark.usefixtures("table_with_rules")
+async def test_an_error_does_not_show_what_a_row_holds(
+    app_engine: AsyncEngine, statement: str, value: str, kind: str, expected: str
+) -> None:
+    async with app_engine.connect() as connection:
+        with pytest.raises(DBAPIError) as caught:
+            await connection.execute(text(statement), {"value": value})
+
+    error = caught.value
+    assert type(error.orig).__name__ == kind
+    assert expected in str(error)
+    assert expected in str(error.orig)
+    # The traceback also prints the errors that led to this one.
+    assert value not in "".join(traceback.format_exception(error))
