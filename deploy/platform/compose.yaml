@@ -74,6 +74,69 @@ services:
       DATABASE_SSL_MODE: disable
       DATABASE_OWNER_PASSWORD: ${DATABASE_OWNER_PASSWORD:?run ./setup.sh first}
 
+  # Reads the saved samples into the database. Starts only when asked for:
+  # docker compose up --detach worker
+  # Guide: docs/setup/samples.md
+  worker:
+    profiles: [worker]
+    image: ${PLATFORM_IMAGE:-knowledge-platform}
+    pull_policy: never
+    command: python -m knowledge_platform.worker
+    # Not the embedding server: without it, everything except the runbooks is stored.
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: unless-stopped
+    # Time to finish the page it is working on. A page that is cut off is read again.
+    stop_grace_period: 1m
+    # The check in the image asks the API, which does not run here.
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 128
+    # Only what the worker needs, so not the other two passwords. An empty value is the default.
+    environment:
+      DATABASE_HOST: database
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: knowledge
+      DATABASE_SSL_MODE: disable
+      DATABASE_APP_PASSWORD: ${DATABASE_APP_PASSWORD:?run ./setup.sh first}
+      DATABASE_CONNECT_TIMEOUT_SECONDS: ${DATABASE_CONNECT_TIMEOUT_SECONDS:-}
+      DATABASE_STATEMENT_TIMEOUT_SECONDS: ${DATABASE_STATEMENT_TIMEOUT_SECONDS:-}
+      DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-}
+      DATABASE_POOL_TIMEOUT_SECONDS: ${DATABASE_POOL_TIMEOUT_SECONDS:-}
+      EMBEDDINGS_URL: http://embeddings
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-}
+      EMBEDDINGS_BATCH_SIZE: ${EMBEDDINGS_BATCH_SIZE:-}
+      EMBEDDINGS_TIMEOUT_SECONDS: ${EMBEDDINGS_TIMEOUT_SECONDS:-}
+      ENABLED_PACKS: ${ENABLED_PACKS:-wazuh}
+      # The same names as for a worker outside a container, or every item is stored twice.
+      PACK_WAZUH__ALERTS_INSTANCE: ${PACK_WAZUH__ALERTS_INSTANCE:-lab}
+      PACK_WAZUH__FILES_INSTANCE: ${PACK_WAZUH__FILES_INSTANCE:-repository}
+      PACK_WAZUH__ALERTS_FOLDER: /samples/wazuh/alerts
+      PACK_WAZUH__RUNBOOKS_FOLDER: /samples/wazuh/runbooks
+      PACK_WAZUH__ASSETS_FILE: /samples/wazuh/assets.csv
+      WORKER_INTERVAL_SECONDS: ${WORKER_INTERVAL_SECONDS:-}
+      WORKER_SOURCE_INTERVALS: ${WORKER_SOURCE_INTERVALS:-}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-}
+      WORKER_KEEP_FINISHED_DAYS: ${WORKER_KEEP_FINISHED_DAYS:-}
+      WORKER_KEEP_FAILED_DAYS: ${WORKER_KEEP_FAILED_DAYS:-}
+    volumes:
+      - type: bind
+        source: ../../samples
+        target: /samples
+        read_only: true
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
   # Turns text into embeddings. Needs an NVIDIA GPU, so it starts only when asked for:
   # docker compose up --detach --wait embeddings
   # Guide: docs/setup/embeddings.md

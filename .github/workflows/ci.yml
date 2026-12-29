@@ -81,6 +81,11 @@ jobs:
           PLATFORM_IMAGE: knowledge-platform:ci
         run: deploy/platform/check-migrations.sh
 
+      - name: Read the samples with the worker from the image
+        env:
+          PLATFORM_IMAGE: knowledge-platform:ci
+        run: deploy/platform/check-worker.sh
+
       - name: Show the database log
         if: failure() && steps.database.outcome != 'skipped'
         run: docker compose --file deploy/platform/compose.yaml logs --tail 50
