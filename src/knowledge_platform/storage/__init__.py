@@ -33,6 +33,7 @@ from knowledge_platform.storage.jobs import (
     finish_job,
     retry_job,
 )
+from knowledge_platform.storage.record_search import count_records, search_records
 from knowledge_platform.storage.records import delete_records, load_records, store_records
 from knowledge_platform.storage.schema import metadata
 from knowledge_platform.storage.settings import (
@@ -62,6 +63,7 @@ __all__ = [
     "add_action_case",
     "add_job",
     "claim_job",
+    "count_records",
     "create_database_engine",
     "delete_documents",
     "delete_records",
@@ -76,6 +78,7 @@ __all__ = [
     "metadata",
     "retry_job",
     "save_action_case",
+    "search_records",
     "store_documents",
     "store_records",
 ]
