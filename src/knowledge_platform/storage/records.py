@@ -5,6 +5,7 @@ connector can be saved together.
 """
 
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 
 from sqlalchemy import (
     BigInteger,
@@ -33,6 +34,7 @@ from knowledge_platform.storage.content import (
     fingerprint,
     has_row_id,
     in_ref_order,
+    lock_missing_rows,
     lock_rows,
     matches_ref,
     values_table,
@@ -128,6 +130,18 @@ async def load_records(
 async def delete_records(connection: AsyncConnection, refs: Iterable[SourceRef]) -> int:
     """Delete the records with these refs. Returns how many there were."""
     row_ids = await lock_rows(connection, records, refs)
+    result = await connection.execute(delete(records).where(has_row_id(records.c.id, row_ids)))
+    return result.rowcount
+
+
+async def delete_missing_records(
+    connection: AsyncConnection, source: str, instance: str, kept: AbstractSet[str]
+) -> int:
+    """Delete the records of this source whose source id is not in `kept`.
+
+    Returns how many there were. An empty `kept` is refused.
+    """
+    row_ids = await lock_missing_rows(connection, records, source, instance, kept)
     result = await connection.execute(delete(records).where(has_row_id(records.c.id, row_ids)))
     return result.rowcount
 

@@ -1,9 +1,10 @@
 """Where each connector stopped."""
 
-from sqlalchemy import Column, DateTime, Table, Text, func, select
+from sqlalchemy import Column, DateTime, Table, Text, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from knowledge_platform.core import PositionMovedError
 from knowledge_platform.storage.schema import metadata
 
 connector_positions = Table(
@@ -33,13 +34,47 @@ class DatabaseCheckpointStore:
             )
         )
 
-    async def save(self, source: str, instance: str, cursor: str) -> None:
-        statement = insert(connector_positions).values(
-            source=source, instance=instance, cursor=cursor
-        )
-        await self._connection.execute(
-            statement.on_conflict_do_update(
-                index_elements=[connector_positions.c.source, connector_positions.c.instance],
-                set_={"cursor": statement.excluded.cursor, "updated_at": func.now()},
+    async def save(self, source: str, instance: str, cursor: str, *, expected: str | None) -> None:
+        """Save the position when it still is `expected`, or raise PositionMovedError.
+
+        A second reader of the same source waits here until the first one commits or rolls back.
+        """
+        if expected is None:
+            statement = (
+                insert(connector_positions)
+                .values(source=source, instance=instance, cursor=cursor)
+                .on_conflict_do_nothing(index_elements=["source", "instance"])
             )
+        else:
+            statement = (
+                update(connector_positions)
+                .where(
+                    connector_positions.c.source == source,
+                    connector_positions.c.instance == instance,
+                    connector_positions.c.cursor == expected,
+                )
+                .values(cursor=cursor, updated_at=func.now())
+            )
+        saved = await self._connection.scalar(statement.returning(connector_positions.c.source))
+        if saved is None:
+            raise _moved(source, instance)
+
+    async def check(self, source: str, instance: str, *, expected: str | None) -> None:
+        """Hold the position where it is. Raises PositionMovedError when it is not `expected`.
+
+        A position that was never saved cannot be held: another reader may still save the first.
+        """
+        found = await self._connection.scalar(
+            select(connector_positions.c.cursor)
+            .where(
+                connector_positions.c.source == source,
+                connector_positions.c.instance == instance,
+            )
+            .with_for_update()
         )
+        if found != expected:
+            raise _moved(source, instance)
+
+
+def _moved(source: str, instance: str) -> PositionMovedError:
+    return PositionMovedError(f"another reader moved the position of {source!r} {instance!r}")

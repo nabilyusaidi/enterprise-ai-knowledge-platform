@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from decimal import Decimal
 from hashlib import sha256
 
@@ -91,6 +92,27 @@ async def lock_rows(
     order = [collate(table.c[name], "C") for name in ("source", "instance", "source_id")]
     rows = await connection.scalars(
         select(table.c.id).where(matches_ref(table, refs)).order_by(*order).with_for_update()
+    )
+    return list(rows)
+
+
+async def lock_missing_rows(
+    connection: AsyncConnection,
+    table: Table,
+    source: str,
+    instance: str,
+    kept: AbstractSet[str],
+) -> list[int]:
+    """Lock the rows of this source whose source id is not in `kept`, in the same order."""
+    if not kept:
+        raise ValueError("kept is empty, and that would remove everything the source has")
+    listed = values_table("kept", {"source_id": (Text(), sorted(kept))})
+    is_kept = select(1).select_from(listed).where(listed.c.source_id == table.c.source_id)
+    rows = await connection.scalars(
+        select(table.c.id)
+        .where(table.c.source == source, table.c.instance == instance, ~is_kept.exists())
+        .order_by(collate(table.c.source_id, "C"))
+        .with_for_update()
     )
     return list(rows)
 

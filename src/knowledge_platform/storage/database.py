@@ -4,6 +4,7 @@ from types import MappingProxyType
 
 import psycopg
 from sqlalchemy import URL, Engine, ExceptionContext, event
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from knowledge_platform.storage.settings import DatabaseSettings
@@ -80,6 +81,13 @@ def hide_row_values(engine: Engine) -> None:
     raised by a trigger is kept as it is, so triggers must not put stored text in it.
     """
     event.listen(engine, "handle_error", _shorten_message)
+
+
+def describe_database_error(error: SQLAlchemyError) -> str:
+    """Name the error and its SQLSTATE, for a log. Its message is left out: it can hold values."""
+    sqlstate = getattr(getattr(error, "orig", None), "sqlstate", None)
+    name = type(error).__name__
+    return name if sqlstate is None else f"{name} (SQLSTATE {sqlstate})"
 
 
 def _shorten_message(context: ExceptionContext) -> None:

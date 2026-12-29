@@ -98,6 +98,7 @@ Reading:
 
 - **The cursor belongs to the connector.** It is text that only the connector understands, such as a time or a page number. `None` means start from the beginning.
 - **Save the cursor only after the page is stored.** After a crash the same page is read again. Items are then seen twice, which the duplicate check handles, and none are lost. `DatabaseCheckpointStore` never commits by itself: store the page and save the cursor on one connection, in one transaction.
+- **Saving needs the position the page was read from** (`expected`). When another reader moved it in the meantime, `save` raises `PositionMovedError`, and the page must be rolled back.
 - **Deleted items are listed in `deleted`.** A source that cannot report deletions leaves it empty.
 - **A page comes from one source instance**, and an item cannot be both changed and deleted in it. The runner checks that it is the connector's own instance, and that the cursor moves when `has_more` is true.
 - **A payload is read-only at every level**: lists arrive as tuples. It may still hold characters or numbers that the database refuses, so the mapping cleans them before anything is stored. NaN and infinite numbers are refused straight away, because JSON does not have them.
@@ -112,8 +113,9 @@ Acting:
 
 Failures:
 
-- `TemporaryConnectorError`: a timeout, a rate limit or a fault in the source. The runner tries again later, after `retry_after` seconds when the source gave a wait.
-- `ConnectorError`: a retry will not help, for example a rejected login. The runner stops and reports it.
+- `TemporaryConnectorError`: a timeout, a rate limit or a fault in the source. The worker tries again later, after `retry_after` seconds when the source gave a wait, but never sooner than 5 seconds.
+- `ConnectorError`: a retry will not help, for example a rejected login. The worker reports it with its message and leaves that source alone until it restarts.
+- Any other error counts as temporary. Only its type and place are logged, because its message can hold source data. A `ConnectorError` is logged with its message, so never put source data in one.
 - A failure is never returned as an empty page, because that would look like "nothing new".
 
 Every call to a source has a timeout, set inside the connector.

@@ -18,6 +18,7 @@ from knowledge_platform.core.connector import (
     Connector,
     ConnectorError,
     FetchPage,
+    PositionMovedError,
     RawItem,
     TemporaryConnectorError,
 )
@@ -101,6 +102,7 @@ __all__ = [
     "PassageEvidence",
     "RawItem",
     "ReadOnlyModel",
+    "PositionMovedError",
     "Record",
     "RecordCount",
     "RecordEvidence",

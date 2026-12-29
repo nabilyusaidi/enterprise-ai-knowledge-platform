@@ -27,6 +27,10 @@ class TemporaryConnectorError(ConnectorError):
         self.retry_after = retry_after
 
 
+class PositionMovedError(Exception):
+    """Another reader moved the saved position. The caller must roll back its page."""
+
+
 class RawItem(ReadOnlyModel):
     """An item as the source sent it. The pack's mapping turns it into a record or document."""
 
@@ -113,4 +117,9 @@ class CheckpointStore(Protocol):
 
     async def load(self, source: str, instance: str) -> str | None: ...
 
-    async def save(self, source: str, instance: str, cursor: str) -> None: ...
+    async def save(self, source: str, instance: str, cursor: str, *, expected: str | None) -> None:
+        """Save the position when it still is `expected`, or raise PositionMovedError.
+
+        `expected` is None when no position was saved yet.
+        """
+        ...

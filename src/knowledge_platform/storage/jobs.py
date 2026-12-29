@@ -209,6 +209,18 @@ async def add_job(connection: AsyncConnection, job: NewJob) -> AddedJob:
     return AddedJob(job_id=row.id, status=row.status, created=created)
 
 
+async def has_open_job(
+    connection: AsyncConnection, kinds: AbstractSet[str], payload: Mapping[str, object]
+) -> bool:
+    """Say whether a job of these kinds, with at least this payload, is waiting or running."""
+    if not kinds:
+        raise ValueError("kinds must name at least one kind of job")
+    found = select(jobs.c.id).where(
+        text(_OPEN), jobs.c.kind.in_(sorted(kinds)), jobs.c.payload.contains(dict(payload))
+    )
+    return bool(await connection.scalar(select(found.exists())))
+
+
 async def claim_job(
     connection: AsyncConnection, kinds: AbstractSet[str], *, claim_time: timedelta
 ) -> ClaimedJob | None:
