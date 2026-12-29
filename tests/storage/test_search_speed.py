@@ -5,11 +5,12 @@ Times differ from machine to machine, so the tests look at the plan and at the n
 
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import NullPool, create_engine, event, text
+from sqlalchemy import Connection, NullPool, create_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from wazuh_samples import ALERTS
 
@@ -43,6 +44,9 @@ ALERT_FIELDS = ALERTS.field_list
 NOW = datetime(2026, 12, 29, tzinfo=UTC)
 ATTACKER = "203.0.113.7"
 FILL_TIMEOUT_SECONDS = 300
+# PostgreSQL keeps about 500 stored values to guess from. The attacker is in 1 of 2,500 records, so
+# more than this many of them hold it after about 1 in 900 analyses. The plan changes at 4.
+UNLUCKY_MATCHES = 2
 
 # 90 days of records, stored in the order they happened. Four of five are alerts, one in twenty has
 # no time, and one in ten has another access label. A few rules and machines cause most alerts.
@@ -79,18 +83,48 @@ FILL = text(
     """
 )
 
+# Puts the attacker in exactly this many of the values that PostgreSQL kept, and in no others.
+# It never looks at the first value, so the change starts at the second.
+MAKE_SELECTION_UNLUCKY = text(
+    """
+    SELECT pg_restore_attribute_stats(
+        'schemaname', 'public', 'relname', 'records', 'attname', 'fields', 'inherited', false,
+        'histogram_bounds', (
+            SELECT array_agg(
+                CASE
+                    WHEN n BETWEEN 2 AND 1 + :matches THEN attacker
+                    WHEN kept @> attacker THEN kept - 'source_ip'
+                    ELSE kept
+                END
+                ORDER BY n
+            )::text
+            FROM pg_stats,
+                unnest(histogram_bounds::text::jsonb[]) WITH ORDINALITY AS selection (kept, n),
+                jsonb_build_object('source_ip', CAST(:attacker AS text)) AS attacker
+            WHERE schemaname = 'public' AND tablename = 'records' AND attname = 'fields'
+        )
+    )
+    """
+)
+
+
+@contextmanager
+def owner_connection(settings: DatabaseSettings) -> Iterator[Connection]:
+    engine = create_engine(
+        database_url(settings),
+        poolclass=NullPool,
+        connect_args=connection_arguments(
+            settings, statement_timeout_seconds=FILL_TIMEOUT_SECONDS
+        ),
+    )
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        yield connection
+
 
 @pytest.fixture(scope="module")
 def large_table(own_database: DatabaseSettings) -> DatabaseSettings:
     """Settings of the app account, for a database with 500,000 records."""
-    engine = create_engine(
-        database_url(own_database),
-        poolclass=NullPool,
-        connect_args=connection_arguments(
-            own_database, statement_timeout_seconds=FILL_TIMEOUT_SECONDS
-        ),
-    )
-    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+    with owner_connection(own_database) as connection:
         # The same rows in every run.
         connection.execute(text("SELECT setseed(0.42)"))
         for first in range(1, ROWS + 1, ROWS_PER_STEP):
@@ -107,6 +141,18 @@ async def engine(large_table: DatabaseSettings) -> AsyncIterator[AsyncEngine]:
     engine = create_database_engine(large_table)
     yield engine
     await engine.dispose()
+
+
+@pytest.fixture
+def unlucky_selection(
+    own_database: DatabaseSettings, large_table: DatabaseSettings
+) -> Iterator[None]:
+    """Statistics that make the attacker look far more common than it is."""
+    with owner_connection(own_database) as connection:
+        values = {"matches": UNLUCKY_MATCHES, "attacker": ATTACKER}
+        assert connection.execute(MAKE_SELECTION_UNLUCKY, values).scalar_one()
+        yield
+        connection.execute(text("ANALYZE records"))
 
 
 type Search = Callable[[AsyncEngine, RecordQuery, FieldList], Awaitable[object]]
@@ -249,6 +295,16 @@ async def test_the_checklist_searches_use_an_index(
     assert await count_records(engine, query, ALERT_FIELDS) > 0
 
     check_plan(await explain(engine, search, query), index)
+
+
+# PostgreSQL selects new values by itself from time to time, and which ones is chance.
+@pytest.mark.usefixtures("unlucky_selection")
+async def test_a_rare_address_uses_the_index_after_an_unlucky_selection(
+    engine: AsyncEngine,
+) -> None:
+    query = ask(("source_ip", ATTACKER), occurred_from=MONTH_AGO)
+
+    check_plan(await explain(engine, search_records, query), FIELD_INDEX)
 
 
 async def test_newest_first_reads_the_time_index_without_sorting(engine: AsyncEngine) -> None:
