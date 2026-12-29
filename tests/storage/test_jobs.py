@@ -2,6 +2,7 @@ import asyncio
 import math
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from app_rights import app_rights
@@ -20,6 +21,7 @@ from knowledge_platform.storage import (
     extend_claim,
     fail_job,
     finish_job,
+    has_open_job,
     retry_job,
 )
 from knowledge_platform.storage.jobs import MAX_PAYLOAD_BYTES, WORKER_STOPPED, jobs
@@ -502,3 +504,63 @@ def scans(plan: dict) -> Iterator[dict]:
 
 def rows_read(scan: dict) -> float:
     return scan["Actual Loops"] * (scan["Actual Rows"] + scan.get("Rows Removed by Filter", 0))
+
+
+async def has_open(engine: AsyncEngine, payload: dict[str, object], *kinds: str) -> bool:
+    async with engine.connect() as connection:
+        return await has_open_job(connection, frozenset(kinds or {KIND}), payload)
+
+
+async def test_a_job_is_open_until_it_ends(app_engine: AsyncEngine) -> None:
+    await add(app_engine)
+    waiting = await has_open(app_engine, {"name": "a"})
+    job = await claim(app_engine)
+    running = await has_open(app_engine, {"name": "a"})
+    async with app_engine.begin() as connection:
+        await finish_job(connection, job)
+
+    assert (waiting, running) == (True, True)
+    assert not await has_open(app_engine, {"name": "a"})
+
+
+async def test_an_open_job_of_another_kind_or_payload_does_not_count(
+    app_engine: AsyncEngine,
+) -> None:
+    await add(app_engine)
+
+    assert not await has_open(app_engine, {"name": "b"})
+    assert not await has_open(app_engine, {"name": "a"}, "other")
+    assert await has_open(app_engine, {}, "other", KIND)
+
+
+async def test_asking_for_an_open_job_needs_a_kind(app_engine: AsyncEngine) -> None:
+    async with app_engine.connect() as connection:
+        with pytest.raises(ValueError, match="at least one kind"):
+            await has_open_job(connection, frozenset(), {})
+
+
+async def test_looking_for_an_open_job_skips_the_ended_ones(owner_engine: AsyncEngine) -> None:
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO jobs (kind, key, payload, max_attempts, status, ended_at)"
+                " SELECT 'fetch', n::text, '{\"name\": \"a\"}', 3, 'finished', now()"
+                " FROM generate_series(1, 5000) n"
+            )
+        )
+        await connection.execute(text("ANALYZE jobs"))
+    plans = []
+
+    @event.listens_for(owner_engine.sync_engine, "before_cursor_execute")
+    def explain(_connection: object, cursor: Any, sql: str, values: object, *_: object) -> None:  # noqa: ANN401
+        cursor.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", values)
+        plans.append(cursor.fetchone()[0][0]["Plan"])
+
+    try:
+        assert not await has_open(owner_engine, {"name": "a"})
+    finally:
+        event.remove(owner_engine.sync_engine, "before_cursor_execute", explain)
+
+    found = [scan for plan in plans for scan in scans(plan)]
+    assert {scan.get("Index Name") for scan in found} == {"ix_jobs_claimable_at_id"}
+    assert sum(rows_read(scan) for scan in found) == 0

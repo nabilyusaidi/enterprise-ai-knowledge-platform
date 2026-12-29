@@ -1,1 +1,6 @@
-"""Connector runner: schedules each pack's connector, stores where it stopped, and retries."""
+"""Runs connectors: reads their pages, maps the items, and hands them to storage."""
+
+from knowledge_platform.connectors.pages import MappedPage, PageStore
+from knowledge_platform.connectors.runner import PageRefusedError, ReadResult, read_source
+
+__all__ = ["MappedPage", "PageRefusedError", "PageStore", "ReadResult", "read_source"]

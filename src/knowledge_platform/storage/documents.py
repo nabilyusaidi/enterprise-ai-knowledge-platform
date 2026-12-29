@@ -7,6 +7,7 @@ connector can be saved together.
 import math
 from array import array
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from itertools import pairwise
 from typing import Annotated, Self
 
@@ -43,6 +44,7 @@ from knowledge_platform.storage.content import (
     fingerprint,
     has_row_id,
     in_ref_order,
+    lock_missing_rows,
     lock_rows,
     matches_ref,
     values_table,
@@ -290,6 +292,18 @@ def _document_from_row(row: Row) -> ChunkedDocument:
 async def delete_documents(connection: AsyncConnection, refs: Iterable[SourceRef]) -> int:
     """Delete the documents with these refs and their chunks. Returns how many documents."""
     row_ids = await lock_rows(connection, documents, refs)
+    result = await connection.execute(delete(documents).where(has_row_id(documents.c.id, row_ids)))
+    return result.rowcount
+
+
+async def delete_missing_documents(
+    connection: AsyncConnection, source: str, instance: str, kept: AbstractSet[str]
+) -> int:
+    """Delete the documents of this source whose source id is not in `kept`, with their chunks.
+
+    Returns how many there were. An empty `kept` is refused.
+    """
+    row_ids = await lock_missing_rows(connection, documents, source, instance, kept)
     result = await connection.execute(delete(documents).where(has_row_id(documents.c.id, row_ids)))
     return result.rowcount
 

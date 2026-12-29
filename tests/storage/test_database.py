@@ -7,7 +7,11 @@ from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from knowledge_platform.storage import DatabaseSettings, create_database_engine
+from knowledge_platform.storage import (
+    DatabaseSettings,
+    create_database_engine,
+    describe_database_error,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -160,3 +164,15 @@ async def test_an_error_does_not_show_what_a_row_holds(
     assert expected in str(error.orig)
     # The traceback also prints the errors that led to this one.
     assert value not in "".join(traceback.format_exception(error))
+
+
+async def test_a_database_error_is_described_without_its_message(app_engine: AsyncEngine) -> None:
+    async with app_engine.connect() as connection:
+        with pytest.raises(DBAPIError) as caught:
+            await connection.execute(text("SELECT 1 / 0 AS secret"))
+
+    assert describe_database_error(caught.value) == "DataError (SQLSTATE 22012)"
+
+
+def test_an_error_without_a_code_is_described_by_its_name() -> None:
+    assert describe_database_error(PoolTimeoutError("secret")) == "TimeoutError"

@@ -45,6 +45,8 @@ The storage tests need a running database. They are skipped when its settings ar
 
 To run the API in a container: see [Build and run the image](docs/setup/image.md).
 
+To read the sources into the database: see [Run the worker](docs/setup/worker.md).
+
 To turn text into embeddings on an NVIDIA GPU: see [Run the embedding server](docs/setup/embeddings.md).
 
 Commit and pull request rules are in [CONTRIBUTING.md](.github/CONTRIBUTING.md).

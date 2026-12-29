@@ -1,0 +1,212 @@
+import asyncio
+from collections.abc import Iterable
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from wazuh_samples import ALERT_RECORDS, RUNBOOK_DOCUMENTS
+
+from knowledge_platform.connectors import MappedPage, PageStore
+from knowledge_platform.core import Document, PositionMovedError, Record, SourceRef
+from knowledge_platform.ingestion import DatabasePageStore, page_store
+from knowledge_platform.storage import ClaimLostError, load_documents, load_records
+
+pytestmark = pytest.mark.anyio
+
+STEP_TIMEOUT_SECONDS = 5
+FIRST, SECOND, THIRD = ALERT_RECORDS[:3]
+
+
+def make_page(*items: Record, **changes: Any) -> MappedPage:  # noqa: ANN401
+    values = {
+        "source": "wazuh",
+        "instance": "lab",
+        "item_type": Record,
+        "items": items,
+        "deleted": (),
+        "expected": None,
+        "cursor": "1",
+    }
+    return MappedPage(**(values | changes))
+
+
+def make_document_page(*items: Document, **changes: Any) -> MappedPage:  # noqa: ANN401
+    values = {"source": "runbooks", "instance": "samples", "item_type": Document}
+    return make_page(*items, **(values | changes))
+
+
+async def lose_claim(_connection: AsyncConnection) -> None:
+    raise ClaimLostError
+
+
+async def stored_refs(engine: AsyncEngine, items: Iterable[Record] = ALERT_RECORDS) -> set:
+    async with engine.connect() as connection:
+        return set(await load_records(connection, [item.ref for item in items]))
+
+
+async def test_a_page_and_its_position_are_saved_together(app_engine: AsyncEngine) -> None:
+    store: PageStore = DatabasePageStore(app_engine)
+
+    changed = await store.store_page(make_page(FIRST, SECOND))
+
+    assert changed == 2
+    assert await stored_refs(app_engine) == {FIRST.ref, SECOND.ref}
+    assert await store.load_position("wazuh", "lab") == "1"
+
+
+async def test_deleted_items_go_and_count_as_changes(app_engine: AsyncEngine) -> None:
+    store = DatabasePageStore(app_engine)
+    await store.store_page(make_page(FIRST, SECOND))
+
+    changed = await store.store_page(
+        make_page(THIRD, deleted=(FIRST.ref,), expected="1", cursor="2")
+    )
+
+    assert changed == 2
+    assert await stored_refs(app_engine) == {SECOND.ref, THIRD.ref}
+
+
+async def test_a_document_is_stored_whole_and_can_be_deleted(app_engine: AsyncEngine) -> None:
+    store = DatabasePageStore(app_engine)
+    document, other = RUNBOOK_DOCUMENTS[:2]
+
+    await store.store_page(make_document_page(document, other))
+    await store.store_page(
+        make_document_page(deleted=(other.ref,), expected="1", cursor="2"),
+    )
+
+    async with app_engine.connect() as connection:
+        found = await load_documents(connection, [document.ref, other.ref])
+    assert set(found) == {document.ref}
+    assert found[document.ref].document == document
+    assert [chunk.text for chunk in found[document.ref].chunks] == [document.text]
+
+
+async def test_a_crash_before_the_end_loses_and_repeats_nothing(
+    app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = DatabasePageStore(app_engine)
+    await store.store_page(make_page(FIRST))
+    page = make_page(SECOND, THIRD, expected="1", cursor="2")
+
+    async def crash(*_: object) -> int:
+        raise RuntimeError
+
+    # The records are written by then, and the deletions are not.
+    with monkeypatch.context() as patch:
+        patch.setattr(page_store, "delete_records", crash)
+        with pytest.raises(RuntimeError):
+            await store.store_page(page)
+    after_crash = (await stored_refs(app_engine), await store.load_position("wazuh", "lab"))
+    await store.store_page(page)
+
+    assert after_crash == ({FIRST.ref}, "1")
+    assert await store.load_position("wazuh", "lab") == "2"
+    async with app_engine.connect() as connection:
+        assert await connection.scalar(text("SELECT count(*) FROM records")) == 3
+
+
+@pytest.mark.parametrize("position", [None, "1"])
+async def test_only_one_of_two_readers_of_a_source_stores_its_page(
+    app_engine: AsyncEngine, position: str | None
+) -> None:
+    if position is not None:
+        await DatabasePageStore(app_engine).store_page(make_page(cursor=position))
+    has_stored, may_commit = asyncio.Event(), asyncio.Event()
+
+    async def wait(_connection: AsyncConnection) -> None:
+        has_stored.set()
+        await may_commit.wait()
+
+    async def read_second() -> None:
+        await has_stored.wait()
+        asyncio.get_running_loop().call_later(0.2, may_commit.set)
+        # The same items in another order. They would block each other without the position.
+        page = make_page(THIRD, SECOND, FIRST, expected=position, cursor="b")
+        await DatabasePageStore(app_engine).store_page(page)
+
+    async with asyncio.timeout(STEP_TIMEOUT_SECONDS):
+        results = await asyncio.gather(
+            DatabasePageStore(app_engine, keep_claim=wait).store_page(
+                make_page(FIRST, SECOND, expected=position, cursor="a")
+            ),
+            read_second(),
+            return_exceptions=True,
+        )
+
+    assert results[0] == 2
+    assert isinstance(results[1], PositionMovedError)
+    assert await stored_refs(app_engine) == {FIRST.ref, SECOND.ref}
+    assert await DatabasePageStore(app_engine).load_position("wazuh", "lab") == "a"
+
+
+async def test_a_lost_claim_keeps_nothing_of_the_page(app_engine: AsyncEngine) -> None:
+    store = DatabasePageStore(app_engine, keep_claim=lose_claim)
+
+    with pytest.raises(ClaimLostError):
+        await store.store_page(make_page(FIRST))
+
+    assert await stored_refs(app_engine) == set()
+    assert await store.load_position("wazuh", "lab") is None
+
+
+@pytest.mark.parametrize("cursor", [None, "1"])
+async def test_a_page_that_does_not_move_the_position_still_checks_it(
+    app_engine: AsyncEngine, cursor: str | None
+) -> None:
+    store = DatabasePageStore(app_engine)
+    await store.store_page(make_page())
+
+    await store.store_page(make_page(FIRST, expected="1", cursor=cursor))
+    with pytest.raises(PositionMovedError):
+        await store.store_page(make_page(SECOND, expected=cursor and "0", cursor=cursor and "0"))
+
+    assert await stored_refs(app_engine) == {FIRST.ref}
+    assert await store.load_position("wazuh", "lab") == "1"
+
+
+async def test_missing_items_are_removed_from_this_source_only(app_engine: AsyncEngine) -> None:
+    store = DatabasePageStore(app_engine)
+    ref = SourceRef(source="wazuh", instance="office", source_id=SECOND.ref.source_id)
+    elsewhere = SECOND.model_copy(update={"ref": ref})
+    await store.store_page(make_page(FIRST, SECOND))
+    await store.store_page(make_page(elsewhere, instance="office"))
+    await store.store_page(make_document_page(*RUNBOOK_DOCUMENTS[:2]))
+    runbook = RUNBOOK_DOCUMENTS[0].ref
+
+    records = await store.remove_missing(
+        "wazuh", "lab", Record, {FIRST.ref.source_id}, expected="1"
+    )
+    documents = await store.remove_missing(
+        "runbooks", "samples", Document, {runbook.source_id}, expected="1"
+    )
+
+    assert (records, documents) == (1, 1)
+    assert await stored_refs(app_engine, [FIRST, SECOND, elsewhere]) == {FIRST.ref, ref}
+    async with app_engine.connect() as connection:
+        found = await load_documents(connection, [item.ref for item in RUNBOOK_DOCUMENTS])
+    assert set(found) == {runbook}
+
+
+async def test_a_lost_claim_removes_nothing(app_engine: AsyncEngine) -> None:
+    await DatabasePageStore(app_engine).store_page(make_page(FIRST, SECOND))
+    store = DatabasePageStore(app_engine, keep_claim=lose_claim)
+
+    with pytest.raises(ClaimLostError):
+        await store.remove_missing("wazuh", "lab", Record, {FIRST.ref.source_id}, expected="1")
+
+    assert await stored_refs(app_engine) == {FIRST.ref, SECOND.ref}
+
+
+async def test_nothing_is_removed_when_another_reader_stored_an_item_since(
+    app_engine: AsyncEngine,
+) -> None:
+    store = DatabasePageStore(app_engine)
+    await store.store_page(make_page(FIRST))
+    await store.store_page(make_page(SECOND, expected="1", cursor="2"))
+
+    with pytest.raises(PositionMovedError):
+        await store.remove_missing("wazuh", "lab", Record, {FIRST.ref.source_id}, expected="1")
+
+    assert await stored_refs(app_engine) == {FIRST.ref, SECOND.ref}

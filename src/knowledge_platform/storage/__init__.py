@@ -11,11 +11,12 @@ from knowledge_platform.storage.action_cases import (
     save_action_case,
 )
 from knowledge_platform.storage.connector_positions import DatabaseCheckpointStore
-from knowledge_platform.storage.database import create_database_engine
+from knowledge_platform.storage.database import create_database_engine, describe_database_error
 from knowledge_platform.storage.documents import (
     Chunk,
     ChunkedDocument,
     delete_documents,
+    delete_missing_documents,
     load_documents,
     store_documents,
 )
@@ -30,10 +31,16 @@ from knowledge_platform.storage.jobs import (
     extend_claim,
     fail_job,
     finish_job,
+    has_open_job,
     retry_job,
 )
 from knowledge_platform.storage.record_search import count_records, search_records
-from knowledge_platform.storage.records import delete_records, load_records, store_records
+from knowledge_platform.storage.records import (
+    delete_missing_records,
+    delete_records,
+    load_records,
+    store_records,
+)
 from knowledge_platform.storage.schema import metadata
 from knowledge_platform.storage.settings import (
     DatabaseAccount,
@@ -64,10 +71,14 @@ __all__ = [
     "count_records",
     "create_database_engine",
     "delete_documents",
+    "delete_missing_documents",
+    "delete_missing_records",
     "delete_records",
+    "describe_database_error",
     "extend_claim",
     "fail_job",
     "finish_job",
+    "has_open_job",
     "load_action_case",
     "load_approval_queue",
     "load_database_settings",

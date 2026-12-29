@@ -11,6 +11,7 @@ from knowledge_platform.core import (
     CheckpointStore,
     Connector,
     FetchPage,
+    PositionMovedError,
     RawItem,
     SourceRef,
     TemporaryConnectorError,
@@ -82,7 +83,9 @@ class FakeCheckpointStore:
     async def load(self, source: str, instance: str) -> str | None:
         return self._cursors.get((source, instance))
 
-    async def save(self, source: str, instance: str, cursor: str) -> None:
+    async def save(self, source: str, instance: str, cursor: str, *, expected: str | None) -> None:
+        if self._cursors.get((source, instance)) != expected:
+            raise PositionMovedError
         self._cursors = {**self._cursors, (source, instance): cursor}
 
 
@@ -90,10 +93,11 @@ async def read_all(connector: Connector, store: CheckpointStore) -> list[FetchPa
     pages: list[FetchPage] = []
     has_more = True
     while has_more:
-        page = await connector.fetch(await store.load(connector.source, connector.instance))
+        position = await store.load(connector.source, connector.instance)
+        page = await connector.fetch(position)
         pages.append(page)
         if page.cursor is not None:
-            await store.save(connector.source, connector.instance, page.cursor)
+            await store.save(connector.source, connector.instance, page.cursor, expected=position)
         has_more = page.has_more
     return pages
 
@@ -124,7 +128,7 @@ def test_checkpoints_are_kept_per_instance() -> None:
     store = FakeCheckpointStore()
 
     async def save_and_load() -> str | None:
-        await store.save("tickets", "lab", "5")
+        await store.save("tickets", "lab", "5", expected=None)
         return await store.load("tickets", "production")
 
     assert asyncio.run(save_and_load()) is None

@@ -1,0 +1,56 @@
+"""Starts the worker: python -m knowledge_platform.worker"""
+
+import asyncio
+import logging
+import os
+import signal
+import sys
+
+from knowledge_platform.storage import (
+    DatabaseAccount,
+    DatabaseSettings,
+    DatabaseSettingsError,
+    create_database_engine,
+    load_database_settings,
+)
+from knowledge_platform.worker.settings import WorkerSettingsError, load_worker_settings
+from knowledge_platform.worker.sources import ReadableSource, load_sources
+from knowledge_platform.worker.worker import Worker
+
+logger = logging.getLogger(__name__)
+
+
+async def run(
+    database: DatabaseSettings, sources: tuple[ReadableSource, ...], concurrency: int
+) -> None:
+    engine = create_database_engine(database)
+    try:
+        worker = Worker(engine, sources, concurrency=concurrency)
+        loop = asyncio.get_running_loop()
+        for signal_number in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(signal_number, worker.stop)
+        logger.info("The worker started with %s sources", len(sources))
+        await worker.run()
+        logger.info("The worker stopped")
+    finally:
+        await engine.dispose()
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        settings = load_worker_settings(os.environ)
+        sources = load_sources(os.environ)
+        database = load_database_settings(os.environ, DatabaseAccount.APP)
+        # Every reader and the loop that adds jobs may each need a connection.
+        if database.pool_size <= settings.concurrency:
+            raise WorkerSettingsError("WORKER_CONCURRENCY must be less than DATABASE_POOL_SIZE")
+    except (DatabaseSettingsError, WorkerSettingsError) as error:
+        logger.error("%s", error)  # noqa: TRY400 - the message says all
+        return 1
+    asyncio.run(run(database, sources, settings.concurrency))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

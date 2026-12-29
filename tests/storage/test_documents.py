@@ -15,6 +15,7 @@ from knowledge_platform.storage import (
     Chunk,
     ChunkedDocument,
     delete_documents,
+    delete_missing_documents,
     load_documents,
     store_documents,
 )
@@ -340,3 +341,19 @@ def test_refuses_a_chunk_that_cannot_be_right(changes: dict[str, object]) -> Non
 def test_refuses_chunks_that_are_missing_or_out_of_order(parts: tuple[Chunk, ...]) -> None:
     with pytest.raises(ValidationError):
         make_document(parts=parts)
+
+
+async def test_deletes_the_documents_that_are_missing_from_the_list(
+    app_engine: AsyncEngine,
+) -> None:
+    kept, gone = make_document("a.md"), make_document("b.md")
+    other = make_document(ref=SourceRef(source="runbooks", instance="office", source_id="b.md"))
+    await store(app_engine, kept, gone, other)
+
+    async with app_engine.begin() as connection:
+        removed = await delete_missing_documents(connection, "runbooks", "samples", {"a.md"})
+
+    assert removed == 1
+    assert await stored(app_engine, kept, gone, other) == [kept, None, other]
+    # Two passages for each document that is left.
+    assert len(await row_versions(app_engine)) == 2 * (1 + 2)

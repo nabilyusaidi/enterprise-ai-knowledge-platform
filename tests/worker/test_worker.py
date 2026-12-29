@@ -1,0 +1,390 @@
+import asyncio
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import pytest
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from knowledge_platform.core import (
+    ConnectorError,
+    FetchPage,
+    PackSource,
+    RawItem,
+    Record,
+    SourceRef,
+    TemporaryConnectorError,
+)
+from knowledge_platform.storage.connector_positions import connector_positions
+from knowledge_platform.storage.jobs import jobs
+from knowledge_platform.storage.records import records
+from knowledge_platform.worker.jobs import JobKind, ReadPayload, add_read_job
+from knowledge_platform.worker.sources import ReadableSource
+from knowledge_platform.worker.worker import Worker
+
+pytestmark = pytest.mark.anyio
+PAGE_SIZE = 2
+RUN_LIMIT_SECONDS = 20
+
+
+def _map(raw: RawItem) -> Record:
+    if raw.payload.get("broken"):
+        raise ValueError("s3cret")
+    return Record(
+        ref=raw.ref,
+        kind="ticket",
+        title=str(raw.payload["title"]),
+        access_label="staff",
+        occurred_at=None,
+    )
+
+
+@dataclass
+class Source:
+    """A source whose items never change place. The cursor is how many were read."""
+
+    source: str = "tickets"
+    instance: str = "lab"
+    titles: list[str] = field(default_factory=lambda: ["a", "b", "c"])
+    broken: frozenset[str] = frozenset()
+    problem: Exception | None = None
+    calls: int = 0
+    on_fetch: Callable[[], None] = lambda: None
+
+    async def fetch(self, cursor: str | None) -> FetchPage:
+        self.calls += 1
+        self.on_fetch()
+        if self.problem is not None:
+            raise self.problem
+        start = int(cursor or 0)
+        titles = self.titles[start : start + PAGE_SIZE]
+        end = start + len(titles)
+        return FetchPage(
+            items=tuple(
+                RawItem(
+                    ref=SourceRef(source=self.source, instance=self.instance, source_id=title),
+                    payload={"title": title, "broken": title in self.broken},
+                )
+                for title in titles
+            ),
+            deleted=(),
+            cursor=str(end),
+            has_more=end < len(self.titles),
+        )
+
+
+@dataclass
+class Clock:
+    now: float = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _worker(engine: AsyncEngine, *sources: Source, clock: Clock, interval: int = 60) -> Worker:
+    return Worker(
+        engine,
+        [
+            ReadableSource(
+                connector=source,
+                source=PackSource(source=source.source, item_type=Record, mapping=_map),
+                interval_seconds=interval,
+            )
+            for source in sources
+        ],
+        clock=clock,
+        poll_seconds=0.01,
+    )
+
+
+async def _run_all(worker: Worker) -> None:
+    await worker.add_due_jobs()
+    while await worker.run_next_job():
+        pass
+
+
+async def _titles(engine: AsyncEngine) -> list[str]:
+    async with engine.connect() as connection:
+        return list(await connection.scalars(select(records.c.title).order_by(records.c.title)))
+
+
+async def _job_states(engine: AsyncEngine) -> list[tuple[str, int, str | None]]:
+    async with engine.connect() as connection:
+        rows = await connection.execute(
+            select(jobs.c.status, jobs.c.attempts, jobs.c.last_error).order_by(jobs.c.id)
+        )
+        return [tuple(row) for row in rows]
+
+
+async def _wait_of_last_job(engine: AsyncEngine) -> float:
+    waiting = func.extract("epoch", jobs.c.claimable_at - func.now())
+    async with engine.connect() as connection:
+        return float(await connection.scalar(select(waiting).order_by(jobs.c.id.desc()).limit(1)))
+
+
+async def _make_jobs_due(engine: AsyncEngine) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(update(jobs).values(claimable_at=func.now()))
+
+
+async def _ask_for_reread(engine: AsyncEngine, source: Source, *, remove_missing: bool) -> bool:
+    payload = ReadPayload(
+        source=source.source, instance=source.instance, remove_missing=remove_missing
+    )
+    async with engine.begin() as connection:
+        return await add_read_job(connection, JobKind.REREAD, payload, moment=1)
+
+
+async def test_stores_every_page_and_the_position(app_engine: AsyncEngine) -> None:
+    await _run_all(_worker(app_engine, Source(), clock=Clock()))
+
+    assert await _titles(app_engine) == ["a", "b", "c"]
+    async with app_engine.connect() as connection:
+        assert await connection.scalar(select(connector_positions.c.cursor)) == "3"
+    assert await _job_states(app_engine) == [("finished", 1, None)]
+
+
+async def test_each_source_is_checked_at_its_own_interval(app_engine: AsyncEngine) -> None:
+    clock = Clock()
+    source = Source()
+    worker = _worker(app_engine, source, clock=clock, interval=60)
+    await _run_all(worker)
+    calls = source.calls
+
+    clock.now += 30
+    await _run_all(worker)
+    assert source.calls == calls
+
+    clock.now += 30
+    source.titles.append("d")
+    await _run_all(worker)
+    assert await _titles(app_engine) == ["a", "b", "c", "d"]
+
+
+async def test_reading_goes_on_by_itself_after_an_hour_without_the_source(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = Clock()
+    source = Source()
+    worker = _worker(app_engine, source, clock=clock)
+    await _run_all(worker)
+    source.problem = TemporaryConnectorError("no answer")
+    source.titles += ["d", "e", "f"]
+
+    with caplog.at_level(logging.INFO):
+        for _ in range(60):
+            clock.now += 60
+            await _run_all(worker)
+            await _make_jobs_due(app_engine)
+        source.problem = None
+        clock.now += 60
+        await _run_all(worker)
+
+    assert await _titles(app_engine) == ["a", "b", "c", "d", "e", "f"]
+    assert sum("failed" in message for message in caplog.messages) == 1
+    assert "tickets lab: reading again" in caplog.text
+
+
+async def test_a_wait_the_source_asks_for_is_kept(app_engine: AsyncEngine) -> None:
+    clock = Clock()
+    source = Source(problem=TemporaryConnectorError("busy", retry_after=600))
+    worker = _worker(app_engine, source, clock=clock)
+    await _run_all(worker)
+
+    assert 590 < await _wait_of_last_job(app_engine) <= 600
+
+    # The last try fails too. The next scheduled job must keep the wait as well.
+    for _ in range(2):
+        await _make_jobs_due(app_engine)
+        await _run_all(worker)
+    assert await _job_states(app_engine) == [("failed", 3, "TemporaryConnectorError")]
+    clock.now += 540
+    await _run_all(worker)
+    assert source.calls == 3
+    clock.now += 60
+    await _run_all(worker)
+    assert source.calls == 4
+
+
+async def test_a_source_that_asks_for_no_wait_still_gets_one(app_engine: AsyncEngine) -> None:
+    source = Source(problem=TemporaryConnectorError("busy", retry_after=0))
+    await _run_all(_worker(app_engine, source, clock=Clock()))
+
+    assert source.calls == 1
+    assert 4 < await _wait_of_last_job(app_engine) <= 5
+
+
+async def test_a_connector_error_stops_only_that_source_until_a_restart(
+    app_engine: AsyncEngine,
+) -> None:
+    clock = Clock()
+    refused = Source(source="mail", titles=["m"], problem=ConnectorError("login refused"))
+    healthy = Source()
+    worker = _worker(app_engine, refused, healthy, clock=clock)
+    await _run_all(worker)
+    clock.now += 60
+    healthy.titles.append("d")
+    await _run_all(worker)
+
+    assert refused.calls == 1
+    assert await _titles(app_engine) == ["a", "b", "c", "d"]
+
+    refused.problem = None
+    # A restart in the same minute tries again at once.
+    clock.now += 1
+    await _run_all(_worker(app_engine, refused, clock=clock))
+    assert "m" in await _titles(app_engine)
+
+
+async def test_a_fault_in_a_connector_is_tried_again_without_its_message(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = Source(problem=RuntimeError("s3cret"))
+    await _run_all(_worker(app_engine, source, clock=Clock()))
+
+    assert await _job_states(app_engine) == [("waiting", 1, "UnexpectedError")]
+    assert "RuntimeError at test_worker.py" in caplog.text
+    assert "s3cret" not in caplog.text
+
+
+async def test_an_item_that_cannot_be_mapped_does_not_hold_up_the_page(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = Source(broken=frozenset({"b"}))
+    await _run_all(_worker(app_engine, source, clock=Clock()))
+
+    assert await _titles(app_engine) == ["a", "c"]
+    assert "'tickets' 'lab' 'b'" in caplog.text
+    assert "s3cret" not in caplog.text
+
+
+async def test_a_reread_starts_over_and_can_remove_what_is_gone(app_engine: AsyncEngine) -> None:
+    source = Source()
+    worker = _worker(app_engine, source, clock=Clock())
+    await _run_all(worker)
+    source.titles = ["a", "x"]
+
+    assert await _ask_for_reread(app_engine, source, remove_missing=True)
+    assert not await _ask_for_reread(app_engine, source, remove_missing=True)
+    await _run_all(worker)
+
+    assert await _titles(app_engine) == ["a", "x"]
+
+
+async def test_a_reread_keeps_missing_items_unless_asked(app_engine: AsyncEngine) -> None:
+    source = Source()
+    worker = _worker(app_engine, source, clock=Clock())
+    await _run_all(worker)
+    source.titles = ["a", "x"]
+
+    await _ask_for_reread(app_engine, source, remove_missing=False)
+    await _run_all(worker)
+
+    assert await _titles(app_engine) == ["a", "b", "c", "x"]
+
+
+async def test_no_scheduled_job_is_added_next_to_an_open_one(app_engine: AsyncEngine) -> None:
+    clock = Clock()
+    worker = _worker(app_engine, Source(), clock=clock)
+    for _ in range(3):
+        await worker.add_due_jobs()
+        clock.now += 60
+
+    assert len(await _job_states(app_engine)) == 1
+
+
+async def test_a_job_for_a_source_that_is_not_enabled_fails(app_engine: AsyncEngine) -> None:
+    await _ask_for_reread(app_engine, Source(source="gone"), remove_missing=False)
+    await _run_all(_worker(app_engine, Source(), clock=Clock()))
+
+    assert ("failed", 1, "UnknownSource") in await _job_states(app_engine)
+
+
+async def test_stops_after_the_page_and_carries_on_after_a_restart(
+    app_engine: AsyncEngine,
+) -> None:
+    source = Source()
+    worker = _worker(app_engine, source, clock=Clock())
+    source.on_fetch = worker.stop
+    async with asyncio.timeout(RUN_LIMIT_SECONDS):
+        await worker.run()
+    # Stopped before the first job was claimed, or after its first page. Never in between.
+    assert await _titles(app_engine) in ([], ["a", "b"])
+
+    source.on_fetch = lambda: None
+    later = Clock(now=Clock().now + 60)
+    await _run_all(_worker(app_engine, source, clock=later))
+    assert await _titles(app_engine) == ["a", "b", "c"]
+
+
+async def test_the_loop_survives_a_database_error_and_hides_its_details(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("knowledge_platform.worker.worker.WAIT_AFTER_FAILURE_SECONDS", 0.01)
+    source = Source()
+    worker = _worker(app_engine, source, clock=Clock())
+    add, failures = worker.add_due_jobs, 0
+
+    async def fail_first() -> bool:
+        nonlocal failures
+        failures += 1
+        if failures < 3:
+            async with app_engine.connect() as connection:
+                await connection.execute(text("SELECT 's3cret'::int"))
+        return await add()
+
+    monkeypatch.setattr(worker, "add_due_jobs", fail_first)
+    with caplog.at_level(logging.INFO):
+        async with asyncio.timeout(RUN_LIMIT_SECONDS):
+            running = asyncio.create_task(worker.run())
+            while await _titles(app_engine) != ["a", "b", "c"]:  # noqa: ASYNC110
+                await asyncio.sleep(0.02)
+            worker.stop()
+            await running
+
+    assert sum("Failed at adding jobs" in message for message in caplog.messages) == 1
+    assert "SQLSTATE 22P02" in caplog.text
+    assert "s3cret" not in caplog.text
+    assert OperationalError.__name__ not in caplog.text
+
+
+async def test_a_stopped_source_is_not_called_for_a_job_of_another_worker(
+    app_engine: AsyncEngine,
+) -> None:
+    clock = Clock()
+    source = Source(problem=ConnectorError("login refused"))
+    worker = _worker(app_engine, source, clock=clock)
+    await _run_all(worker)
+    clock.now += 60
+    await _worker(app_engine, source, clock=clock).add_due_jobs()
+    await worker.run_next_job()
+
+    assert source.calls == 1
+    assert (await _job_states(app_engine))[-1] == ("failed", 1, "SourceStopped")
+
+
+async def test_a_message_of_a_connector_cannot_fake_a_log_line(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = Source(problem=ConnectorError("bad name\nERROR all is lost"))
+    await _run_all(_worker(app_engine, source, clock=Clock()))
+
+    assert "bad name" in caplog.text
+    assert not any("\n" in message for message in caplog.messages)
+
+
+async def test_a_reread_that_fails_for_good_says_so(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = Source()
+    await _ask_for_reread(app_engine, source, remove_missing=False)
+    async with app_engine.begin() as connection:
+        await connection.execute(update(jobs).values(attempts=jobs.c.max_attempts - 1))
+    worker = _worker(app_engine, source, clock=Clock())
+    # Stopped after its first page, which uses the last try.
+    source.on_fetch = worker.stop
+    await worker.run_next_job()
+
+    assert "The reread failed, ask for it again" in caplog.text
