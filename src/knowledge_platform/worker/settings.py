@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import Annotated
 
-from pydantic import BeforeValidator, Field, ValidationError
+from pydantic import BeforeValidator, Field, ValidationError, ValidationInfo, field_validator
 
 from knowledge_platform.core import ReadOnlyModel
 
@@ -14,7 +14,11 @@ _VARIABLES = {
     "interval_seconds": "WORKER_INTERVAL_SECONDS",
     "source_intervals": "WORKER_SOURCE_INTERVALS",
     "concurrency": "WORKER_CONCURRENCY",
+    "keep_finished_days": "WORKER_KEEP_FINISHED_DAYS",
+    "keep_failed_days": "WORKER_KEEP_FAILED_DAYS",
 }
+KEEP_FINISHED_DAYS = 7
+KEEP_FAILED_DAYS = 30
 
 
 class WorkerSettingsError(ValueError):
@@ -58,6 +62,20 @@ class WorkerSettings(ReadOnlyModel):
     source_intervals: Annotated[dict[str, _Interval], BeforeValidator(_split_intervals)] = {}
     # How many sources are read at the same time.
     concurrency: Annotated[int, BeforeValidator(_require_digits)] = Field(default=2, ge=1, le=10)
+    keep_finished_days: Annotated[int, BeforeValidator(_require_digits)] = Field(
+        default=KEEP_FINISHED_DAYS, ge=1, le=365
+    )
+    # Longer, so a person can still look into them. The default is checked against the other too.
+    keep_failed_days: Annotated[int, BeforeValidator(_require_digits)] = Field(
+        default=KEEP_FAILED_DAYS, ge=1, le=730, validate_default=True
+    )
+
+    @field_validator("keep_failed_days")
+    @classmethod
+    def _keep_failed_jobs_longer(cls, days: int, info: ValidationInfo) -> int:
+        if days <= info.data.get("keep_finished_days", 0):
+            raise ValueError(f"must be more than {_VARIABLES['keep_finished_days']}")
+        return days
 
     def interval_of(self, source: str) -> int:
         return self.source_intervals.get(source, self.interval_seconds)

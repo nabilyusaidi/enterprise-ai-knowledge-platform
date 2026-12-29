@@ -19,6 +19,8 @@ class JobKind(StrEnum):
 
 
 ALL_KINDS = frozenset(JobKind)
+# Named one by one, so a new kind stays until somebody decides that its key may be used again.
+REMOVABLE_KINDS = frozenset({JobKind.READ, JobKind.REREAD})
 
 
 class ReadPayload(ReadOnlyModel):
@@ -40,7 +42,7 @@ async def add_read_job(
     blocking = ALL_KINDS if kind is JobKind.READ else frozenset({JobKind.REREAD})
     if await has_open_job(connection, blocking, same_source):
         return False
-    # The moment is in the key, because a key that was used once never runs again.
+    # The moment is in the key, because no second job gets the key while the first is stored.
     key = json.dumps([payload.source, payload.instance, moment], ensure_ascii=False)
     tries = SCHEDULED_TRIES if kind is JobKind.READ else REREAD_TRIES
     job = NewJob(kind=kind, key=key, payload=payload.model_dump(), max_attempts=tries)

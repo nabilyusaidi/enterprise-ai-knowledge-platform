@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from traceback import extract_tb
@@ -23,10 +23,19 @@ from knowledge_platform.storage import (
     describe_database_error,
     extend_claim,
     fail_job,
+    fail_used_up_jobs,
     finish_job,
+    remove_ended_jobs,
     retry_job,
 )
-from knowledge_platform.worker.jobs import ALL_KINDS, JobKind, ReadPayload, add_read_job
+from knowledge_platform.worker.jobs import (
+    ALL_KINDS,
+    REMOVABLE_KINDS,
+    JobKind,
+    ReadPayload,
+    add_read_job,
+)
+from knowledge_platform.worker.settings import KEEP_FAILED_DAYS, KEEP_FINISHED_DAYS
 from knowledge_platform.worker.sources import ReadableSource
 
 # Longer than one fetch and one page can take. Every stored page starts it again.
@@ -38,6 +47,9 @@ LONGEST_WAIT_SECONDS = timedelta(days=1).total_seconds()
 POLL_SECONDS = 1.0
 MAX_MESSAGE_LENGTH = 300
 WAIT_AFTER_FAILURE_SECONDS = 5.0
+REMOVE_INTERVAL_SECONDS = 3600
+# Small enough to stay far below the time limit of a statement.
+REMOVE_BATCH = 1000
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +62,9 @@ class _State:
     next_check: float | None = None
     stopped: bool = False
     failing: bool = False
+    # Of this outage: the scheduled reads that failed for good, and their errors logged so far.
+    failed_reads: int = 0
+    logged_errors: set[str] = field(default_factory=set)
 
 
 class Worker:
@@ -65,12 +80,19 @@ class Worker:
         sources: Iterable[ReadableSource],
         *,
         concurrency: int = 2,
+        keep_finished_days: int = KEEP_FINISHED_DAYS,
+        keep_failed_days: int = KEEP_FAILED_DAYS,
         clock: Callable[[], float] = time.time,
         poll_seconds: float = POLL_SECONDS,
     ) -> None:
         self._engine = engine
         self._states = {readable.key: _State(readable) for readable in sources}
         self._concurrency = concurrency
+        self._keep = {
+            JobStatus.FINISHED: timedelta(days=keep_finished_days),
+            JobStatus.FAILED: timedelta(days=keep_failed_days),
+        }
+        self._next_removal: float | None = None
         self._clock = clock
         self._poll_seconds = poll_seconds
         self._stopping = asyncio.Event()
@@ -82,8 +104,16 @@ class Worker:
     async def run(self) -> None:
         async with asyncio.TaskGroup() as group:
             group.create_task(self._repeat("adding jobs", self.add_due_jobs))
+            group.create_task(self._repeat("removing old jobs", self.remove_old_jobs))
             for _ in range(self._concurrency):
                 group.create_task(self._repeat("running jobs", self.run_next_job))
+        for state in self._states.values():
+            if state.failed_reads:
+                logger.warning(
+                    "%s %s: still failing, read jobs that failed for good: %s",
+                    *state.readable.key,
+                    state.failed_reads,
+                )
 
     async def _repeat(self, what: str, step: Callable[[], Awaitable[bool]]) -> None:
         """Call `step` until the worker stops. It returns True when there may be more to do."""
@@ -131,10 +161,43 @@ class Worker:
             state.next_check = slot + interval
         return False
 
+    async def remove_old_jobs(self) -> bool:
+        """Remove one batch of old jobs, once an hour. Returns True when there may be more."""
+        now = self._clock()
+        if self._next_removal is not None and now < self._next_removal:
+            return False
+        may_have_more = False
+        first_error: Exception | None = None
+        for status, age in self._keep.items():
+            try:
+                async with self._engine.begin() as connection:
+                    removed = await remove_ended_jobs(
+                        connection,
+                        REMOVABLE_KINDS,
+                        status=status,
+                        older_than=age,
+                        limit=REMOVE_BATCH,
+                    )
+            except Exception as error:  # noqa: BLE001
+                # The other status still gets its turn. The error is raised after that.
+                first_error = first_error or error
+                continue
+            if removed:
+                logger.info("Removed %s old jobs that are %s", removed, status)
+            may_have_more = may_have_more or removed == REMOVE_BATCH
+        if first_error is not None:
+            raise first_error
+        if not may_have_more:
+            self._next_removal = now + REMOVE_INTERVAL_SECONDS
+        return may_have_more
+
     async def run_next_job(self) -> bool:
         """Run one job. Returns False when none was due."""
         async with self._engine.begin() as connection:
+            used_up = await fail_used_up_jobs(connection, ALL_KINDS)
             job = await claim_job(connection, ALL_KINDS, claim_time=CLAIM_TIME)
+        for failed in used_up:
+            _log_failed_job(failed.job_id, failed.kind, failed.error)
         if job is None:
             return False
         try:
@@ -168,7 +231,7 @@ class Worker:
             # A fault in a connector or in the database. The next try may work.
             await self._retry(job, state, error, wait=None)
         else:
-            await self._end(job, state, result)
+            await self._end(job, state, payload, result)
 
     async def _read(self, job: ClaimedJob, state: _State, payload: ReadPayload) -> ReadResult:
         async def keep_claim(connection: AsyncConnection) -> None:
@@ -185,21 +248,32 @@ class Worker:
             should_stop=self._stopping.is_set,
         )
 
-    async def _end(self, job: ClaimedJob, state: _State, result: ReadResult) -> None:
+    async def _end(
+        self, job: ClaimedJob, state: _State, payload: ReadPayload, result: ReadResult
+    ) -> None:
         if not result.completed and job.kind == JobKind.REREAD:
             # A reread starts over, because the items it saw are known only to this process.
-            await self._try_again(job, "WorkerStopping", wait=0.0)
+            await self._try_again(job, state, "WorkerStopping", wait=0.0)
             return
         async with self._engine.begin() as connection:
             await finish_job(connection, job)
         source, instance = state.readable.key
         if state.failing:
-            logger.info("%s %s: reading again job=%s", source, instance, job.job_id)
+            logger.info(
+                "%s %s: reading again job=%s, read jobs that failed for good: %s",
+                source,
+                instance,
+                job.job_id,
+                state.failed_reads,
+            )
         state.failing = False
+        state.failed_reads = 0
+        state.logged_errors.clear()
+        is_reread = job.kind == JobKind.REREAD
         changed = result.stored or result.removed or result.skipped
         logger.log(
-            logging.INFO if changed or job.kind == JobKind.REREAD else logging.DEBUG,
-            "%s %s: job=%s pages=%s stored=%s removed=%s skipped=%s",
+            logging.INFO if changed or is_reread else logging.DEBUG,
+            "%s %s: job=%s pages=%s stored=%s removed=%s skipped=%s%s",
             source,
             instance,
             job.job_id,
@@ -207,12 +281,14 @@ class Worker:
             result.stored,
             result.removed,
             result.skipped,
+            # A request that deletes data must be found in the log.
+            f" remove_missing={payload.remove_missing}" if is_reread else "",
         )
 
     async def _end_after_other_reader(self, job: ClaimedJob, state: _State) -> None:
         logger.info("%s %s: another reader was faster job=%s", *state.readable.key, job.job_id)
         if job.kind == JobKind.REREAD:
-            await self._try_again(job, "PositionMovedError", wait=None)
+            await self._try_again(job, state, "PositionMovedError", wait=None)
             return
         async with self._engine.begin() as connection:
             await finish_job(connection, job)
@@ -230,27 +306,54 @@ class Worker:
             wait = min(max(wait, SHORTEST_WAIT_SECONDS), LONGEST_WAIT_SECONDS)
             # The next scheduled job must not come earlier than the source asked for.
             state.next_check = max(state.next_check or 0.0, self._clock() + wait)
-        await self._try_again(job, _error_name(error), wait=wait)
+        await self._try_again(job, state, _error_name(error), wait=wait, detail=_describe(error))
 
-    async def _try_again(self, job: ClaimedJob, name: str, *, wait: float | None) -> None:
+    async def _try_again(
+        self,
+        job: ClaimedJob,
+        state: _State,
+        name: str,
+        *,
+        wait: float | None,
+        detail: str | None = None,
+    ) -> None:
+        """Try the job again later. If this was its last try, the log shows `detail`, or `name`."""
         async with self._engine.begin() as connection:
             status = await retry_job(connection, job, error=name, retry_after=wait)
-        if status is JobStatus.FAILED and job.kind == JobKind.REREAD:
-            logger.error("The reread failed, ask for it again. job=%s %s", job.job_id, name)
+        if status is not JobStatus.FAILED:
+            return
+        detail = detail or name
+        if job.kind != JobKind.READ:
+            _log_failed_job(job.job_id, job.kind, detail)
+            return
+        # The next scheduled read fails the same way, every few minutes until the outage ends.
+        state.failed_reads += 1
+        if name in state.logged_errors:
+            logger.debug("The read failed again. job=%s kind=%s %s", job.job_id, job.kind, name)
+            return
+        state.logged_errors.add(name)
+        note = "Later ones with this error are only counted, until the source can be read again"
+        _log_failed_job(job.job_id, job.kind, f"{detail}. {note}")
 
     async def _stop_source(self, job: ClaimedJob, state: _State, error: ConnectorError) -> None:
         state.stopped = True
-        logger.error(
-            "%s %s: stopped until the worker restarts job=%s %s",
-            *state.readable.key,
-            job.job_id,
-            _describe(error),
-        )
-        await self._fail(job, _error_name(error))
+        source, instance = state.readable.key
+        stopped = f"{source} {instance}: stopped until the worker restarts"
+        # Before the job is saved, or the reason would be lost when the database is away.
+        _log_failed_job(job.job_id, job.kind, f"{_describe(error)}. {stopped}")
+        async with self._engine.begin() as connection:
+            await fail_job(connection, job, error=_error_name(error))
 
     async def _fail(self, job: ClaimedJob, name: str) -> None:
         async with self._engine.begin() as connection:
             await fail_job(connection, job, error=name)
+        _log_failed_job(job.job_id, job.kind, name)
+
+
+def _log_failed_job(job_id: int, kind: str, error: str) -> None:
+    """Say that a job failed for good, because its row is removed later."""
+    what = "The reread failed, ask for it again" if kind == JobKind.REREAD else "The read failed"
+    logger.error("%s. job=%s kind=%s %s", what, job_id, kind, error)
 
 
 def _error_name(error: Exception) -> str:

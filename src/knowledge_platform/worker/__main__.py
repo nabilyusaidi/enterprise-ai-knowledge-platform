@@ -13,7 +13,11 @@ from knowledge_platform.storage import (
     create_database_engine,
     load_database_settings,
 )
-from knowledge_platform.worker.settings import WorkerSettingsError, load_worker_settings
+from knowledge_platform.worker.settings import (
+    WorkerSettings,
+    WorkerSettingsError,
+    load_worker_settings,
+)
 from knowledge_platform.worker.sources import ReadableSource, load_sources
 from knowledge_platform.worker.worker import Worker
 
@@ -21,11 +25,17 @@ logger = logging.getLogger(__name__)
 
 
 async def run(
-    database: DatabaseSettings, sources: tuple[ReadableSource, ...], concurrency: int
+    database: DatabaseSettings, sources: tuple[ReadableSource, ...], settings: WorkerSettings
 ) -> None:
     engine = create_database_engine(database)
     try:
-        worker = Worker(engine, sources, concurrency=concurrency)
+        worker = Worker(
+            engine,
+            sources,
+            concurrency=settings.concurrency,
+            keep_finished_days=settings.keep_finished_days,
+            keep_failed_days=settings.keep_failed_days,
+        )
         loop = asyncio.get_running_loop()
         for signal_number in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(signal_number, worker.stop)
@@ -42,13 +52,14 @@ def main() -> int:
         settings = load_worker_settings(os.environ)
         sources = load_sources(os.environ)
         database = load_database_settings(os.environ, DatabaseAccount.APP)
-        # Every reader and the loop that adds jobs may each need a connection.
+        # Every reader and the loop that adds jobs may each need a connection. Removing old jobs is
+        # rare and short, so it may wait for one.
         if database.pool_size <= settings.concurrency:
             raise WorkerSettingsError("WORKER_CONCURRENCY must be less than DATABASE_POOL_SIZE")
     except (DatabaseSettingsError, WorkerSettingsError) as error:
         logger.error("%s", error)  # noqa: TRY400 - the message says all
         return 1
-    asyncio.run(run(database, sources, settings.concurrency))
+    asyncio.run(run(database, sources, settings))
     return 0
 
 

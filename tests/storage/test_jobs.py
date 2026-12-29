@@ -20,8 +20,10 @@ from knowledge_platform.storage import (
     claim_job,
     extend_claim,
     fail_job,
+    fail_used_up_jobs,
     finish_job,
     has_open_job,
+    remove_ended_jobs,
     retry_job,
 )
 from knowledge_platform.storage.jobs import MAX_PAYLOAD_BYTES, WORKER_STOPPED, jobs
@@ -41,7 +43,9 @@ async def add(engine: AsyncEngine, key: str = "a", *, kind: str = KIND, attempts
 
 async def claim(engine: AsyncEngine, *kinds: str) -> ClaimedJob | None:
     async with engine.begin() as connection:
-        return await claim_job(connection, frozenset(kinds or {KIND}), claim_time=MINUTE)
+        wanted = frozenset(kinds or {KIND})
+        await fail_used_up_jobs(connection, wanted)
+        return await claim_job(connection, wanted, claim_time=MINUTE)
 
 
 async def make_due(engine: AsyncEngine) -> None:
@@ -319,6 +323,35 @@ async def test_a_job_whose_workers_keep_stopping_fails_in_the_end(app_engine: As
     assert (row.status, row.attempts, row.last_error) == ("failed", 2, WORKER_STOPPED)
 
 
+async def test_used_up_jobs_are_returned_once_for_the_log(app_engine: AsyncEngine) -> None:
+    job_id = await add(app_engine, attempts=1)
+    await add(app_engine, "b", kind="other", attempts=1)
+    await claim(app_engine)
+    await claim(app_engine, "other")
+    await make_due(app_engine)
+
+    async with app_engine.begin() as connection:
+        failed = await fail_used_up_jobs(connection, {KIND})
+        again = await fail_used_up_jobs(connection, {KIND})
+        with pytest.raises(ValueError, match="at least one kind"):
+            await fail_used_up_jobs(connection, frozenset())
+
+    assert [(job.job_id, job.kind, job.error) for job in failed] == [
+        (job_id, KIND, WORKER_STOPPED)
+    ]
+    assert again == ()
+
+
+async def test_a_used_up_job_is_never_claimed_again(app_engine: AsyncEngine) -> None:
+    job_id = await add(app_engine, attempts=1)
+    await claim(app_engine)
+    await make_due(app_engine)
+
+    async with app_engine.begin() as connection:
+        assert await claim_job(connection, {KIND}, claim_time=MINUTE) is None
+    assert (await read(app_engine, job_id)).status == "running"
+
+
 async def test_an_error_message_is_refused(app_engine: AsyncEngine) -> None:
     await add(app_engine)
     job = await claim(app_engine)
@@ -360,6 +393,7 @@ async def test_the_app_account_has_only_these_rights(app_engine: AsyncEngine) ->
     async with app_engine.connect() as connection:
         assert await app_rights(connection, "jobs") == {
             "SELECT",
+            "DELETE",
             "INSERT (kind)",
             "INSERT (key)",
             "INSERT (payload)",
@@ -476,6 +510,7 @@ async def test_claiming_reads_one_job_however_long_the_backlog_is(
         statements.append((sql, values))
 
     async with owner_engine.connect() as connection:
+        await fail_used_up_jobs(connection, {KIND})
         await claim_job(connection, {KIND}, claim_time=MINUTE)
     event.remove(owner_engine.sync_engine, "before_cursor_execute", remember)
 
@@ -564,3 +599,184 @@ async def test_looking_for_an_open_job_skips_the_ended_ones(owner_engine: AsyncE
     found = [scan for plan in plans for scan in scans(plan)]
     assert {scan.get("Index Name") for scan in found} == {"ix_jobs_claimable_at_id"}
     assert sum(rows_read(scan) for scan in found) == 0
+
+
+DAY = timedelta(days=1)
+
+
+async def add_old_jobs(
+    engine: AsyncEngine, status: str, *, count: int = 1, days: int = 10
+) -> None:
+    """Jobs that were made and ended this long ago. Needs the owner account."""
+    ended = status in ("finished", "failed")
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO jobs (kind, key, payload, max_attempts, status, claim_token,"
+                " claimable_at, created_at, ended_at)"
+                " SELECT 'fetch', :status || :days || '-' || n, '{}', 3, :status,"
+                " CASE WHEN :status = 'running' THEN gen_random_uuid() END, old, old,"
+                " CASE WHEN :ended THEN old END"
+                " FROM generate_series(1, :count) n,"
+                " (SELECT now() - :days * interval '1 day') t(old)"
+            ),
+            {"status": status, "days": days, "ended": ended, "count": count},
+        )
+
+
+async def remove(
+    engine: AsyncEngine, status: JobStatus, *kinds: str, age: timedelta = DAY, limit: int = 100
+) -> int:
+    async with engine.begin() as connection:
+        return await remove_ended_jobs(
+            connection, frozenset(kinds or {KIND}), status=status, older_than=age, limit=limit
+        )
+
+
+async def statuses(engine: AsyncEngine) -> list[str]:
+    async with engine.connect() as connection:
+        return list(await connection.scalars(select(jobs.c.status).order_by(jobs.c.id)))
+
+
+@pytest.mark.parametrize("status", [JobStatus.FINISHED, JobStatus.FAILED])
+async def test_only_ended_jobs_of_the_asked_status_are_removed(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, status: JobStatus
+) -> None:
+    every_status = [str(each) for each in JobStatus]
+    for each in every_status:
+        await add_old_jobs(owner_engine, each)
+
+    assert await remove(app_engine, status) == 1
+    assert await statuses(app_engine) == [each for each in every_status if each != status]
+
+
+@pytest.mark.parametrize("status", [JobStatus.WAITING, JobStatus.RUNNING])
+async def test_an_open_job_can_never_be_removed(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, status: JobStatus
+) -> None:
+    await add_old_jobs(owner_engine, status)
+
+    with pytest.raises(ValueError, match="ended"):
+        await remove(app_engine, status)
+    assert await statuses(app_engine) == [status]
+
+
+async def test_the_age_counts_from_the_end_of_the_job(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    await add_old_jobs(owner_engine, "finished", days=10)
+    await add_old_jobs(owner_engine, "waiting", days=30)
+    job = await claim(app_engine)
+    async with app_engine.begin() as connection:
+        await finish_job(connection, job)
+
+    assert await remove(app_engine, JobStatus.FINISHED, age=11 * DAY) == 0
+    assert await remove(app_engine, JobStatus.FINISHED, age=9 * DAY) == 1
+    assert (await read(app_engine, job.job_id)).status == "finished"
+
+
+async def test_jobs_are_removed_in_batches_with_the_oldest_first(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    await add_old_jobs(owner_engine, "finished", days=10, count=2)
+    await add_old_jobs(owner_engine, "finished", days=20, count=3)
+
+    assert await remove(app_engine, JobStatus.FINISHED, limit=3) == 3
+    async with app_engine.connect() as connection:
+        keys = set(await connection.scalars(select(jobs.c.key)))
+    assert keys == {"finished10-1", "finished10-2"}
+    assert await remove(app_engine, JobStatus.FINISHED, limit=3) == 2
+
+
+async def test_jobs_of_another_kind_are_kept(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    await add_old_jobs(owner_engine, "finished")
+
+    assert await remove(app_engine, JobStatus.FINISHED, "act") == 0
+    with pytest.raises(ValueError, match="at least one kind"):
+        async with app_engine.begin() as connection:
+            await remove_ended_jobs(
+                connection, frozenset(), status=JobStatus.FINISHED, older_than=DAY, limit=1
+            )
+
+
+@pytest.mark.parametrize(("age", "limit"), [(-DAY, 1), (timedelta(0), 1), (DAY, 0)])
+async def test_removing_needs_an_age_and_a_limit(
+    app_engine: AsyncEngine, age: timedelta, limit: int
+) -> None:
+    with pytest.raises(ValueError, match="more than zero"):
+        await remove(app_engine, JobStatus.FINISHED, age=age, limit=limit)
+
+
+async def test_the_key_of_a_removed_job_can_be_used_again(app_engine: AsyncEngine) -> None:
+    first = await add(app_engine)
+    job = await claim(app_engine)
+    async with app_engine.begin() as connection:
+        await finish_job(connection, job)
+
+    assert await remove(app_engine, JobStatus.FINISHED, age=timedelta(microseconds=1)) == 1
+    assert await add(app_engine) != first
+    assert await claim(app_engine) is not None
+
+
+class RemovedAfterInsert:
+    """A connection during which the clean-up removes every job, right after an insert."""
+
+    def __init__(self, connection: AsyncConnection, engine: AsyncEngine, *, times: int) -> None:
+        self._connection = connection
+        self._engine = engine
+        self._times = times
+
+    async def execute(self, statement: Any) -> Any:  # noqa: ANN401
+        result = await self._connection.execute(statement)
+        if statement.is_insert and self._times:
+            self._times -= 1
+            async with self._engine.begin() as other:
+                await other.execute(text("DELETE FROM jobs"))
+        return result
+
+
+async def test_a_job_removed_while_it_is_added_again_is_added_as_new(
+    app_engine: AsyncEngine,
+) -> None:
+    first = await add(app_engine)
+    new = NewJob(kind=KIND, key="a", payload={})
+    async with app_engine.begin() as connection:
+        added = await add_job(RemovedAfterInsert(connection, app_engine, times=1), new)
+
+    assert added.created
+    assert added.job_id != first
+    assert await statuses(app_engine) == ["waiting"]
+
+
+async def test_removing_does_not_wait_for_a_locked_job(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    await add_old_jobs(owner_engine, "finished", count=2)
+    async with app_engine.connect() as other:
+        await other.execute(select(jobs.c.id).order_by(jobs.c.id).limit(1).with_for_update())
+        async with asyncio.timeout(STEP_TIMEOUT_SECONDS):
+            assert await remove(app_engine, JobStatus.FINISHED) == 1
+
+
+async def test_removing_reads_only_the_jobs_that_are_old_enough(owner_engine: AsyncEngine) -> None:
+    await add_old_jobs(owner_engine, "finished", days=2, count=5000)
+    await add_old_jobs(owner_engine, "finished", days=10, count=5)
+    async with owner_engine.begin() as connection:
+        await connection.execute(text("ANALYZE jobs"))
+    plans = []
+
+    @event.listens_for(owner_engine.sync_engine, "before_cursor_execute")
+    def explain(_connection: object, cursor: Any, sql: str, values: object, *_: object) -> None:  # noqa: ANN401
+        cursor.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", values)
+        plans.append(cursor.fetchone()[0][0]["Plan"])
+
+    try:
+        await remove(owner_engine, JobStatus.FINISHED, age=9 * DAY)
+    finally:
+        event.remove(owner_engine.sync_engine, "before_cursor_execute", explain)
+
+    found = [scan for plan in plans for scan in scans(plan)]
+    assert "ix_jobs_status_ended_at" in {scan.get("Index Name") for scan in found}
+    assert sum(rows_read(scan) for scan in found) <= 15

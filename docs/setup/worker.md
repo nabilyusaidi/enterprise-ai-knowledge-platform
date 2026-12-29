@@ -13,6 +13,8 @@ Add these to `deploy/platform/.env`. All of them are listed in `deploy/platform/
 | `WORKER_INTERVAL_SECONDS` | How often each source is checked. 60 by default |
 | `WORKER_SOURCE_INTERVALS` | Another interval for some sources, for example `runbooks=600,assets=3600` |
 | `WORKER_CONCURRENCY` | How many sources are read at the same time. 2 by default, and less than `DATABASE_POOL_SIZE` |
+| `WORKER_KEEP_FINISHED_DAYS` | How many days a finished job is kept. 7 by default, from 1 to 365 |
+| `WORKER_KEEP_FAILED_DAYS` | How many days a failed job is kept. 30 by default, at most 730, and more than for a finished job |
 
 ## Start
 
@@ -30,11 +32,19 @@ Run one worker. A second one stores nothing twice, but the wait that a source as
 
 | What happened | What the worker does |
 | --- | --- |
-| The source does not answer, or asks for a wait | Tries again by itself, for as long as it takes. It logs the first failure and the recovery. A reread is tried 20 times, and then has to be asked for again |
-| The source refuses, for example a wrong login | Logs the reason and leaves that source alone. Fix the cause and restart the worker |
+| The source does not answer, or asks for a wait | Tries again by itself, for as long as it takes. It logs the first failure, the first job that used all its tries, and the recovery with the number of such jobs. A new kind of error during the outage is logged once too. A reread is tried 20 times, and then has to be asked for again |
+| The source refuses, for example a wrong login | Logs the reason and the job in one line, and leaves that source alone. Fix the cause and restart the worker |
 | One item cannot be used | Logs the id of the item, and stores the rest of the page. After 20 items it logs only the total |
 
 An item that could not be used is not sent again until it changes in the source. After the mapping is fixed, read the source from the start.
+
+## How long jobs are kept
+
+Every read is a job, so three sources add about 4,300 rows a day to the job table. The worker removes old jobs when it starts and then once an hour: by default finished jobs after 7 days, and failed jobs after 30 days, so there is time to look into them. The days count from the end of the job. Waiting and running jobs are never removed.
+
+Two jobs of one kind cannot have the same key. The key of a removed job can be used again.
+
+A job that fails for good is logged with its id, its kind and the name of the error. During an outage the scheduled reads are the exception: only the first one with each error is logged, and the others are counted. The number is logged when the source can be read again, or when the worker stops.
 
 ## Read a source from the start
 
