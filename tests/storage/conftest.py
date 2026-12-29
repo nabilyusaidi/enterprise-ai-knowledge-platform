@@ -72,6 +72,14 @@ def owner_settings() -> Iterator[DatabaseSettings]:
         yield settings
 
 
+@pytest.fixture(scope="module")
+def own_database() -> Iterator[DatabaseSettings]:
+    """Like `owner_settings`, but for one test module, which can keep its rows between tests."""
+    with _new_database() as settings:
+        migrate(settings)
+        yield settings
+
+
 @pytest.fixture(scope="session")
 def app_settings(owner_settings: DatabaseSettings) -> DatabaseSettings:
     return load_database_settings(os.environ, DatabaseAccount.APP).model_copy(
