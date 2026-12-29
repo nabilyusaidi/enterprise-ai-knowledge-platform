@@ -1,0 +1,84 @@
+from pathlib import Path
+
+import pytest
+
+from knowledge_platform.worker.settings import (
+    WorkerSettingsError,
+    load_worker_settings,
+    pack_settings,
+)
+from knowledge_platform.worker.sources import load_sources
+
+SAMPLES = Path(__file__).parents[2] / "samples" / "wazuh"
+WAZUH = {
+    "ENABLED_PACKS": "wazuh",
+    "PACK_WAZUH__ALERTS_INSTANCE": "lab",
+    "PACK_WAZUH__FILES_INSTANCE": "repository",
+    "PACK_WAZUH__ALERTS_FOLDER": str(SAMPLES / "alerts"),
+    "PACK_WAZUH__RUNBOOKS_FOLDER": str(SAMPLES / "runbooks"),
+    "PACK_WAZUH__ASSETS_FILE": str(SAMPLES / "assets.csv"),
+}
+
+
+def test_every_source_is_checked_once_a_minute_by_default() -> None:
+    sources = load_sources(WAZUH)
+
+    assert {item.key: item.interval_seconds for item in sources} == {
+        ("wazuh", "lab"): 60,
+        ("runbooks", "repository"): 60,
+        ("assets", "repository"): 60,
+    }
+
+
+def test_a_source_can_have_its_own_interval() -> None:
+    sources = load_sources(
+        WAZUH | {"WORKER_INTERVAL_SECONDS": "30", "WORKER_SOURCE_INTERVALS": "assets=3600"}
+    )
+
+    assert {item.key[0]: item.interval_seconds for item in sources} == {
+        "wazuh": 30,
+        "runbooks": 30,
+        "assets": 3600,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("ENABLED_PACKS", ""),
+        ("ENABLED_PACKS", "../secret"),
+        ("ENABLED_PACKS", "wazuh,"),
+        ("ENABLED_PACKS", "unknown"),
+        ("ENABLED_PACKS", "wazuh,wazuh"),
+        ("WORKER_INTERVAL_SECONDS", "0"),
+        ("WORKER_INTERVAL_SECONDS", "1e3"),
+        ("WORKER_SOURCE_INTERVALS", "assets"),
+        ("WORKER_SOURCE_INTERVALS", "assets=60,assets=70"),
+        ("WORKER_SOURCE_INTERVALS", "tickets=60"),
+        ("WORKER_CONCURRENCY", "11"),
+    ],
+)
+def test_a_wrong_setting_is_named(name: str, value: str) -> None:
+    with pytest.raises(WorkerSettingsError, match=name):
+        load_sources(WAZUH | {name: value})
+
+
+def test_a_wrong_value_is_not_repeated() -> None:
+    with pytest.raises(WorkerSettingsError) as caught:
+        load_worker_settings({"ENABLED_PACKS": "wazuh", "WORKER_CONCURRENCY": "s3cret"})
+
+    assert "s3cret" not in str(caught.value)
+
+
+def test_a_missing_pack_setting_is_named() -> None:
+    without = {name: value for name, value in WAZUH.items() if "ALERTS_FOLDER" not in name}
+
+    with pytest.raises(WorkerSettingsError, match="alerts_folder"):
+        load_sources(without)
+
+
+def test_a_pack_gets_only_its_own_settings() -> None:
+    environment = {"PACK_WAZUH__PORT": "1", "PACK_WAZUH_OLD__PORT": "2", "DATABASE_PORT": "3"}
+
+    assert pack_settings(environment, "wazuh") == {"port": "1"}
+    assert pack_settings(environment, "wazuh_old") == {"port": "2"}

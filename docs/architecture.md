@@ -58,7 +58,7 @@ Each layer is mostly engine, with a small part supplied by the pack.
 
 | Layer | Engine (built once) | Pack (one per use case) |
 | --- | --- | --- |
-| 2 Connectors | The connector contract (fetch, and optionally carry out an action); the runner that schedules connectors, records where each one stopped, and retries | The connector for its source |
+| 2 Connectors | The connector contract (fetch, and optionally carry out an action); the runner that reads page by page and records where each connector stopped. The worker schedules it and retries | The connector for its source |
 | 3 Ingestion | Skipping duplicates, splitting into chunks, creating embeddings, writing to storage | The mapping from a raw item to the common shape |
 | 4 Storage | Tables for records, chunks, approvals, the action log, jobs and where each connector stopped; one index that covers the fields of every pack | Which extra fields exist |
 | 5 Retrieval | Exact filter, keyword search, search by meaning, merging results, top-k, permissions | Which fields can be filtered on |
@@ -69,7 +69,9 @@ The mapping belongs to the pack because it is specific to a source. The connecto
 
 **How the engine gets a pack's parts:** the pack contract lives in `core`. Each pack provides one object that follows it: its connectors, a mapping and a field list for each source, checklists, prompts, tools and actions. At startup the entry points (API and worker) read which packs are enabled from configuration, load them, and hand them to the engine. The rest of the engine works only with the contract, so it never imports a pack. The entry points are the one exception.
 
-**How the runner records where a connector stopped:** `connectors` may not import `storage` (they sit on the same row of the [import rules](#code-layout-and-import-rules)). The runner therefore uses a small store interface defined in `core`, and the worker hands it a storage-backed one at startup.
+**How the runner records where a connector stopped:** `connectors` may not import `storage` (they sit on the same row of the [import rules](#code-layout-and-import-rules)). The runner therefore uses a small store interface of its own, and the worker hands it a storage-backed one from `ingestion`. A page and the position after it are saved in one transaction. The position is saved only when it is still the one the page was read from, so when two readers get the same page, only one stores it.
+
+**How sources are checked:** the worker adds a job for each source at its own interval, every 60 seconds by default. A source with an open job gets no second one. A failed read is tried three times, and the next interval starts again, so reading goes on by itself when a source comes back. A `ConnectorError` stops that source until the worker restarts.
 
 **Build order:** the engine is built first, with the pack contract designed in Phase 0. It is tested against real Wazuh alerts and runbooks saved in Phase 1. The live Wazuh connector comes after the engine (decision record [0003](decisions/0003-engine-and-packs.md)).
 
@@ -243,6 +245,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - `Qwen3-Embedding-0.6B` for embeddings, run on the GPU by Text Embeddings Inference ([0008](decisions/0008-embedding-model.md))
 - Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
 - Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
+- Ingestion in small batches: each source is checked every 60 seconds, which can be changed per source
 - Runbooks as Markdown files and the asset list as a CSV file, until a real deployment needs another source
 
 **Proposed:**
@@ -258,7 +261,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 
 | Item | Decided when |
 | --- | --- |
-| Batch or near-real-time ingestion | During ingestion work |
 | Agent framework or our own tool loop | During AI agent work |
 | Which language model: hosted, or an open model run on our own hardware with vLLM | During AI agent work |
 | Which actions the Wazuh pack offers, and the approval mode of each | During the Wazuh pack |

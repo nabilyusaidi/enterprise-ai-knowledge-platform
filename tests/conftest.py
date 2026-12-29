@@ -1,4 +1,4 @@
-"""A real database for the storage tests: new for each test session, and removed afterwards."""
+"""A real database for the tests: new for each test session, and removed afterwards."""
 
 import os
 from collections.abc import AsyncIterator, Iterator

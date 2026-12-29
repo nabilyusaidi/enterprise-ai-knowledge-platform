@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from wazuh_samples import ALERT_RECORDS, ASSET_RECORDS
 
 from knowledge_platform.core import Record, SourceRef
-from knowledge_platform.storage import delete_records, load_records, store_records
+from knowledge_platform.storage import (
+    delete_missing_records,
+    delete_records,
+    load_records,
+    store_records,
+)
 from knowledge_platform.storage.records import records
 
 pytestmark = pytest.mark.anyio
@@ -297,5 +302,37 @@ async def test_rows_are_locked_in_the_same_order_every_time(
             await store_records(connection, items)
         else:
             await delete_records(connection, [item.ref for item in items])
+
+    assert await locks_the_first_row_first(app_engine, records, run)
+
+
+async def test_deletes_the_records_that_are_missing_from_the_list(app_engine: AsyncEngine) -> None:
+    kept, gone = make_record("1"), make_record("2")
+    others = [
+        make_record(ref=SourceRef(source="wazuh", instance="office", source_id="2")),
+        make_record(ref=SourceRef(source="assets", instance="lab", source_id="2")),
+    ]
+    await store(app_engine, kept, gone, *others)
+
+    async with app_engine.begin() as connection:
+        removed = await delete_missing_records(connection, "wazuh", "lab", {"1", "never stored"})
+
+    assert removed == 1
+    refs = [item.ref for item in (kept, gone, *others)]
+    assert set(await stored(app_engine, *refs)) == set(refs) - {gone.ref}
+
+
+async def test_an_empty_list_never_deletes_everything(app_engine: AsyncEngine) -> None:
+    async with app_engine.begin() as connection:
+        with pytest.raises(ValueError, match="kept is empty"):
+            await delete_missing_records(connection, "wazuh", "lab", frozenset())
+
+
+async def test_missing_rows_are_locked_in_the_same_order(app_engine: AsyncEngine) -> None:
+    for item in (make_record(SECOND), make_record(FIRST)):
+        await store(app_engine, item)
+
+    async def run(connection: AsyncConnection) -> None:
+        await delete_missing_records(connection, "wazuh", "lab", {"kept"})
 
     assert await locks_the_first_row_first(app_engine, records, run)
