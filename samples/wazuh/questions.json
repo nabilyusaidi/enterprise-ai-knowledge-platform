@@ -1,0 +1,17 @@
+[
+  {"question": "Someone keeps guessing the password of one of our staff. What should I look at first?", "runbook": "failed-logins-real-account.md"},
+  {"question": "A scheduled job is still using an old password and keeps being refused. Is that an attack?", "runbook": "failed-logins-real-account.md"},
+  {"question": "A stranger on the internet is trying usernames like admin and test that we never created. Do I need to act?", "runbook": "failed-logins-unknown-account.md"},
+  {"question": "One of our own computers is trying lots of made-up usernames on another machine. What does that mean?", "runbook": "failed-logins-unknown-account.md"},
+  {"question": "They finally got in after hundreds of wrong passwords. What do I do now, and in what order?", "runbook": "login-after-failures.md"},
+  {"question": "Should I switch off a machine that an attacker has broken into?", "runbook": "login-after-failures.md"},
+  {"question": "Someone logged in from an address we have not seen before, with the right password on the first try. Is that a problem?", "runbook": "successful-login.md"},
+  {"question": "A colleague connected at three in the morning. How do I tell whether that is normal for them?", "runbook": "successful-login.md"},
+  {"question": "Somebody used sudo to run something as root. How do I judge whether it was allowed?", "runbook": "administrator-command.md"},
+  {"question": "A person who should not have full rights opened a root shell. What do I propose?", "runbook": "administrator-command.md"},
+  {"question": "A user nobody asked for has appeared on the web server. Should I delete it straight away?", "runbook": "new-account.md"},
+  {"question": "Installing a package added a system user. Is that suspicious?", "runbook": "new-account.md"},
+  {"question": "The SSH settings were edited so that root can log in. How serious is it?", "runbook": "changed-file.md"},
+  {"question": "Something under /etc was modified. How do I find out who did it and put it back?", "runbook": "changed-file.md"},
+  {"question": "A program now starts by itself every time the machine boots. How do I check what it runs?", "runbook": "new-service.md"}
+]

@@ -39,6 +39,12 @@ A rule can have two runbooks, because the rule alone does not decide which one f
 - **5503 and 5551** have no `data.dstuser` when the account does not exist.
 - **554** is a new service only when `syscheck.path` is in a `systemd` folder.
 
+## Test questions
+
+`questions.json` holds questions as a person would ask them, each with the runbook that answers it. They were used to choose the [embedding model](../../docs/decisions/0008-embedding-model.md), and will be used again to measure searches.
+
+The questions avoid the words of the runbook titles where they can, because a search by meaning has to work without them.
+
 ## Asset list
 
 `assets.csv` has one row for each machine and account in the alerts.

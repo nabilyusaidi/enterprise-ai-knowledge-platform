@@ -21,3 +21,4 @@ A record is not edited after it is accepted. To change a decision, write a new r
 | [0005](0005-wazuh-4-14.md) | Wazuh 4.14.12 | Accepted |
 | [0006](0006-public-datasets.md) | No public security datasets for now | Accepted |
 | [0007](0007-database-access.md) | PostgreSQL 18 with SQLAlchemy Core, Alembic and one shared index for pack fields | Accepted |
+| [0008](0008-embedding-model.md) | Qwen3-Embedding-0.6B on Text Embeddings Inference | Accepted |

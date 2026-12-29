@@ -64,6 +64,13 @@ def test_readme_lists_the_rules_of_every_runbook() -> None:
     assert listed == {runbook.name: ", ".join(rules_of(runbook)) for runbook in RUNBOOKS}
 
 
+def test_every_question_names_a_runbook_and_every_runbook_has_a_question() -> None:
+    questions = json.loads((SAMPLES_FOLDER / "questions.json").read_text(encoding="utf-8"))
+
+    assert {item["runbook"] for item in questions} == {path.name for path in RUNBOOKS}
+    assert len({item["question"] for item in questions}) == len(questions)
+
+
 def test_every_machine_is_in_the_asset_list() -> None:
     machines = {alert[role]["name"] for alert in ALERTS for role in ("agent", "manager")}
 
