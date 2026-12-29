@@ -11,7 +11,7 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated
 from uuid import UUID
 
 from pydantic import (
@@ -20,7 +20,6 @@ from pydantic import (
     Field,
     StringConstraints,
     TypeAdapter,
-    model_validator,
 )
 from sqlalchemy import (
     BigInteger,
@@ -49,6 +48,7 @@ from knowledge_platform.storage.schema import metadata
 
 # The error of a job whose workers all stopped before they reported anything.
 WORKER_STOPPED = "WorkerStopped"
+RETRY_WAIT = timedelta(minutes=1)
 MAX_WAIT = timedelta(days=1)
 MAX_KIND_LENGTH = 63
 MAX_KEY_LENGTH = 300
@@ -156,7 +156,6 @@ def _check_payload(payload: Mapping[str, object]) -> Mapping[str, object]:
 
 
 type ClaimTime = Annotated[timedelta, Field(gt=timedelta(0), le=MAX_WAIT)]
-type Wait = Annotated[timedelta, Field(ge=timedelta(0), le=MAX_WAIT)]
 # A name such as "TemporaryConnectorError". It has no spaces, so source text does not fit in it.
 type ErrorName = Annotated[str, StringConstraints(pattern=_ERROR_PATTERN)]
 
@@ -170,7 +169,7 @@ class NewJob(ReadOnlyModel):
     kind: RequiredText = Field(max_length=MAX_KIND_LENGTH)
     key: RequiredText = Field(max_length=MAX_KEY_LENGTH)
     payload: Annotated[JsonObject, AfterValidator(_check_payload)] = Field(repr=False)
-    max_attempts: int = Field(default=5, ge=1, le=MAX_ATTEMPTS)
+    max_attempts: int = Field(default=3, ge=1, le=MAX_ATTEMPTS)
 
 
 class AddedJob(ReadOnlyModel):
@@ -190,22 +189,6 @@ class ClaimedJob(ReadOnlyModel):
     payload: JsonObject = Field(repr=False)
     attempt: int
     claim_token: UUID
-
-
-class RetryWait(ReadOnlyModel):
-    """How long a failed job waits: `first`, then twice as long each time, up to `longest`."""
-
-    first: Wait = timedelta(seconds=30)
-    longest: Wait = timedelta(hours=1)
-
-    @model_validator(mode="after")
-    def _longest_is_not_the_shortest(self) -> Self:
-        if self.longest < self.first:
-            raise ValueError("longest must not be shorter than first")
-        return self
-
-    def after(self, attempt: int) -> timedelta:
-        return min(self.first * 2 ** (attempt - 1), self.longest)
 
 
 async def add_job(connection: AsyncConnection, job: NewJob) -> AddedJob:
@@ -303,18 +286,17 @@ async def retry_job(
     job: ClaimedJob,
     *,
     error: str,
-    wait: RetryWait,
     retry_after: float | None = None,
 ) -> JobStatus:
     """Let the job run again later, or fail it when this was its last attempt.
 
-    `retry_after` is a wait in seconds that the source asked for, and replaces the growing wait.
+    `retry_after` is a wait in seconds that the source asked for, and replaces RETRY_WAIT.
     It counts for a day at most. `error` follows the rules of `fail_job`.
     Raises ClaimLostError when the job is not ours.
     """
     error = _ERROR_NAME.validate_python(error)
     if retry_after is None:
-        delay = wait.after(job.attempt)
+        delay = RETRY_WAIT
     elif retry_after >= 0:
         delay = timedelta(seconds=min(retry_after, MAX_WAIT.total_seconds()))
     else:

@@ -15,7 +15,6 @@ from knowledge_platform.storage import (
     ClaimLostError,
     JobStatus,
     NewJob,
-    RetryWait,
     add_job,
     claim_job,
     extend_claim,
@@ -29,7 +28,6 @@ pytestmark = pytest.mark.anyio
 
 KIND = "fetch"
 MINUTE = timedelta(minutes=1)
-WAIT = RetryWait(first=timedelta(seconds=10), longest=timedelta(seconds=35))
 STEP_TIMEOUT_SECONDS = 5
 
 
@@ -206,7 +204,7 @@ async def test_an_extended_claim_lasts_longer(app_engine: AsyncEngine) -> None:
 STEPS: dict[str, Callable[[AsyncConnection, ClaimedJob], Awaitable[object]]] = {
     "extend": lambda connection, job: extend_claim(connection, job, claim_time=MINUTE),
     "finish": finish_job,
-    "retry": lambda connection, job: retry_job(connection, job, error="Timeout", wait=WAIT),
+    "retry": lambda connection, job: retry_job(connection, job, error="Timeout"),
     "fail": lambda connection, job: fail_job(connection, job, error="ConnectorError"),
 }
 
@@ -245,27 +243,28 @@ async def test_a_finished_job_is_never_claimed(app_engine: AsyncEngine) -> None:
     assert row.ended_at is not None
 
 
-async def test_a_failed_job_waits_longer_each_time_and_then_stops(app_engine: AsyncEngine) -> None:
-    job_id = await add(app_engine, attempts=4)
+async def test_a_failed_job_is_tried_three_times_a_minute_apart(app_engine: AsyncEngine) -> None:
+    async with app_engine.begin() as connection:
+        job_id = (await add_job(connection, NewJob(kind=KIND, key="a", payload={}))).job_id
     waits = []
-    for _ in range(3):
+    for _ in range(2):
         job = await claim(app_engine)
         async with app_engine.begin() as connection:
-            status = await retry_job(connection, job, error="Timeout", wait=WAIT)
+            status = await retry_job(connection, job, error="Timeout")
         assert status is JobStatus.WAITING
         assert await claim(app_engine) is None
-        waits.append((await read(app_engine, job_id)).due_in)
+        waits.append(float((await read(app_engine, job_id)).due_in))
         await make_due(app_engine)
 
     job = await claim(app_engine)
     async with app_engine.begin() as connection:
-        assert await retry_job(connection, job, error="Timeout", wait=WAIT) is JobStatus.FAILED
+        assert await retry_job(connection, job, error="Timeout") is JobStatus.FAILED
     await make_due(app_engine)
 
-    assert [float(wait) for wait in waits] == pytest.approx([10, 20, 35], abs=2)
+    assert waits == pytest.approx([60, 60], abs=2)
     assert await claim(app_engine) is None
     row = await read(app_engine, job_id)
-    assert (row.status, row.attempts, row.last_error) == ("failed", 4, "Timeout")
+    assert (row.status, row.attempts, row.last_error) == ("failed", 3, "Timeout")
     assert row.ended_at is not None
 
 
@@ -276,7 +275,7 @@ async def test_a_wait_the_source_asked_for_is_used(
     job_id = await add(app_engine)
     job = await claim(app_engine)
     async with app_engine.begin() as connection:
-        await retry_job(connection, job, error="Timeout", wait=WAIT, retry_after=asked)
+        await retry_job(connection, job, error="Timeout", retry_after=asked)
 
     assert float((await read(app_engine, job_id)).due_in) == pytest.approx(waited, abs=2)
 
@@ -289,7 +288,7 @@ async def test_a_wait_that_makes_no_sense_is_refused(
     job = await claim(app_engine)
     async with app_engine.begin() as connection:
         with pytest.raises(ValueError, match="retry_after"):
-            await retry_job(connection, job, error="Timeout", wait=WAIT, retry_after=asked)
+            await retry_job(connection, job, error="Timeout", retry_after=asked)
 
 
 async def test_a_permanent_failure_stops_the_job_at_once(app_engine: AsyncEngine) -> None:
@@ -429,11 +428,6 @@ async def test_a_payload_that_passes_our_check_fits_in_the_table(
 def test_a_payload_over_the_limit_is_refused(payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError, match="at most 8192 bytes"):
         NewJob(kind=KIND, key="a", payload=payload)
-
-
-def test_the_longest_wait_cannot_be_shorter_than_the_first() -> None:
-    with pytest.raises(ValidationError, match="longest"):
-        RetryWait(first=2 * MINUTE, longest=MINUTE)
 
 
 async def test_claiming_does_not_wait_for_a_used_up_job_that_is_locked(
