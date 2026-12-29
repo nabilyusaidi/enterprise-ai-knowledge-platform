@@ -1,16 +1,23 @@
-"""Reads the saved Wazuh samples and maps them to records and documents."""
+"""Reads the saved Wazuh samples through the connectors of the pack, and maps them."""
 
+import asyncio
 import csv
 import json
 from pathlib import Path
 
-from wazuh_mapping import ALERTS, ASSETS, RUNBOOKS
-
-from knowledge_platform.core import Document, RawItem, Record, SourceRef
+from knowledge_platform.core import Connector, Document, RawItem, Record, SourceRef
+from knowledge_platform.packs.wazuh import PACK
 
 SAMPLES_FOLDER = Path(__file__).parents[1] / "samples" / "wazuh"
-# Stands in for the date that a connector will read from the source.
-RUNBOOK_DATE = "2026-12-27T09:00:00+08:00"
+SETTINGS = {
+    "alerts_instance": "lab",
+    "alerts_folder": str(SAMPLES_FOLDER / "alerts"),
+    "files_instance": "samples",
+    "runbooks_folder": str(SAMPLES_FOLDER / "runbooks"),
+    "assets_file": str(SAMPLES_FOLDER / "assets.csv"),
+}
+SOURCES = {source.source: source for source in PACK.sources}
+ALERTS, RUNBOOKS, ASSETS = (SOURCES[name] for name in ("wazuh", "runbooks", "assets"))
 
 
 def read_alerts(name: str) -> list[dict]:
@@ -22,21 +29,41 @@ def read_assets() -> list[dict[str, str]]:
         return list(csv.DictReader(file, strict=True))
 
 
+def connect(**changes: str) -> dict[str, Connector]:
+    """Create the connectors of the pack for the samples, by the name of their source."""
+    return {item.source: item for item in PACK.connectors(SETTINGS | changes)}
+
+
+async def read_all(
+    connector: Connector, cursor: str | None = None
+) -> tuple[list[RawItem], list[str], str]:
+    """Fetch until there is no more. Return the items, the removed ids and the last cursor."""
+    items: list[RawItem] = []
+    deleted: list[str] = []
+    while True:
+        page = await connector.fetch(cursor)
+        items += page.items
+        deleted += [ref.source_id for ref in page.deleted]
+        assert page.cursor is not None
+        if not page.has_more:
+            return items, deleted, page.cursor
+        assert page.cursor != cursor
+        cursor = page.cursor
+
+
+def _map_all(source: str) -> list[Record | Document]:
+    items, _, _ = asyncio.run(read_all(connect()[source]))
+    return [SOURCES[source].map(item) for item in items]
+
+
 SITUATIONS = sorted(path.stem for path in (SAMPLES_FOLDER / "alerts").glob("*.json"))
 RAW_ALERTS = [alert for name in SITUATIONS for alert in read_alerts(name)]
+ALERT_RECORDS: list[Record] = _map_all("wazuh")
+RUNBOOK_DOCUMENTS: list[Document] = _map_all("runbooks")
+ASSET_RECORDS: list[Record] = _map_all("assets")
 
 
 def map_alert(alert: dict) -> Record:
+    """Map one alert that a test has changed."""
     ref = SourceRef(source="wazuh", instance="lab", source_id=alert["id"])
     return ALERTS.map(RawItem(ref=ref, payload=alert))
-
-
-def map_runbook(path: Path) -> Document:
-    ref = SourceRef(source="runbooks", instance="samples", source_id=path.name)
-    payload = {"text": path.read_text(encoding="utf-8"), "updated_at": RUNBOOK_DATE}
-    return RUNBOOKS.map(RawItem(ref=ref, payload=payload))
-
-
-def map_asset(row: dict[str, str]) -> Record:
-    ref = SourceRef(source="assets", instance="samples", source_id=f"{row['type']}:{row['name']}")
-    return ASSETS.map(RawItem(ref=ref, payload=row))
