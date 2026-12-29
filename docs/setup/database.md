@@ -19,6 +19,8 @@ uv run --env-file deploy/platform/.env python -m knowledge_platform.storage.migr
 
 Run this command again after every update. It does nothing when the tables are up to date.
 
+Before each later run, make a backup with `deploy/platform/backup.sh`. The first run needs none, because there are no tables yet. Migrations have no undo step, so a backup is the only way back. See [Back up and restore the database](backups.md).
+
 The database listens on `127.0.0.1` only, on port 5442. To use another port, change `DATABASE_PORT` in `.env` and start again. All settings are listed in `deploy/platform/.env.example`.
 
 ## Accounts
@@ -43,11 +45,11 @@ Each run makes a database of its own and removes it afterwards, so your data is 
 2. Add a file to `src/knowledge_platform/storage/migrations/versions/` with the next number. Its `down_revision` is the number before it. Create the table there, and grant `knowledge_app` only the rights it needs.
 3. Run the tests. One of them fails when the tables, columns, types or indexes of the two descriptions differ. It does not compare default values, check constraints or grants, so test those yourself.
 
-Migrations only go forward. To undo one, write a new one.
+Migrations only go forward. To undo one, write a new one, or [restore a backup](backups.md) made before it.
 
 ## Stop, or start over
 
-`docker compose stop` keeps the data. To delete **all data** and the passwords:
+`docker compose stop` keeps the data. To delete **all data** and the passwords, but not the backups:
 
 ```bash
 docker compose down --volumes
