@@ -49,6 +49,25 @@ The server listens on `127.0.0.1` only, on port 8090. To use another port, add `
 
 The model and its version are fixed in `compose.yaml`. Embeddings of different models cannot be compared, so after changing the model or its version every stored embedding must be made again.
 
+The API and the worker read these variables. All of them are optional.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `EMBEDDINGS_URL` | `http://127.0.0.1:8090` | Address of the server. Change it together with `EMBEDDINGS_PORT`. A container of this Compose project uses `http://embeddings`. A server on another machine must use `https`: with `http`, anyone on the network between can read the documents and questions. The platform does not check this. |
+| `EMBEDDINGS_MODEL` | `Qwen/Qwen3-Embedding-0.6B` | Name of the model. It must be one that the code knows, because the prefix for questions and the size of an embedding belong to it. |
+| `EMBEDDINGS_BATCH_SIZE` | `32` | Documents in one request, from 1 to 32 |
+| `EMBEDDINGS_TIMEOUT_SECONDS` | `30` | Time limit for one request, from 1 to 300 |
+
+To change the model or its version, change it in `compose.yaml` and in `src/knowledge_platform/embedding/settings.py`. A test compares the two.
+
+## Test against the real model
+
+The normal tests use a made-up server. With the server running, this checks the client against the real model, from the main folder of the repository:
+
+```bash
+TEST_REAL_EMBEDDINGS=1 uv run pytest tests/embedding/test_real_model.py
+```
+
 ## Stop, or start over
 
 `docker compose stop embeddings` frees the GPU and keeps the model. To remove the container as well:
