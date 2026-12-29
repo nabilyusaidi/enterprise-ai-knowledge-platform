@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import NullPool, create_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from wazuh_mapping import ALERT_FIELDS
+from wazuh_samples import ALERTS
 
 from knowledge_platform.core import (
     FieldList,
@@ -39,6 +39,7 @@ ROWS = 500_000
 ROWS_PER_STEP = 50_000
 FIELD_INDEX = "ix_records_fields"
 TIME_INDEX = "ix_records_source_occurred_at"
+ALERT_FIELDS = ALERTS.field_list
 NOW = datetime(2026, 12, 29, tzinfo=UTC)
 ATTACKER = "203.0.113.7"
 FILL_TIMEOUT_SECONDS = 300

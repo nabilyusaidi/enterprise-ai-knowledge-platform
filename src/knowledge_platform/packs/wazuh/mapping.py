@@ -1,6 +1,6 @@
-"""Maps the saved Wazuh samples to records and documents, to test the shapes on real data.
+"""Turns alerts, runbooks and assets into records and documents.
 
-The Wazuh pack will get its own mapping. The alert fields are explained in docs/architecture.md.
+The alert fields are explained in docs/architecture.md.
 """
 
 import re
@@ -46,6 +46,8 @@ _ACTIVITIES = MappingProxyType(
 )
 # In these rules data.srcuser is the account that was tried. Elsewhere it is who acted.
 _UNKNOWN_ACCOUNT_RULES = frozenset({"5710", "5712"})
+# NUL and halves of surrogate pairs, which the database refuses.
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
 
 
 def _spec(
@@ -84,8 +86,19 @@ ASSET_FIELDS = FieldList(
 )
 
 
+def _clean(value: object) -> object:
+    """Return a copy of nested JSON without the characters that the database refuses."""
+    if isinstance(value, str):
+        return _UNSTORABLE.sub("", value)
+    if isinstance(value, Mapping):
+        return {key: _clean(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return tuple(_clean(item) for item in value)
+    return value
+
+
 def _map_alert(raw: RawItem) -> Record:
-    alert = raw.payload
+    alert = _clean(raw.payload)
     rule = alert["rule"]
     data = alert.get("data", {})
     file = alert.get("syscheck", {})
@@ -120,7 +133,8 @@ def _map_alert(raw: RawItem) -> Record:
 
 
 def _map_runbook(raw: RawItem) -> Document:
-    text = raw.payload["text"]
+    runbook = _clean(raw.payload)
+    text = runbook["text"]
     title = re.match(r"# (.+)", text)
     rules = re.search(r"^\*\*Rules:\*\* (.+)$", text, re.MULTILINE)
     if title is None or rules is None:
@@ -129,7 +143,7 @@ def _map_runbook(raw: RawItem) -> Document:
         ref=raw.ref,
         kind="runbook",
         title=title[1],
-        updated_at=datetime.fromisoformat(raw.payload["updated_at"]),
+        updated_at=datetime.fromisoformat(runbook["updated_at"]),
         access_label=ACCESS_LABEL,
         text=text,
         metadata={"rules": rules[1].split(", ")},
@@ -137,7 +151,7 @@ def _map_runbook(raw: RawItem) -> Document:
 
 
 def _map_asset(raw: RawItem) -> Record:
-    row = raw.payload
+    row = _clean(raw.payload)
     return Record(
         ref=raw.ref,
         kind=row["type"],

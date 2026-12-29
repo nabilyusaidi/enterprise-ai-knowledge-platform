@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import event, insert, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from wazuh_samples import SAMPLES_FOLDER, map_runbook
+from wazuh_samples import RUNBOOK_DOCUMENTS
 
 from knowledge_platform.core import Document, SourceRef
 from knowledge_platform.storage import (
@@ -71,7 +71,6 @@ async def row_versions(engine: AsyncEngine) -> list[tuple]:
 
 
 async def test_every_runbook_comes_back_unchanged(app_engine: AsyncEngine) -> None:
-    runbooks = [map_runbook(path) for path in sorted((SAMPLES_FOLDER / "runbooks").glob("*.md"))]
     items = [
         ChunkedDocument(
             document=runbook,
@@ -80,7 +79,7 @@ async def test_every_runbook_comes_back_unchanged(app_engine: AsyncEngine) -> No
                 for number, part in enumerate(runbook.text.split("\n\n"))
             ),
         )
-        for runbook in runbooks
+        for runbook in RUNBOOK_DOCUMENTS
     ]
     assert len(items) == 8
 

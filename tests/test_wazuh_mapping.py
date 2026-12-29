@@ -7,14 +7,16 @@ from pathlib import Path
 
 import pytest
 from fake_retriever import FakeRetriever
-from wazuh_mapping import ALERTS, ASSETS
 from wazuh_samples import (
+    ALERT_RECORDS,
+    ALERTS,
+    ASSET_RECORDS,
+    ASSETS,
     RAW_ALERTS,
+    RUNBOOK_DOCUMENTS,
+    RUNBOOKS,
     SAMPLES_FOLDER,
-    SITUATIONS,
     map_alert,
-    map_asset,
-    map_runbook,
     read_alerts,
     read_assets,
 )
@@ -24,8 +26,10 @@ from knowledge_platform.core import (
     FilterOperator,
     MappingError,
     PackSource,
+    RawItem,
     Record,
     RecordQuery,
+    SourceRef,
 )
 
 ROOT = Path(__file__).parents[1]
@@ -66,23 +70,22 @@ def value_at(item: dict, path: str) -> object:
 
 @pytest.fixture(scope="module")
 def alerts() -> list[Record]:
-    return [map_alert(alert) for alert in RAW_ALERTS]
+    return ALERT_RECORDS
 
 
 @pytest.fixture(scope="module")
 def assets() -> list[Record]:
-    return [map_asset(row) for row in read_assets()]
+    return ASSET_RECORDS
 
 
 def with_rule(alerts: list[Record], rule: str) -> list[Record]:
     return [alert for alert in alerts if alert.fields["rule_id"] == rule]
 
 
-@pytest.mark.parametrize("situation", SITUATIONS)
-def test_every_alert_maps_and_keeps_its_time(situation: str) -> None:
-    for raw in read_alerts(situation):
-        record = map_alert(raw)
-
+def test_every_alert_maps_and_keeps_its_time(alerts: list[Record]) -> None:
+    assert len(alerts) == 110
+    for record, raw in zip(alerts, RAW_ALERTS, strict=True):
+        assert (record.ref.instance, record.ref.source_id) == ("lab", raw["id"])
         assert record.occurred_at == datetime.fromisoformat(raw["@timestamp"])
         assert record.title == raw["rule"]["description"]
 
@@ -236,23 +239,21 @@ def test_an_alert_without_a_time_is_refused() -> None:
         map_alert(raw)
 
 
-@pytest.mark.parametrize("path", sorted((SAMPLES_FOLDER / "runbooks").glob("*.md")), ids=str)
-def test_every_runbook_maps(path: Path) -> None:
-    text = path.read_text(encoding="utf-8")
+def test_every_runbook_maps() -> None:
+    assert len(RUNBOOK_DOCUMENTS) == 8
+    for runbook in RUNBOOK_DOCUMENTS:
+        path = SAMPLES_FOLDER / "runbooks" / runbook.ref.source_id
+        text = path.read_text(encoding="utf-8")
 
-    runbook = map_runbook(path)
-
-    assert text.startswith(f"# {runbook.title}\n")
-    assert runbook.kind == "runbook"
-    assert runbook.text == text
-    assert runbook.updated_at == datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
-    assert f"**Rules:** {', '.join(runbook.metadata['rules'])}\n" in text
+        assert text.startswith(f"# {runbook.title}\n")
+        assert (runbook.kind, runbook.ref.instance) == ("runbook", "samples")
+        assert runbook.text == text
+        assert runbook.updated_at == datetime.fromtimestamp(path.stat().st_mtime, UTC)
+        assert f"**Rules:** {', '.join(runbook.metadata['rules'])}\n" in text
 
 
-def test_every_asset_maps_without_a_time() -> None:
-    for row in read_assets():
-        asset = map_asset(row)
-
+def test_every_asset_maps_without_a_time(assets: list[Record]) -> None:
+    for asset, row in zip(assets, read_assets(), strict=True):
         assert asset.occurred_at is None
         assert (asset.kind, asset.title) == (row["type"], row["name"])
         assert asset.fields == {
@@ -260,6 +261,59 @@ def test_every_asset_maps_without_a_time() -> None:
             for name in ("name", "address", "importance", "description")
             if row[name]
         }
+
+
+UNSTORABLE = "\x00\ud83d"
+
+
+def test_an_alert_loses_the_characters_that_the_database_refuses() -> None:
+    raw = read_alerts("changed-file")[0]
+    changed = raw | {
+        "full_log": f"a{UNSTORABLE}b \U0001f600",
+        "rule": raw["rule"] | {"description": f"{UNSTORABLE}title", "groups": [f"x{UNSTORABLE}"]},
+    }
+
+    record = map_alert(changed)
+
+    assert record.title == "title"
+    assert record.fields["log"] == "ab \U0001f600"
+    assert record.fields["rule_groups"] == ("x",)
+
+
+@pytest.mark.parametrize(
+    ("source", "payload"),
+    [
+        (
+            RUNBOOKS,
+            {
+                "text": f"# Ti{UNSTORABLE}tle\n\n**Rules:** 5{UNSTORABLE}54\n",
+                "updated_at": "2026-12-27T01:00:00+00:00",
+            },
+        ),
+        (
+            ASSETS,
+            {
+                "type": "machine",
+                "name": f"Ti{UNSTORABLE}tle",
+                "address": f"10.0.0.1{UNSTORABLE}",
+                "importance": "high",
+                "description": f"Server{UNSTORABLE}",
+            },
+        ),
+    ],
+    ids=["runbook", "asset"],
+)
+def test_runbooks_and_assets_lose_those_characters_too(
+    source: PackSource, payload: dict[str, str]
+) -> None:
+    ref = SourceRef(source=source.source, instance="samples", source_id="a")
+
+    item = source.map(RawItem(ref=ref, payload=payload))
+
+    assert item.title == "Title"
+    assert "\x00" not in repr(item)
+    assert "\\x00" not in repr(item)
+    assert "\\ud83d" not in repr(item)
 
 
 def test_finds_how_important_the_target_is(alerts: list[Record], assets: list[Record]) -> None:

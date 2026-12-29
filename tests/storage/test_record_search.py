@@ -12,8 +12,7 @@ import pytest
 from fake_retriever import FakeRetriever
 from sqlalchemy import Connection, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from wazuh_mapping import ALERTS
-from wazuh_samples import RAW_ALERTS, map_alert
+from wazuh_samples import ALERT_RECORDS, ALERTS, RAW_ALERTS
 
 from knowledge_platform.core import (
     FieldCheckError,
@@ -299,7 +298,7 @@ async def test_all_critical_alerts_for_an_address(ask: Ask) -> None:
         ("source_ip", "equals", address), ("rule_level", "at_least", critical), limit=100
     )
 
-    found, has_more, count = await ask(map(map_alert, RAW_ALERTS), query, ALERTS.field_list)
+    found, has_more, count = await ask(ALERT_RECORDS, query, ALERTS.field_list)
 
     assert len(expected) == 6
     assert (set(found), has_more, count) == (expected, False, 6)

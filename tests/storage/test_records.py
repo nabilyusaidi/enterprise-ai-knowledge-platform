@@ -7,7 +7,7 @@ from lock_order import FIRST, SECOND, locks_the_first_row_first
 from sqlalchemy import insert, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from wazuh_samples import RAW_ALERTS, map_alert, map_asset, read_assets
+from wazuh_samples import ALERT_RECORDS, ASSET_RECORDS
 
 from knowledge_platform.core import Record, SourceRef
 from knowledge_platform.storage import delete_records, load_records, store_records
@@ -46,8 +46,8 @@ async def row_versions(engine: AsyncEngine) -> list[tuple]:
 
 
 async def test_every_alert_and_asset_comes_back_unchanged(app_engine: AsyncEngine) -> None:
-    items = [map_alert(raw) for raw in RAW_ALERTS] + [map_asset(row) for row in read_assets()]
-    assert len(RAW_ALERTS) == 110
+    items = ALERT_RECORDS + ASSET_RECORDS
+    assert len(ALERT_RECORDS) == 110
 
     assert await store(app_engine, *items) == len(items)
 
