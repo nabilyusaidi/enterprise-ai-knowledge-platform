@@ -73,6 +73,8 @@ The mapping belongs to the pack because it is specific to a source. The connecto
 
 **How sources are checked:** the worker adds a job for each source at its own interval, every 60 seconds by default. A source with an open job gets no second one. A failed read is tried three times, and the next interval starts again, so reading goes on by itself when a source comes back. A `ConnectorError` stops that source until the worker restarts.
 
+**How long jobs are kept:** the worker removes finished jobs after 7 days and failed jobs after 30 days by default, counted from the end of the job. Waiting and running jobs are never removed. Only kinds that are safe to repeat are removed, because the key of a removed job can be used again.
+
 **Build order:** the engine is built first, with the pack contract designed in Phase 0. It is tested against real Wazuh alerts and runbooks saved in Phase 1. The live Wazuh connector comes after the engine (decision record [0003](decisions/0003-engine-and-packs.md)).
 
 **The test of this split:** adding a use case means writing a new pack. If the engine has to change, it has learned something specific to one source, and that is a design fault.

@@ -2,9 +2,10 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import pytest
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -17,10 +18,19 @@ from knowledge_platform.core import (
     SourceRef,
     TemporaryConnectorError,
 )
+from knowledge_platform.storage import DatabaseSettings, claim_job, remove_ended_jobs
 from knowledge_platform.storage.connector_positions import connector_positions
 from knowledge_platform.storage.jobs import jobs
 from knowledge_platform.storage.records import records
-from knowledge_platform.worker.jobs import JobKind, ReadPayload, add_read_job
+from knowledge_platform.worker.__main__ import run
+from knowledge_platform.worker.jobs import (
+    ALL_KINDS,
+    REMOVABLE_KINDS,
+    JobKind,
+    ReadPayload,
+    add_read_job,
+)
+from knowledge_platform.worker.settings import WorkerSettings
 from knowledge_platform.worker.sources import ReadableSource
 from knowledge_platform.worker.worker import Worker
 
@@ -183,8 +193,13 @@ async def test_reading_goes_on_by_itself_after_an_hour_without_the_source(
         await _run_all(worker)
 
     assert await _titles(app_engine) == ["a", "b", "c", "d", "e", "f"]
-    assert sum("failed" in message for message in caplog.messages) == 1
-    assert "tickets lab: reading again" in caplog.text
+    assert sum("tickets lab: failed" in message for message in caplog.messages) == 1
+    ended = [state[0] for state in await _job_states(app_engine)].count("failed")
+    assert ended == 20
+    (error,) = _errors(caplog)
+    assert "Later ones with this error are only counted" in error
+    (recovery,) = [message for message in caplog.messages if "reading again" in message]
+    assert "read jobs that failed for good: 20" in recovery
 
 
 async def test_a_wait_the_source_asks_for_is_kept(app_engine: AsyncEngine) -> None:
@@ -388,3 +403,377 @@ async def test_a_reread_that_fails_for_good_says_so(
     await worker.run_next_job()
 
     assert "The reread failed, ask for it again" in caplog.text
+
+
+async def _age_jobs(engine: AsyncEngine, *, days: int) -> None:
+    age = timedelta(days=days)
+    async with engine.begin() as connection:
+        await connection.execute(
+            update(jobs).values(
+                claimable_at=jobs.c.claimable_at - age, ended_at=jobs.c.ended_at - age
+            )
+        )
+
+
+async def _add_ended_job(
+    engine: AsyncEngine, status: str, *, days: int, kind: str = JobKind.READ
+) -> None:
+    """A job that ended this long ago. Needs the owner account."""
+    async with engine.begin() as connection:
+        await connection.execute(
+            insert(jobs).values(
+                kind=kind,
+                key=f"{status} {days}",
+                payload={},
+                max_attempts=1,
+                status=status,
+                ended_at=func.now() - timedelta(days=days),
+            )
+        )
+
+
+async def _keys(engine: AsyncEngine) -> set[str]:
+    async with engine.connect() as connection:
+        return set(await connection.scalars(select(jobs.c.key)))
+
+
+async def _remove_all(worker: Worker) -> None:
+    while await worker.remove_old_jobs():
+        pass
+
+
+async def test_old_jobs_are_removed_and_failed_ones_are_kept_longer(
+    app_engine: AsyncEngine,
+) -> None:
+    clock = Clock()
+    worker = _worker(app_engine, Source(), clock=clock)
+    await _ask_for_reread(app_engine, Source(source="gone"), remove_missing=False)
+    await _run_all(worker)
+    assert sorted(state[0] for state in await _job_states(app_engine)) == ["failed", "finished"]
+
+    await _age_jobs(app_engine, days=8)
+    await _remove_all(worker)
+    assert [state[0] for state in await _job_states(app_engine)] == ["failed"]
+
+    await _age_jobs(app_engine, days=23)
+    clock.now += 3600
+    await _remove_all(worker)
+    assert await _job_states(app_engine) == []
+
+
+async def test_open_jobs_are_never_removed_however_old(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    worker = _worker(app_engine, Source(), Source(source="mail"), clock=Clock())
+    await worker.add_due_jobs()
+    async with app_engine.begin() as connection:
+        await claim_job(connection, ALL_KINDS, claim_time=timedelta(minutes=1))
+    # The control: it shows that jobs of this age are removed.
+    await _add_ended_job(owner_engine, "finished", days=0)
+    await _age_jobs(app_engine, days=3000)
+    await _remove_all(worker)
+
+    assert sorted(state[0] for state in await _job_states(app_engine)) == ["running", "waiting"]
+
+
+async def test_more_than_one_batch_is_removed_and_then_not_before_an_hour(
+    app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("knowledge_platform.worker.worker.REMOVE_BATCH", 1)
+    clock = Clock()
+    worker = _worker(app_engine, Source(), Source(source="mail"), clock=clock)
+    await _run_all(worker)
+    await _age_jobs(app_engine, days=8)
+
+    assert await worker.remove_old_jobs()
+    assert len(await _job_states(app_engine)) == 1
+    await _remove_all(worker)
+    assert await _job_states(app_engine) == []
+
+    clock.now += 60
+    await _run_all(worker)
+    await _age_jobs(app_engine, days=8)
+    await _remove_all(worker)
+    assert len(await _job_states(app_engine)) == 2
+    clock.now += 3600
+    await _remove_all(worker)
+    assert await _job_states(app_engine) == []
+
+
+async def test_reading_goes_on_after_its_old_jobs_are_removed(app_engine: AsyncEngine) -> None:
+    clock = Clock()
+    source = Source()
+    worker = _worker(app_engine, source, clock=clock)
+    await _run_all(worker)
+    await _age_jobs(app_engine, days=8)
+    await _remove_all(worker)
+    assert await _job_states(app_engine) == []
+    calls = source.calls
+
+    # Not due yet, so the missing job must not start a read.
+    await _run_all(worker)
+    assert source.calls == calls
+    clock.now += 60
+    source.titles.append("d")
+    await _run_all(worker)
+    assert await _titles(app_engine) == ["a", "b", "c", "d"]
+
+
+async def test_a_clean_up_that_fails_does_not_stop_the_reading(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("knowledge_platform.worker.worker.WAIT_AFTER_FAILURE_SECONDS", 0.01)
+    failures, works = 0, False
+
+    async def fail(*arguments: object, **options: object) -> int:
+        nonlocal failures
+        if works:
+            return 0
+        failures += 1
+        raise RuntimeError("s3cret")
+
+    monkeypatch.setattr("knowledge_platform.worker.worker.remove_ended_jobs", fail)
+    worker = _worker(app_engine, Source(), clock=Clock())
+    with caplog.at_level(logging.INFO):
+        async with asyncio.timeout(RUN_LIMIT_SECONDS):
+            running = asyncio.create_task(worker.run())
+            while (  # noqa: ASYNC110
+                failures < 3 or await _titles(app_engine) != ["a", "b", "c"]
+            ):
+                await asyncio.sleep(0.02)
+            works = True
+            while "Working again: removing old jobs" not in caplog.messages:  # noqa: ASYNC110
+                await asyncio.sleep(0.02)
+            worker.stop()
+            await running
+
+    assert sum("Failed at removing old jobs" in message for message in caplog.messages) == 1
+    assert "s3cret" not in caplog.text
+
+
+# Neither number is a default. Each job would be treated otherwise with the defaults, or with the
+# two numbers swapped.
+KEEP = {"keep_finished_days": 3, "keep_failed_days": 12}
+
+
+async def _add_jobs_around_the_limits(engine: AsyncEngine) -> None:
+    for status, days in (("finished", 2), ("finished", 4), ("failed", 4), ("failed", 13)):
+        await _add_ended_job(engine, status, days=days)
+
+
+async def test_the_worker_keeps_jobs_as_long_as_it_is_told(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    await _add_jobs_around_the_limits(owner_engine)
+    await _remove_all(Worker(app_engine, [], **KEEP))
+
+    assert await _keys(app_engine) == {"finished 2", "failed 4"}
+
+
+async def test_the_settings_of_how_long_to_keep_jobs_reach_the_worker(
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    app_settings: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _add_jobs_around_the_limits(owner_engine)
+    monkeypatch.setattr(Worker, "run", _remove_all)
+    await run(app_settings, (), WorkerSettings(packs=("wazuh",), **KEEP))
+
+    assert await _keys(app_engine) == {"finished 2", "failed 4"}
+
+
+async def test_failed_jobs_are_removed_while_removing_finished_ones_fails(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _add_ended_job(owner_engine, "finished", days=100)
+    await _add_ended_job(owner_engine, "failed", days=100)
+
+    async def fail_for_finished(*arguments: object, status: str, **options: object) -> int:
+        if status == "finished":
+            raise RuntimeError("s3cret")
+        return await remove_ended_jobs(*arguments, status=status, **options)
+
+    monkeypatch.setattr("knowledge_platform.worker.worker.remove_ended_jobs", fail_for_finished)
+    worker = _worker(app_engine, clock=Clock())
+    # The loop of the worker logs the first failure and the recovery, so it has to see the error.
+    with pytest.raises(RuntimeError):
+        await worker.remove_old_jobs()
+
+    assert await _keys(app_engine) == {"finished 100"}
+    monkeypatch.undo()
+    await _remove_all(worker)
+    assert await _keys(app_engine) == set()
+
+
+async def test_a_job_of_a_kind_that_must_stay_is_not_removed(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "knowledge_platform.worker.worker.ALL_KINDS", ALL_KINDS | {"open_a_ticket"}
+    )
+    await _add_ended_job(owner_engine, "finished", days=100, kind="open_a_ticket")
+    await _remove_all(_worker(app_engine, clock=Clock()))
+
+    assert await _keys(app_engine) == {"finished 100"}
+
+
+def test_every_kind_of_job_is_marked_as_removable_or_not() -> None:
+    # A new kind belongs here too. A job for an outside action must stay: its key prevents a
+    # second one, and the key of a removed job can be used again.
+    is_removable = {JobKind.READ: True, JobKind.REREAD: True}
+
+    assert set(is_removable) == set(JobKind)
+    assert {kind for kind, removable in is_removable.items() if removable} == REMOVABLE_KINDS
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [item.getMessage() for item in caplog.records if item.levelno >= logging.ERROR]
+
+
+async def _fail_a_job_for_good(engine: AsyncEngine, worker: Worker, clock: Clock) -> None:
+    """Let the next scheduled read use all its tries."""
+    clock.now += 60
+    await worker.add_due_jobs()
+    for _ in range(3):
+        await _make_jobs_due(engine)
+        await worker.run_next_job()
+
+
+async def test_another_error_and_another_outage_are_logged_again(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = Clock()
+    source = Source(problem=TemporaryConnectorError("busy"))
+    worker = _worker(app_engine, source, clock=clock)
+    for _ in range(2):
+        await _fail_a_job_for_good(app_engine, worker, clock)
+    # A fault in the connector must not hide behind the outage that came before it.
+    source.problem = RuntimeError("s3cret")
+    for _ in range(2):
+        await _fail_a_job_for_good(app_engine, worker, clock)
+    outage, fault = _errors(caplog)
+    assert "TemporaryConnectorError: 'busy'" in outage
+    assert "RuntimeError at test_worker.py" in fault
+    assert "s3cret" not in caplog.text
+
+    caplog.set_level(logging.INFO)
+    source.problem = None
+    clock.now += 60
+    await _run_all(worker)
+    source.problem = TemporaryConnectorError("busy")
+    await _fail_a_job_for_good(app_engine, worker, clock)
+    assert len(_errors(caplog)) == 3
+    source.problem = None
+    clock.now += 60
+    await _run_all(worker)
+    counts = [
+        message.rpartition(" ")[2] for message in caplog.messages if "reading again" in message
+    ]
+    assert counts == ["4", "1"]
+    worker.stop()
+    await worker.run()
+    assert "still failing" not in caplog.text
+
+
+@pytest.mark.parametrize("cause", ["reread", "worker stopped"])
+async def test_other_failures_are_logged_during_an_outage_too(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, cause: str
+) -> None:
+    clock = Clock()
+    source = Source(problem=TemporaryConnectorError("busy"))
+    worker = _worker(app_engine, source, clock=clock)
+    await _fail_a_job_for_good(app_engine, worker, clock)
+    caplog.clear()
+
+    if cause == "reread":
+        await _ask_for_reread(app_engine, source, remove_missing=False)
+    else:
+        clock.now += 60
+        await worker.add_due_jobs()
+        async with app_engine.begin() as connection:
+            await claim_job(connection, ALL_KINDS, claim_time=timedelta(minutes=1))
+    async with app_engine.begin() as connection:
+        left = 1 if cause == "reread" else 0
+        await connection.execute(
+            update(jobs)
+            .where(jobs.c.ended_at.is_(None))
+            .values(attempts=jobs.c.max_attempts - left, claimable_at=func.now())
+        )
+    await worker.run_next_job()
+
+    (error,) = _errors(caplog)
+    assert ("The reread failed" if cause == "reread" else "WorkerStopped") in error
+
+
+async def test_a_refusing_source_is_one_line_with_the_reason_and_the_job(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = Source(problem=ConnectorError("login refused"))
+    await _run_all(_worker(app_engine, source, clock=Clock()))
+
+    (error,) = _errors(caplog)
+    assert "tickets lab: stopped until the worker restarts" in error
+    assert "job=1 kind=read_source" in error
+    assert "login refused" in error
+
+
+async def test_failed_jobs_are_counted_in_the_log_when_the_worker_stops_during_an_outage(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = Clock()
+    source = Source(problem=TemporaryConnectorError("busy"))
+    worker = _worker(app_engine, source, clock=clock)
+    for _ in range(2):
+        await _fail_a_job_for_good(app_engine, worker, clock)
+    worker.stop()
+    await worker.run()
+
+    assert "tickets lab: still failing, read jobs that failed for good: 2" in caplog.text
+
+
+async def _set_attempts_to_the_limit(engine: AsyncEngine, *, left: int) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(
+            update(jobs).values(attempts=jobs.c.max_attempts - left, claimable_at=func.now())
+        )
+
+
+@pytest.mark.parametrize("kind", list(JobKind))
+@pytest.mark.parametrize("cause", ["last try", "worker stopped", "refused", "unknown source"])
+async def test_every_job_that_fails_is_logged_once(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, kind: JobKind, cause: str
+) -> None:
+    refused = ConnectorError("login refused")
+    source = Source(problem=refused if cause == "refused" else TemporaryConnectorError("busy"))
+    enabled = Source(source="mail") if cause == "unknown source" else source
+    worker = _worker(app_engine, enabled, clock=Clock())
+    async with app_engine.begin() as connection:
+        payload = ReadPayload(source=source.source, instance=source.instance)
+        await add_read_job(connection, kind, payload, moment=1)
+    if cause == "last try":
+        # The first try already logged the outage, and the last one must be logged all the same.
+        await worker.run_next_job()
+        await _set_attempts_to_the_limit(app_engine, left=1)
+    elif cause == "worker stopped":
+        async with app_engine.begin() as connection:
+            await claim_job(connection, ALL_KINDS, claim_time=timedelta(minutes=1))
+        await _set_attempts_to_the_limit(app_engine, left=0)
+    for _ in range(2):
+        await worker.run_next_job()
+
+    assert [state[0] for state in await _job_states(app_engine)] == ["failed"]
+    lines = [record for record in caplog.records if f"job=1 kind={kind}" in record.getMessage()]
+    assert [line.levelno for line in lines] == [logging.ERROR]
+
+
+@pytest.mark.parametrize("remove_missing", [True, False])
+async def test_the_log_of_a_reread_says_whether_it_removes_what_is_missing(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, remove_missing: bool
+) -> None:
+    source = Source()
+    await _ask_for_reread(app_engine, source, remove_missing=remove_missing)
+    with caplog.at_level(logging.INFO):
+        await _worker(app_engine, source, clock=Clock()).run_next_job()
+
+    assert f"remove_missing={remove_missing}" in caplog.text

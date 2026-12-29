@@ -56,6 +56,11 @@ def test_a_source_can_have_its_own_interval() -> None:
         ("WORKER_SOURCE_INTERVALS", "assets=60,assets=70"),
         ("WORKER_SOURCE_INTERVALS", "tickets=60"),
         ("WORKER_CONCURRENCY", "11"),
+        ("WORKER_KEEP_FINISHED_DAYS", "0"),
+        ("WORKER_KEEP_FINISHED_DAYS", "366"),
+        ("WORKER_KEEP_FINISHED_DAYS", "1.5"),
+        ("WORKER_KEEP_FAILED_DAYS", "0"),
+        ("WORKER_KEEP_FAILED_DAYS", "731"),
     ],
 )
 def test_a_wrong_setting_is_named(name: str, value: str) -> None:
@@ -82,3 +87,22 @@ def test_a_pack_gets_only_its_own_settings() -> None:
 
     assert pack_settings(environment, "wazuh") == {"port": "1"}
     assert pack_settings(environment, "wazuh_old") == {"port": "2"}
+
+
+def test_failed_jobs_are_kept_longer_than_finished_ones_by_default() -> None:
+    settings = load_worker_settings({"ENABLED_PACKS": "wazuh"})
+
+    assert (settings.keep_finished_days, settings.keep_failed_days) == (7, 30)
+
+
+@pytest.mark.parametrize(
+    "days",
+    [
+        {"WORKER_KEEP_FINISHED_DAYS": "10", "WORKER_KEEP_FAILED_DAYS": "10"},
+        # More than the default for failed jobs.
+        {"WORKER_KEEP_FINISHED_DAYS": "60"},
+    ],
+)
+def test_failed_jobs_cannot_be_kept_shorter_than_finished_ones(days: dict[str, str]) -> None:
+    with pytest.raises(WorkerSettingsError, match="WORKER_KEEP_FAILED_DAYS: .*more than"):
+        load_worker_settings({"ENABLED_PACKS": "wazuh"} | days)

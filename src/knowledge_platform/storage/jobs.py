@@ -35,6 +35,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     case,
+    delete,
     func,
     select,
     text,
@@ -97,6 +98,8 @@ Index(
     postgresql_where=text(_OPEN),
 )
 Index("ix_jobs_used_up", jobs.c.claimable_at, postgresql_where=text(_USED_UP))
+# For removing old jobs. An open job has no end, so it is not in this index.
+Index(None, jobs.c.status, jobs.c.ended_at, postgresql_where=jobs.c.ended_at.is_not(None))
 
 
 class JobStatus(StrEnum):
@@ -104,6 +107,9 @@ class JobStatus(StrEnum):
     RUNNING = "running"
     FINISHED = "finished"
     FAILED = "failed"
+
+
+_ENDED = frozenset({JobStatus.FINISHED, JobStatus.FAILED})
 
 
 class ClaimLostError(Exception):
@@ -164,7 +170,11 @@ _ERROR_NAME = TypeAdapter[str](ErrorName, config=ConfigDict(hide_input_in_errors
 
 
 class NewJob(ReadOnlyModel):
-    """Work to add. The same `kind` and `key` always mean the same job."""
+    """Work to add. While a job is stored, its `kind` and `key` belong to it alone.
+
+    Both are free again after `remove_ended_jobs`. So a key prevents a second outside action, such
+    as opening a ticket, only for a kind that is never removed.
+    """
 
     kind: RequiredText = Field(max_length=MAX_KIND_LENGTH)
     key: RequiredText = Field(max_length=MAX_KEY_LENGTH)
@@ -178,6 +188,14 @@ class AddedJob(ReadOnlyModel):
     job_id: int
     status: JobStatus
     created: bool
+
+
+class FailedJob(ReadOnlyModel):
+    """A job that stopped for good. `error` is a name, never a message."""
+
+    job_id: int
+    kind: str
+    error: str
 
 
 class ClaimedJob(ReadOnlyModel):
@@ -199,14 +217,18 @@ async def add_job(connection: AsyncConnection, job: NewJob) -> AddedJob:
         .on_conflict_do_nothing(index_elements=["kind", "key"])
         .returning(jobs.c.id, jobs.c.status)
     )
-    row = (await connection.execute(statement)).one_or_none()
-    created = row is not None
-    if row is None:
-        existing = select(jobs.c.id, jobs.c.status).where(
-            jobs.c.kind == job.kind, jobs.c.key == job.key
-        )
-        row = (await connection.execute(existing)).one()
-    return AddedJob(job_id=row.id, status=row.status, created=created)
+    existing = select(jobs.c.id, jobs.c.status).where(
+        jobs.c.kind == job.kind, jobs.c.key == job.key
+    )
+    # The existing job can be removed between the two statements. The key is then free.
+    for _ in range(2):
+        row = (await connection.execute(statement)).one_or_none()
+        if row is not None:
+            return AddedJob(job_id=row.id, status=row.status, created=True)
+        row = (await connection.execute(existing)).one_or_none()
+        if row is not None:
+            return AddedJob(job_id=row.id, status=row.status, created=False)
+    raise RuntimeError("the job was removed twice while it was added")
 
 
 async def has_open_job(
@@ -221,22 +243,43 @@ async def has_open_job(
     return bool(await connection.scalar(select(found.exists())))
 
 
+async def fail_used_up_jobs(
+    connection: AsyncConnection, kinds: AbstractSet[str]
+) -> tuple[FailedJob, ...]:
+    """Fail the jobs whose claim ended on their last attempt, and return them.
+
+    Their workers stopped without a word every time, so trying again would never end. Call this
+    before `claim_job`, which passes over them.
+    """
+    if not kinds:
+        raise ValueError("kinds must name at least one kind of job")
+    used_up = (
+        select(jobs.c.id)
+        .where(text(_USED_UP), jobs.c.claimable_at <= _now(), jobs.c.kind.in_(sorted(kinds)))
+        .with_for_update(skip_locked=True)
+    )
+    statement = (
+        update(jobs)
+        .where(jobs.c.id.in_(used_up))
+        .values(_ended(JobStatus.FAILED, WORKER_STOPPED))
+        .returning(jobs.c.id, jobs.c.kind)
+    )
+    rows = await connection.execute(statement)
+    return tuple(FailedJob(job_id=row.id, kind=row.kind, error=WORKER_STOPPED) for row in rows)
+
+
 async def claim_job(
     connection: AsyncConnection, kinds: AbstractSet[str], *, claim_time: timedelta
 ) -> ClaimedJob | None:
     """Take the job of these kinds that has been due the longest, or None when none is due.
 
     After `claim_time` another worker may take it, so extend the claim during long work.
+    A job without attempts left is never taken: `fail_used_up_jobs` ends it.
     """
     if not kinds:
         raise ValueError("kinds must name at least one kind of job")
     claim_time = _CLAIM_TIME.validate_python(claim_time)
     due = (jobs.c.claimable_at <= _now(), jobs.c.kind.in_(sorted(kinds)))
-    # Its workers stopped without a word every time, so trying again would never end.
-    used_up = select(jobs.c.id).where(text(_USED_UP), *due).with_for_update(skip_locked=True)
-    await connection.execute(
-        update(jobs).where(jobs.c.id.in_(used_up)).values(_ended(JobStatus.FAILED, WORKER_STOPPED))
-    )
     # SKIP LOCKED passes over a job that another worker is claiming at this moment.
     next_job = (
         select(jobs.c.id)
@@ -326,6 +369,41 @@ async def retry_job(
         },
     )
     return JobStatus(status)
+
+
+async def remove_ended_jobs(
+    connection: AsyncConnection,
+    kinds: AbstractSet[str],
+    *,
+    status: JobStatus,
+    older_than: timedelta,
+    limit: int,
+) -> int:
+    """Delete at most `limit` jobs that ended this way longer ago, and return how many.
+
+    The key of a deleted job can be used again. Only pass kinds for which that is safe.
+    """
+    if not kinds:
+        raise ValueError("kinds must name at least one kind of job")
+    if status not in _ENDED:
+        raise ValueError("only jobs that ended can be removed")
+    if older_than <= timedelta(0) or limit <= 0:
+        raise ValueError("older_than and limit must be more than zero")
+    # As a CTE it runs once. PostgreSQL may run a subquery with a limit again for every row.
+    old = (
+        select(jobs.c.id)
+        .where(
+            jobs.c.status == status,
+            jobs.c.ended_at < _now() - older_than,
+            jobs.c.kind.in_(sorted(kinds)),
+        )
+        .order_by(jobs.c.ended_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+        .cte("old")
+    )
+    result = await connection.execute(delete(jobs).where(jobs.c.id.in_(select(old.c.id))))
+    return result.rowcount
 
 
 def _now() -> ColumnElement[datetime]:
