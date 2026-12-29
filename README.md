@@ -24,7 +24,7 @@ A second use case (IT service management) will run on the same building blocks.
 
 ## Status
 
-Phase 2: storage. Finished phases are listed in the [changelog](CHANGELOG.md).
+Phase 3: ingestion and connector runner. Finished phases are listed in the [changelog](CHANGELOG.md).
 
 ## Tech stack
 

@@ -2,6 +2,27 @@
 
 Each finished phase of the project gets a version, newest first.
 
+## v0.3 (2026-12-29): storage
+
+A PostgreSQL database that keeps records, documents, jobs and proposed actions, and answers exact searches. Nothing fills it from a live source yet, and there is no search over document text.
+
+### Added
+
+- PostgreSQL 18 with pgvector in Docker, with a setup script and guide. Migrations build the tables, and the app uses an account that cannot change them.
+- Storage for records, documents and document chunks. Storing the same item again writes nothing.
+- Exact search and count over records, with filters, a time range and access labels. The searches of the investigation checklist use an index on 500,000 generated records.
+- Saved connector positions, so a restarted connector carries on where it stopped.
+- A job table for the worker: one worker per job, up to three tries one minute apart, unless the source asks for another wait.
+- Proposed actions with a log that the app cannot change, and an approval queue. When two people decide at once, only one decision counts.
+- A Docker image, built, started and checked on every pull request.
+- Decision record for the database library, the migrations and the indexes.
+
+### Changed
+
+- A search has a maximum size, such as 20 filters and 100 values in one list.
+- The name of a source or instance has at most 63 characters, and the id of an item at most 512.
+- Numbers that JSON does not have (NaN and infinity) are refused when a source is read.
+
 ## v0.2 (2026-12-29): data sources
 
 A Wazuh lab that produces real security alerts, and saved samples to test the next phases with. There is no working connector, storage or search yet.
