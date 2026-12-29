@@ -187,9 +187,9 @@ The code runs as two processes from one codebase (decision record [0002](decisio
 | Process | Runs | Why separate |
 | --- | --- | --- |
 | API | Layers 5, 6 and 7 for requests a person is waiting for: questions, approvals | Must answer in seconds |
-| Worker | Layers 2 and 3: pulling from sources, splitting, embedding. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, and embedding batches on the GPU |
+| Worker | Layers 2 and 3: pulling from sources, splitting, embedding. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as embedding many documents |
 
-Both processes load the embedding model. The API only embeds one short search text per question; the worker embeds documents in batches. Whether the API runs it on the GPU or the CPU is decided with the model choice, within the machine's 16 GB of RAM and 12 GB of GPU memory.
+The embedding model runs in a server of its own, on the GPU, and both processes call it ([0008](decisions/0008-embedding-model.md)). The API embeds one short search text per question; the worker embeds documents in batches.
 
 Both share PostgreSQL (layer 4), which also holds the job table. The API hands work to the worker by adding a job; no message broker is used. Job claiming must be safe when more than one worker runs.
 
@@ -240,6 +240,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - PostgreSQL for storage and the job table, run with Docker Compose ([0002](decisions/0002-modular-monolith.md))
 - PostgreSQL 18 with pgvector for embeddings, SQLAlchemy Core with psycopg 3, and Alembic for migrations ([0007](decisions/0007-database-access.md))
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
+- `Qwen3-Embedding-0.6B` for embeddings, run on the GPU by Text Embeddings Inference ([0008](decisions/0008-embedding-model.md))
 - Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
 - Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
 - Runbooks as Markdown files and the asset list as a CSV file, until a real deployment needs another source
@@ -247,7 +248,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 **Proposed:**
 
 - A shared `embedding` package used by ingestion and retrieval
-- A local embedding model, run on the GPU; the model is chosen during ingestion work
 - A hosted language model for answers and the AI agent. The data is lab data only: no company or client data goes to it
 - No embeddings for raw alerts
 - An access label on every record and document from the start
@@ -258,9 +258,9 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 
 | Item | Decided when |
 | --- | --- |
-| Which local embedding model | During ingestion work |
 | Batch or near-real-time ingestion | During ingestion work |
 | Agent framework or our own tool loop | During AI agent work |
+| Which language model: hosted, or an open model run on our own hardware with vLLM | During AI agent work |
 | Which actions the Wazuh pack offers, and the approval mode of each | During the Wazuh pack |
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
