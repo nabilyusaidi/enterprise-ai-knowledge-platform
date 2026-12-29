@@ -48,8 +48,9 @@ ROWS = (
     " text, metadata, content_hash, chunks_hash)"
     " VALUES ('wazuh', 'lab', 'd-1', 'runbook', 't', 'soc', now(), %(text)s, '{}', '\\x01',"
     " '\\x02')",
-    "INSERT INTO chunks (document_id, passage, text, embedding, embedding_model,"
-    " splitting_version) SELECT id, 0, 'x', '[1,2.5,-3]', 'model', '1' FROM documents",
+    "INSERT INTO chunks (document_id, passage, section, text, embedding, embedding_model,"
+    " splitting_version) SELECT id, 0, 'A > B', 'x',"
+    " ('[' || repeat('2.5,', 1023) || '-3]')::vector, 'model', '1' FROM documents",
 )
 
 

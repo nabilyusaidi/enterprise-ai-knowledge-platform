@@ -38,6 +38,66 @@ async def test_tables_in_the_code_match_the_migrations(owner_engine: AsyncEngine
         assert await connection.run_sync(differences) == []
 
 
+def test_a_document_without_embeddings_survives_the_migration(
+    empty_database: DatabaseSettings,
+) -> None:
+    migrate(empty_database, revision="0006")
+    engine = create_engine(database_url(empty_database))
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO documents (source, instance, source_id, kind, title, access_label,"
+                " updated_at, text, metadata, content_hash, chunks_hash) VALUES ('runbooks',"
+                " 'samples', 'a.md', 'runbook', 'A', 'soc', now(), 'whole', '{}', '', '')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO chunks (document_id, passage, text, splitting_version)"
+                " SELECT id, 0, 'whole', 'whole-text' FROM documents"
+            )
+        )
+
+    migrate(empty_database)
+
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT text, section, embedding FROM chunks")).all()
+    engine.dispose()
+    assert rows == [("whole", None, None)]
+
+
+def test_the_command_explains_an_embedding_of_another_size(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    migrate(empty_database, revision="0006")
+    engine = create_engine(database_url(empty_database))
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO documents (source, instance, source_id, kind, title, access_label,"
+                " updated_at, text, metadata, content_hash, chunks_hash) VALUES ('runbooks',"
+                " 'samples', 'a.md', 'runbook', 'A', 'soc', now(), 'whole', '{}', '', '')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO chunks (document_id, passage, text, embedding, embedding_model,"
+                " splitting_version) SELECT id, 0, 'x', '[1,2]', 'm', '1' FROM documents"
+            )
+        )
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+
+    assert main() == 1
+
+    assert "changed nothing" in caplog.text
+    assert "embedding of another size" in caplog.text
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0006"
+    engine.dispose()
+
+
 @pytest.mark.anyio
 async def test_a_second_run_changes_nothing(
     owner_engine: AsyncEngine, owner_settings: DatabaseSettings

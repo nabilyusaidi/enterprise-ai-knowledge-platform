@@ -96,6 +96,10 @@ class EmbeddingClient:
     def dimensions(self) -> int:
         return self._settings.model.dimensions
 
+    @property
+    def batch_size(self) -> int:
+        return self._settings.batch_size
+
     async def embed_documents(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """One embedding for each text, in the same order. When one text fails, the call fails.
 

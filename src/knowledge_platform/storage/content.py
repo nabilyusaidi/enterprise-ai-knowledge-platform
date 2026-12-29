@@ -9,6 +9,7 @@ from hashlib import sha256
 from sqlalchemy import (
     ARRAY,
     BigInteger,
+    BindParameter,
     ColumnElement,
     Table,
     Text,
@@ -53,9 +54,17 @@ def fingerprint(*parts: str | None) -> bytes:
     return sha256(json.dumps(parts).encode()).digest()
 
 
-def values_table(name: str, columns: Mapping[str, tuple[TypeEngine, Sequence[object]]]) -> Table:
-    """Return rows to select from. Each column is one array parameter, whatever the row count."""
-    arrays = [cast(list(values), ARRAY(kind)) for kind, values in columns.values()]
+def values_table(
+    name: str, columns: Mapping[str, tuple[TypeEngine, Sequence[object] | BindParameter]]
+) -> Table:
+    """Return rows to select from. Each column is one array parameter, whatever the row count.
+
+    A column can also be a named parameter, whose values are given when the statement runs.
+    """
+    arrays = [
+        cast(values if isinstance(values, BindParameter) else list(values), ARRAY(kind))
+        for kind, values in columns.values()
+    ]
     names = [column(title, kind) for title, (kind, _) in columns.items()]
     return func.unnest(*arrays).table_valued(*names, name=name).render_derived()
 

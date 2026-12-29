@@ -18,6 +18,7 @@ class FakeEmbedder:
     def __init__(self, *, dimensions: int = 1024, error: EmbeddingError | None = None) -> None:
         self.model_version = "fake-model@1"
         self.dimensions = dimensions
+        self.batch_size = 32
         self.error = error
         self.document_calls: list[tuple[str, ...]] = []
         self.queries: list[str] = []

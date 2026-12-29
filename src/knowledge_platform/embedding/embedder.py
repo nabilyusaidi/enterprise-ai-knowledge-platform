@@ -32,6 +32,11 @@ class Embedder(Protocol):
         """How many numbers each embedding has."""
         ...
 
+    @property
+    def batch_size(self) -> int:
+        """How many texts go into one request to the server."""
+        ...
+
     async def embed_documents(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """One embedding for each text, in the same order. When one text fails, the call fails."""
         ...

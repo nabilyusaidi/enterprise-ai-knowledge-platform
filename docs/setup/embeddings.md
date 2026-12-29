@@ -47,7 +47,7 @@ A text that is too long gives an error. It is never cut off silently.
 
 The server listens on `127.0.0.1` only, on port 8090. To use another port, add `EMBEDDINGS_PORT` to `.env` and start again.
 
-The model and its version are fixed in `compose.yaml`. Embeddings of different models cannot be compared, so after changing the model or its version every stored embedding must be made again.
+The model and its version are fixed in `compose.yaml`. Embeddings of different models cannot be compared, so after changing the model or its version every stored embedding must be made again. See [Change the model](#change-the-model).
 
 The API and the worker read these variables. All of them are optional.
 
@@ -56,9 +56,17 @@ The API and the worker read these variables. All of them are optional.
 | `EMBEDDINGS_URL` | `http://127.0.0.1:8090` | Address of the server. Change it together with `EMBEDDINGS_PORT`. A container of this Compose project uses `http://embeddings`. A server on another machine must use `https`: with `http`, anyone on the network between can read the documents and questions. The platform does not check this. |
 | `EMBEDDINGS_MODEL` | `Qwen/Qwen3-Embedding-0.6B` | Name of the model. It must be one that the code knows, because the prefix for questions and the size of an embedding belong to it. |
 | `EMBEDDINGS_BATCH_SIZE` | `32` | Documents in one request, from 1 to 32 |
-| `EMBEDDINGS_TIMEOUT_SECONDS` | `30` | Time limit for one request, from 1 to 300 |
+| `EMBEDDINGS_TIMEOUT_SECONDS` | `30` | Time limit for one request, from 1 to 300. The worker waits at most 120 seconds, also when this is higher |
 
-To change the model or its version, change it in `compose.yaml` and in `src/knowledge_platform/embedding/settings.py`. A test compares the two.
+## Change the model
+
+1. Stop the worker.
+2. Change the model or its version in `compose.yaml` and in `src/knowledge_platform/embedding/settings.py`. A test compares the two. A model that does not give 1024 numbers also needs a migration.
+3. Start the server again with the command under [Start](#start), and check with `/info` that it runs the new version. The worker can see the name of the model, but not its version.
+4. Start the worker.
+5. [Read each source of documents from the start](worker.md#read-a-source-from-the-start).
+
+Until a document is read again, it keeps the embeddings of the old model.
 
 ## Test against the real model
 

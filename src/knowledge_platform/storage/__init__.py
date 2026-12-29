@@ -13,12 +13,16 @@ from knowledge_platform.storage.action_cases import (
 from knowledge_platform.storage.connector_positions import DatabaseCheckpointStore
 from knowledge_platform.storage.database import create_database_engine, describe_database_error
 from knowledge_platform.storage.documents import (
+    EMBEDDING_SIZE,
     Chunk,
     ChunkedDocument,
+    StoredState,
+    compare_documents,
     delete_documents,
     delete_missing_documents,
     load_documents,
     store_documents,
+    update_details,
 )
 from knowledge_platform.storage.jobs import (
     AddedJob,
@@ -33,6 +37,7 @@ from knowledge_platform.storage.jobs import (
     fail_job,
     fail_used_up_jobs,
     finish_job,
+    give_back_job,
     has_open_job,
     remove_ended_jobs,
     retry_job,
@@ -53,6 +58,7 @@ from knowledge_platform.storage.settings import (
 )
 
 __all__ = [
+    "EMBEDDING_SIZE",
     "ActionCaseExistsError",
     "AddedJob",
     "ApprovalQueue",
@@ -69,9 +75,11 @@ __all__ = [
     "NewJob",
     "OutdatedActionCaseError",
     "StoredActionCaseError",
+    "StoredState",
     "add_action_case",
     "add_job",
     "claim_job",
+    "compare_documents",
     "count_records",
     "create_database_engine",
     "delete_documents",
@@ -83,6 +91,7 @@ __all__ = [
     "fail_job",
     "fail_used_up_jobs",
     "finish_job",
+    "give_back_job",
     "has_open_job",
     "load_action_case",
     "load_approval_queue",
@@ -96,4 +105,5 @@ __all__ = [
     "search_records",
     "store_documents",
     "store_records",
+    "update_details",
 ]

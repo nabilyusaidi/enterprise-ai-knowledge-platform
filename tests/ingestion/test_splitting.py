@@ -343,3 +343,10 @@ def test_a_section_name_is_clean_and_the_text_keeps_the_heading(
 
     assert passage.section == name
     assert passage.text == f"# {heading}\n\nText."
+
+
+def test_a_limit_stops_early_and_changes_no_passage() -> None:
+    text = "\n\n".join(f"# {number}\n\ntext" for number in range(50))
+
+    assert split_text(text, limit=7) == split_text(text)[:7]
+    assert split_text(text, limit=99) == split_text(text)

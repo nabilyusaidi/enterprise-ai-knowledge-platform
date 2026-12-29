@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 
-from knowledge_platform.connectors.pages import MappedPage, PageStore
+from knowledge_platform.connectors.pages import MappedPage, PageStore, ReadStoppedError
 from knowledge_platform.core import (
     Connector,
     ConnectorError,
@@ -75,20 +75,26 @@ async def read_source(
             raise PageRefusedError(f"{connector.source}: the cursor did not move, or went back")
         seen.add(after)
         items, failures = _map_items(source, page.items)
-        _report(failures, already_skipped=skipped)
         # Nothing to write when the source had no news. Items that failed still move the position.
         if items or page.deleted or page.cursor not in (None, expected):
-            stored += await store.store_page(
-                MappedPage(
-                    source=connector.source,
-                    instance=connector.instance,
-                    item_type=source.item_type,
-                    items=items,
-                    deleted=page.deleted,
-                    expected=expected,
-                    cursor=page.cursor,
-                )
+            mapped = MappedPage(
+                source=connector.source,
+                instance=connector.instance,
+                item_type=source.item_type,
+                items=items,
+                deleted=page.deleted,
+                expected=expected,
+                cursor=page.cursor,
             )
+            try:
+                saved = await store.store_page(mapped)
+            except ReadStoppedError:
+                completed = False
+                break
+            stored += saved.changed
+            failures += saved.refused
+        # Only now, so a page that is tried again does not report the same items every time.
+        _report(failures, already_skipped=skipped)
         pages += 1
         skipped += len(failures)
         if page.cursor is not None:
