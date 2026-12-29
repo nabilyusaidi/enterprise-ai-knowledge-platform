@@ -207,7 +207,7 @@ One Python package, `knowledge_platform`. This extends the layout in decision re
 | --- | --- |
 | `core` | Shared types and contracts: the common record and document shapes, the connector contract, the pack contract |
 | `connectors` | The connector runner |
-| `embedding` | The shared embedder (proposed) |
+| `embedding` | The shared embedder: the client of the embedding server, its settings and its errors |
 | `storage` | Database access and migrations |
 | `ingestion` | Duplicate checks, splitting, embedding, writing |
 | `retrieval` | Searches, merging, permissions |
@@ -245,6 +245,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - PostgreSQL 18 with pgvector for embeddings, SQLAlchemy Core with psycopg 3, and Alembic for migrations ([0007](decisions/0007-database-access.md))
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
 - `Qwen3-Embedding-0.6B` for embeddings, run on the GPU by Text Embeddings Inference ([0008](decisions/0008-embedding-model.md))
+- A shared `embedding` package used by ingestion and retrieval
 - Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
 - Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
 - Ingestion in small batches: each source is checked every 60 seconds, which can be changed per source
@@ -252,7 +253,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 
 **Proposed:**
 
-- A shared `embedding` package used by ingestion and retrieval
 - A hosted language model for answers and the AI agent. The data is lab data only: no company or client data goes to it
 - No embeddings for raw alerts
 - An access label on every record and document from the start
