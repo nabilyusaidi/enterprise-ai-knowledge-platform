@@ -10,6 +10,7 @@ from knowledge_platform.connectors import (
     PageRefusedError,
     PageStore,
     ReadResult,
+    StoredPage,
     read_source,
 )
 from knowledge_platform.core import (
@@ -17,6 +18,7 @@ from knowledge_platform.core import (
     ConnectorError,
     Document,
     FetchPage,
+    MappingError,
     PackSource,
     PositionMovedError,
     RawItem,
@@ -89,13 +91,13 @@ class MemoryStore:
         assert (source, instance) == ("tickets", "lab")
         return self.position
 
-    async def store_page(self, page: MappedPage) -> int:
+    async def store_page(self, page: MappedPage) -> StoredPage:
         if page.expected != self.position:
             raise PositionMovedError
         self.pages.append(page)
         if page.cursor is not None:
             self.position = page.cursor
-        return len(page.items) + len(page.deleted)
+        return StoredPage(changed=len(page.items) + len(page.deleted))
 
     async def remove_missing(
         self,
@@ -212,9 +214,31 @@ async def test_an_error_of_the_connector_passes_through(error: Exception) -> Non
     assert store.position == "1"
 
 
+async def test_an_item_that_the_store_refuses_is_reported_and_reading_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class PickyStore(MemoryStore):
+        async def store_page(self, page: MappedPage) -> StoredPage:
+            await super().store_page(page)
+            refused = tuple(MappingError(item.ref, "is too long") for item in page.items)
+            return StoredPage(changed=0, refused=refused)
+
+    store = PickyStore()
+
+    result = await read_source(
+        FakeConnector({None: _page("a", "bad-1", cursor="1", more=True), "1": _page(cursor="2")}),
+        SOURCE,
+        store,
+    )
+
+    assert (result.stored, result.skipped, result.completed) == (0, 2, True)
+    assert "'tickets' 'lab' 'a': is too long" in caplog.text
+    assert store.position == "2"
+
+
 async def test_an_error_of_the_store_passes_through() -> None:
     class MovedStore(MemoryStore):
-        async def store_page(self, page: MappedPage) -> int:
+        async def store_page(self, page: MappedPage) -> StoredPage:
             raise PositionMovedError
 
     with pytest.raises(PositionMovedError):

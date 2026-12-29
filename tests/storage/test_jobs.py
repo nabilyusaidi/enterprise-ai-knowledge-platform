@@ -22,6 +22,7 @@ from knowledge_platform.storage import (
     fail_job,
     fail_used_up_jobs,
     finish_job,
+    give_back_job,
     has_open_job,
     remove_ended_jobs,
     retry_job,
@@ -780,3 +781,17 @@ async def test_removing_reads_only_the_jobs_that_are_old_enough(owner_engine: As
     found = [scan for plan in plans for scan in scans(plan)]
     assert "ix_jobs_status_ended_at" in {scan.get("Index Name") for scan in found}
     assert sum(rows_read(scan) for scan in found) <= 15
+
+
+async def test_a_job_that_is_given_back_keeps_all_its_tries(app_engine: AsyncEngine) -> None:
+    async with app_engine.begin() as connection:
+        await add_job(connection, NewJob(kind="sync", key="k", payload={}, max_attempts=1))
+    for _ in range(3):
+        async with app_engine.begin() as connection:
+            job = await claim_job(connection, {"sync"}, claim_time=timedelta(minutes=1))
+        assert job.attempt == 1
+        async with app_engine.begin() as connection:
+            await give_back_job(connection, job, reason="WorkerStopping")
+    async with app_engine.begin() as connection:
+        with pytest.raises(ClaimLostError):
+            await give_back_job(connection, job, reason="WorkerStopping")

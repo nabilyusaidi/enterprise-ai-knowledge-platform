@@ -4,10 +4,14 @@ Every function works inside the caller's transaction, so a page of items and the
 connector can be saved together.
 """
 
+import asyncio
 import math
 from array import array
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from datetime import datetime
+from hashlib import sha256
 from itertools import pairwise
 from typing import Annotated, Self
 
@@ -17,6 +21,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Column,
+    ColumnElement,
     DateTime,
     ForeignKey,
     Identity,
@@ -26,15 +31,19 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    and_,
+    bindparam,
     cast,
     delete,
     func,
     or_,
     select,
     true,
+    update,
 )
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.types import TypeEngine
 
 from knowledge_platform.core import Document, ReadOnlyModel, RequiredText, SourceRef
 from knowledge_platform.storage.content import (
@@ -51,7 +60,8 @@ from knowledge_platform.storage.content import (
 )
 from knowledge_platform.storage.schema import metadata
 
-MAX_EMBEDDING_SIZE = 16_000  # the limit of pgvector
+# The size that the embedding model gives, see docs/decisions/0008-embedding-model.md.
+EMBEDDING_SIZE = 1024
 MAX_PASSAGE = 2**31 - 1
 
 documents = Table(
@@ -81,25 +91,18 @@ chunks = Table(
     metadata,
     Column("document_id", ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True),
     Column("passage", Integer, primary_key=True, autoincrement=False),
+    Column("section", Text),
     Column("text", Text, nullable=False),
-    # The size is fixed when the embedding model is chosen.
-    Column("embedding", Vector),
+    Column("embedding", Vector(EMBEDDING_SIZE)),
     Column("embedding_model", Text),
     Column("splitting_version", Text, nullable=False),
     CheckConstraint("passage >= 0", name="passage"),
     CheckConstraint("(embedding IS NULL) = (embedding_model IS NULL)", name="embedding_model"),
 )
 
-_CHANGEABLE = (
-    "kind",
-    "title",
-    "access_label",
-    "updated_at",
-    "text",
-    "metadata",
-    "content_hash",
-    "chunks_hash",
-)
+_REF = ("source", "instance", "source_id")
+_DETAILS = ("kind", "access_label", "updated_at", "metadata", "content_hash")
+_CHANGEABLE = (*_DETAILS, "title", "text", "chunks_hash")
 
 
 def _to_stored_precision(values: tuple[float, ...]) -> tuple[float, ...]:
@@ -112,7 +115,7 @@ def _to_stored_precision(values: tuple[float, ...]) -> tuple[float, ...]:
 
 type Embedding = Annotated[
     tuple[Annotated[float, Strict(), Field(allow_inf_nan=False)], ...],
-    Field(min_length=1, max_length=MAX_EMBEDDING_SIZE),
+    Field(min_length=EMBEDDING_SIZE, max_length=EMBEDDING_SIZE),
     AfterValidator(_to_stored_precision),
 ]
 
@@ -122,9 +125,11 @@ class Chunk(ReadOnlyModel):
 
     The embedding comes with the name of its model, because only embeddings of the same model can
     be compared. `splitting_version` names the rules that cut the document into passages.
+    `section` is the heading that the passage stands under, with the headings above it.
     """
 
     passage: int = Field(ge=0, le=MAX_PASSAGE)
+    section: RequiredText | None = None
     text: RequiredText
     embedding: Embedding | None = Field(default=None, repr=False)
     embedding_model: RequiredText | None = None
@@ -148,6 +153,19 @@ class ChunkedDocument(ReadOnlyModel):
         if any(first.passage >= second.passage for first, second in pairwise(self.chunks)):
             raise ValueError("every passage number must be higher than the one before it")
         return self
+
+
+@dataclass(frozen=True)
+class StoredState:
+    """How a stored document compares with a new version of it.
+
+    `same_chunks` means that the new version would get the chunks that are stored: the title, the
+    text, the embedding model and the splitting rules are the same. `version` changes with every
+    change of the stored document.
+    """
+
+    same_chunks: bool
+    version: tuple[bytes, bytes, datetime]
 
 
 async def store_documents(connection: AsyncConnection, items: Iterable[ChunkedDocument]) -> int:
@@ -174,29 +192,96 @@ async def store_documents(connection: AsyncConnection, items: Iterable[ChunkedDo
     return len(written)
 
 
+async def compare_documents(
+    connection: AsyncConnection,
+    items: Iterable[Document],
+    *,
+    embedding_model: str,
+    splitting_version: str,
+) -> dict[SourceRef, StoredState]:
+    """Compare documents with what is stored, without reading a text or an embedding.
+
+    A document that is not stored is left out.
+    """
+    columns = await asyncio.to_thread(_state_columns, list(items))
+    rows = values_table("new", columns)
+    of_document = select(1).where(chunks.c.document_id == documents.c.id)
+    other_rules = or_(
+        chunks.c.embedding_model.is_distinct_from(embedding_model),
+        chunks.c.splitting_version != splitting_version,
+    )
+    same_chunks = and_(
+        documents.c.title == rows.c.title,
+        func.sha256(func.convert_to(documents.c.text, "UTF8")) == rows.c.text_hash,
+        of_document.exists(),
+        ~of_document.where(other_rules).exists(),
+    )
+    result = await connection.execute(
+        select(
+            documents.c.source,
+            documents.c.instance,
+            documents.c.source_id,
+            documents.c.content_hash,
+            documents.c.chunks_hash,
+            documents.c.updated_at,
+            same_chunks.label("same_chunks"),
+        ).join(rows, _same_ref(rows))
+    )
+    return {
+        _ref_of(row): StoredState(
+            same_chunks=row.same_chunks,
+            version=(row.content_hash, row.chunks_hash, row.updated_at),
+        )
+        for row in result
+    }
+
+
+async def update_details(connection: AsyncConnection, items: Iterable[Document]) -> int:
+    """Save everything except the title and the text, which the chunks are made from.
+
+    Only for documents that `compare_documents` found with the same chunks in this transaction.
+    Returns how many documents changed.
+    """
+    latest = {document.ref: document for document in items}
+    found = [latest[ref] for ref in in_ref_order(latest)]
+    details = await asyncio.to_thread(_detail_columns, found)
+    rows = values_table("new", {**_ref_columns(found), **details})
+    new = {name: rows.c[name] for name in _DETAILS} | {"metadata": cast(rows.c.metadata, JSONB)}
+    result = await connection.execute(
+        update(documents)
+        .where(
+            _same_ref(rows),
+            or_(*(documents.c[name] != rows.c[name] for name in ("content_hash", "updated_at"))),
+        )
+        .values(new)
+    )
+    return result.rowcount
+
+
+def _same_ref(rows: Table) -> ColumnElement[bool]:
+    return and_(*(documents.c[name] == rows.c[name] for name in _REF))
+
+
+def _ref_of(row: Row) -> SourceRef:
+    return SourceRef(source=row.source, instance=row.instance, source_id=row.source_id)
+
+
 async def _store_documents(
     connection: AsyncConnection, items: list[ChunkedDocument]
 ) -> dict[SourceRef, int]:
     """Return the row ids of the documents that were added or changed."""
     found = [item.document for item in items]
-    fields = [fields_to_json(document.metadata) for document in found]
+    details = await asyncio.to_thread(_detail_columns, found)
+    # Writing out 500 embeddings takes a quarter of a second.
+    hashes = await asyncio.to_thread(lambda: [_chunks_hash(item.chunks) for item in items])
     rows = values_table(
         "new",
         {
-            "source": (Text(), [document.ref.source for document in found]),
-            "instance": (Text(), [document.ref.instance for document in found]),
-            "source_id": (Text(), [document.ref.source_id for document in found]),
-            "kind": (Text(), [document.kind for document in found]),
+            **_ref_columns(found),
+            **details,
             "title": (Text(), [document.title for document in found]),
-            "access_label": (Text(), [document.access_label for document in found]),
-            "updated_at": (DateTime(timezone=True), [document.updated_at for document in found]),
             "text": (Text(), [document.text for document in found]),
-            "metadata": (Text(), fields),
-            "content_hash": (
-                LargeBinary(),
-                [_hash(document, text) for document, text in zip(found, fields, strict=True)],
-            ),
-            "chunks_hash": (LargeBinary(), [_chunks_hash(item.chunks) for item in items]),
+            "chunks_hash": (LargeBinary(), hashes),
         },
     )
     source = select(*(cast(c, JSONB) if c.name == "metadata" else c for c in rows.c))
@@ -216,26 +301,49 @@ async def _store_documents(
             documents.c.id, documents.c.source, documents.c.instance, documents.c.source_id
         )
     )
+    return {_ref_of(row): row.id for row in result}
+
+
+def _ref_columns(found: list[Document]) -> dict[str, tuple[TypeEngine, list[object]]]:
+    return {name: (Text(), [getattr(document.ref, name) for document in found]) for name in _REF}
+
+
+def _state_columns(found: list[Document]) -> dict[str, tuple[TypeEngine, list[object]]]:
     return {
-        SourceRef(source=row.source, instance=row.instance, source_id=row.source_id): row.id
-        for row in result
+        **_ref_columns(found),
+        "title": (Text(), [document.title for document in found]),
+        "text_hash": (LargeBinary(), [_text_hash(document.text) for document in found]),
+    }
+
+
+def _detail_columns(found: list[Document]) -> dict[str, tuple[TypeEngine, list[object]]]:
+    return {
+        "kind": (Text(), [document.kind for document in found]),
+        "access_label": (Text(), [document.access_label for document in found]),
+        "updated_at": (DateTime(timezone=True), [document.updated_at for document in found]),
+        "metadata": (Text(), [fields_to_json(document.metadata) for document in found]),
+        "content_hash": (LargeBinary(), [_content_hash(document) for document in found]),
     }
 
 
 async def _add_chunks(connection: AsyncConnection, items: list[tuple[int, Chunk]]) -> None:
+    embeddings = await asyncio.to_thread(lambda: [_embedding_text(chunk) for _, chunk in items])
     rows = values_table(
         "new",
         {
             "document_id": (BigInteger(), [row_id for row_id, _ in items]),
             "passage": (Integer(), [chunk.passage for _, chunk in items]),
+            "section": (Text(), [chunk.section for _, chunk in items]),
             "text": (Text(), [chunk.text for _, chunk in items]),
-            "embedding": (Text(), [_embedding_text(chunk) for _, chunk in items]),
+            "embedding": (Text(), bindparam("embeddings")),
             "embedding_model": (Text(), [chunk.embedding_model for _, chunk in items]),
             "splitting_version": (Text(), [chunk.splitting_version for _, chunk in items]),
         },
     )
     source = select(*(cast(c, Vector) if c.name == "embedding" else c for c in rows.c))
-    await connection.execute(insert(chunks).from_select(list(rows.c.keys()), source))
+    statement = insert(chunks).from_select(list(rows.c.keys()), source)
+    # Given here and not in the statement, which stays in memory for a while: 10 MB for 500 chunks.
+    await connection.execute(statement, {"embeddings": embeddings})
 
 
 async def load_documents(
@@ -274,7 +382,7 @@ def _document_from_row(row: Row) -> ChunkedDocument:
     ]
     return ChunkedDocument(
         document=Document(
-            ref=SourceRef(source=row.source, instance=row.instance, source_id=row.source_id),
+            ref=_ref_of(row),
             kind=row.kind,
             title=row.title,
             access_label=row.access_label,
@@ -318,8 +426,13 @@ def _embedding_from_text(value: str | None) -> tuple[float, ...] | None:
     return None if value is None else tuple(map(float, value.strip("[]").split(",")))
 
 
-def _hash(document: Document, fields: str) -> bytes:
+def _content_hash(document: Document) -> bytes:
+    fields = fields_to_json(document.metadata)
     return fingerprint(document.kind, document.title, document.access_label, document.text, fields)
+
+
+def _text_hash(text: str) -> bytes:
+    return sha256(text.encode()).digest()
 
 
 def _chunks_hash(items: tuple[Chunk, ...]) -> bytes:
@@ -329,6 +442,7 @@ def _chunks_hash(items: tuple[Chunk, ...]) -> bytes:
             for chunk in items
             for part in (
                 str(chunk.passage),
+                chunk.section,
                 chunk.text,
                 _embedding_text(chunk),
                 chunk.embedding_model,

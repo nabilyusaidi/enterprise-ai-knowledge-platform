@@ -8,7 +8,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DataError, OperationalError
 from sqlalchemy.pool import NullPool
 
 from knowledge_platform.storage.database import connection_arguments, database_url, hide_row_values
@@ -28,8 +28,8 @@ LOCK_TIMEOUT_SECONDS = 10
 logger = logging.getLogger(__name__)
 
 
-def migrate(settings: DatabaseSettings) -> None:
-    """Run every migration that is missing, in one transaction. Needs the owner account."""
+def migrate(settings: DatabaseSettings, *, revision: str = "head") -> None:
+    """Run the missing migrations up to `revision`, in one transaction. Needs the owner account."""
     engine = create_engine(
         database_url(settings),
         poolclass=NullPool,
@@ -45,7 +45,7 @@ def migrate(settings: DatabaseSettings) -> None:
     with engine.connect() as connection:
         config.attributes["connection"] = connection
         config.attributes["lock_timeout"] = f"{LOCK_TIMEOUT_SECONDS}s"
-        command.upgrade(config, "head")
+        command.upgrade(config, revision)
 
 
 def main() -> int:
@@ -57,6 +57,13 @@ def main() -> int:
         return 1
     except OperationalError as error:
         logger.error("The migration stopped: %s", error.orig)  # noqa: TRY400
+        return 1
+    except DataError as error:
+        logger.error(  # noqa: TRY400
+            "The migration stopped and changed nothing. A stored value does not fit the new type"
+            " of its column, for example an embedding of another size: %s",
+            error.orig,
+        )
         return 1
     logger.info("The database is up to date.")
     return 0

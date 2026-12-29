@@ -371,6 +371,27 @@ async def retry_job(
     return JobStatus(status)
 
 
+async def give_back_job(connection: AsyncConnection, job: ClaimedJob, *, reason: str) -> None:
+    """Let the job run again at once, as if this attempt never started.
+
+    For a worker that has to stop, not for a failure: the attempt does not count, so nothing else
+    would end a job that fails every time. `reason` follows the rules of `fail_job`.
+    Raises ClaimLostError when the job is not ours.
+    """
+    reason = _ERROR_NAME.validate_python(reason)
+    await _change(
+        connection,
+        job,
+        {
+            "status": JobStatus.WAITING,
+            "attempts": jobs.c.attempts - 1,
+            "claimable_at": _now(),
+            "claim_token": None,
+            "last_error": reason,
+        },
+    )
+
+
 async def remove_ended_jobs(
     connection: AsyncConnection,
     kinds: AbstractSet[str],

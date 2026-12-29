@@ -1,16 +1,18 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from fake_embedder import FakeEmbedder
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from knowledge_platform.core import (
     ConnectorError,
+    Document,
     FetchPage,
     PackSource,
     RawItem,
@@ -18,8 +20,21 @@ from knowledge_platform.core import (
     SourceRef,
     TemporaryConnectorError,
 )
-from knowledge_platform.storage import DatabaseSettings, claim_job, remove_ended_jobs
+from knowledge_platform.embedding import (
+    EmbeddingClient,
+    EmbeddingError,
+    EmbeddingSettings,
+    TemporaryEmbeddingError,
+)
+from knowledge_platform.storage import (
+    DatabaseCheckpointStore,
+    DatabaseSettings,
+    claim_job,
+    create_database_engine,
+    remove_ended_jobs,
+)
 from knowledge_platform.storage.connector_positions import connector_positions
+from knowledge_platform.storage.documents import chunks, documents
 from knowledge_platform.storage.jobs import jobs
 from knowledge_platform.storage.records import records
 from knowledge_platform.worker.__main__ import run
@@ -93,17 +108,41 @@ class Clock:
         return self.now
 
 
-def _worker(engine: AsyncEngine, *sources: Source, clock: Clock, interval: int = 60) -> Worker:
+def _map_document(raw: RawItem) -> Document:
+    return Document(
+        ref=raw.ref,
+        kind="runbook",
+        title=str(raw.payload["title"]),
+        access_label="staff",
+        updated_at=datetime(2026, 12, 27, tzinfo=UTC),
+        text=f"# {raw.payload['title']}\n\nCheck the logs.",
+    )
+
+
+TICKETS = PackSource(source="tickets", item_type=Record, mapping=_map)
+RUNBOOKS = PackSource(source="runbooks", item_type=Document, mapping=_map_document)
+
+
+def _worker(
+    engine: AsyncEngine,
+    *sources: Source,
+    clock: Clock,
+    interval: int = 60,
+    embedder: FakeEmbedder | None = None,
+) -> Worker:
     return Worker(
         engine,
         [
             ReadableSource(
                 connector=source,
-                source=PackSource(source=source.source, item_type=Record, mapping=_map),
+                source=RUNBOOKS
+                if source.source == RUNBOOKS.source
+                else TICKETS.model_copy(update={"source": source.source}),
                 interval_seconds=interval,
             )
             for source in sources
         ],
+        embedder or FakeEmbedder(),
         clock=clock,
         poll_seconds=0.01,
     )
@@ -398,8 +437,7 @@ async def test_a_reread_that_fails_for_good_says_so(
     async with app_engine.begin() as connection:
         await connection.execute(update(jobs).values(attempts=jobs.c.max_attempts - 1))
     worker = _worker(app_engine, source, clock=Clock())
-    # Stopped after its first page, which uses the last try.
-    source.on_fetch = worker.stop
+    source.problem = TemporaryConnectorError("busy")
     await worker.run_next_job()
 
     assert "The reread failed, ask for it again" in caplog.text
@@ -565,7 +603,7 @@ async def test_the_worker_keeps_jobs_as_long_as_it_is_told(
     owner_engine: AsyncEngine, app_engine: AsyncEngine
 ) -> None:
     await _add_jobs_around_the_limits(owner_engine)
-    await _remove_all(Worker(app_engine, [], **KEEP))
+    await _remove_all(Worker(app_engine, [], FakeEmbedder(), **KEEP))
 
     assert await _keys(app_engine) == {"finished 2", "failed 4"}
 
@@ -578,7 +616,7 @@ async def test_the_settings_of_how_long_to_keep_jobs_reach_the_worker(
 ) -> None:
     await _add_jobs_around_the_limits(owner_engine)
     monkeypatch.setattr(Worker, "run", _remove_all)
-    await run(app_settings, (), WorkerSettings(packs=("wazuh",), **KEEP))
+    await run(app_settings, EmbeddingSettings(), (), WorkerSettings(packs=("wazuh",), **KEEP))
 
     assert await _keys(app_engine) == {"finished 2", "failed 4"}
 
@@ -777,3 +815,177 @@ async def test_the_log_of_a_reread_says_whether_it_removes_what_is_missing(
         await _worker(app_engine, source, clock=Clock()).run_next_job()
 
     assert f"remove_missing={remove_missing}" in caplog.text
+
+
+async def _document_titles(engine: AsyncEngine) -> list[str]:
+    async with engine.connect() as connection:
+        return list(
+            await connection.scalars(select(documents.c.title).order_by(documents.c.title))
+        )
+
+
+async def test_records_are_stored_without_the_embedding_server(app_engine: AsyncEngine) -> None:
+    embedder = FakeEmbedder(error=TemporaryEmbeddingError("down"))
+    await _run_all(_worker(app_engine, Source(), clock=Clock(), embedder=embedder))
+
+    assert await _titles(app_engine) == ["a", "b", "c"]
+    assert embedder.document_calls == []
+
+
+async def test_reading_documents_goes_on_by_itself_after_the_embedding_server_was_down(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = Clock()
+    embedder = FakeEmbedder(error=TemporaryEmbeddingError("no answer"))
+    worker = _worker(app_engine, Source(source="runbooks"), clock=clock, embedder=embedder)
+    for _ in range(5):
+        await _run_all(worker)
+        await _make_jobs_due(app_engine)
+        clock.now += 60
+    assert await _document_titles(app_engine) == []
+    async with app_engine.connect() as connection:
+        assert await connection.scalar(select(connector_positions.c.cursor)) is None
+    assert {state[2] for state in await _job_states(app_engine)} == {"TemporaryEmbeddingError"}
+    assert sum("failed job" in message for message in caplog.messages) == 1
+
+    embedder.error = None
+    await _run_all(worker)
+
+    assert await _document_titles(app_engine) == ["a", "b", "c"]
+    without = select(func.count()).select_from(chunks).where(chunks.c.embedding.is_(None))
+    async with app_engine.connect() as connection:
+        assert await connection.scalar(without) == 0
+
+
+async def test_the_worker_starts_without_the_embedding_server_and_closes_its_client(
+    app_engine: AsyncEngine,  # noqa: ARG001 - empties the tables
+    app_settings: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    steps = []
+    close = EmbeddingClient.aclose
+
+    async def note_run(_worker: Worker) -> None:
+        steps.append("run")
+
+    async def note_close(client: EmbeddingClient) -> None:
+        steps.append("close")
+        await close(client)
+
+    monkeypatch.setattr(Worker, "run", note_run)
+    monkeypatch.setattr(EmbeddingClient, "aclose", note_close)
+
+    unreachable = EmbeddingSettings(url="http://127.0.0.1:1")
+    await run(app_settings, unreachable, (), WorkerSettings(packs=("wazuh",)))
+
+    assert steps == ["run", "close"]
+
+
+async def test_an_embedding_fault_that_stays_stops_the_source_and_says_why(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    clock = Clock()
+    runbooks, tickets = Source(source="runbooks"), Source()
+    embedder = FakeEmbedder(error=EmbeddingError("the server runs another\nmodel"))
+    worker = _worker(app_engine, runbooks, tickets, clock=clock, embedder=embedder)
+    await _run_all(worker)
+    clock.now += 60
+    tickets.titles.append("d")
+    await _run_all(worker)
+
+    assert runbooks.calls == 1
+    assert ("failed", 1, "EmbeddingError") in await _job_states(app_engine)
+    assert "stopped until the worker restarts" in caplog.text
+    assert "the server runs another\\nmodel" in caplog.text
+    assert await _document_titles(app_engine) == []
+    assert await _titles(app_engine) == ["a", "b", "c", "d"]
+
+
+async def test_a_stop_while_embedding_costs_no_try_and_the_next_start_goes_on(
+    app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, embedder = Source(source="runbooks", titles=["a", "b"]), FakeEmbedder()
+    worker = _worker(app_engine, source, clock=Clock(), embedder=embedder)
+    embed = embedder.embed_documents
+
+    async def stop_and_embed(texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
+        worker.stop()
+        return await embed(texts)
+
+    monkeypatch.setattr(embedder, "embed_documents", stop_and_embed)
+    await _ask_for_reread(app_engine, source, remove_missing=True)
+    await worker.run_next_job()
+    assert await _document_titles(app_engine) == []
+    assert await _job_states(app_engine) == [("waiting", 0, "WorkerStopping")]
+
+    monkeypatch.setattr(embedder, "embed_documents", embed)
+    await _run_all(_worker(app_engine, source, clock=Clock(), embedder=embedder))
+
+    assert await _document_titles(app_engine) == ["a", "b"]
+    # The first one again, because its page was not stored.
+    assert len(embedder.document_calls) == 3
+
+
+async def test_a_reader_that_waits_too_long_for_another_one_tries_again(
+    app_engine: AsyncEngine, app_settings: DatabaseSettings
+) -> None:
+    impatient = create_database_engine(
+        app_settings.model_copy(update={"statement_timeout_seconds": 1})
+    )
+    worker = _worker(impatient, Source(source="runbooks"), clock=Clock())
+    try:
+        async with app_engine.connect() as other:
+            # Another reader that is still writing a large page.
+            await DatabaseCheckpointStore(other).save("runbooks", "lab", "2", expected=None)
+            await worker.add_due_jobs()
+            await worker.run_next_job()
+            assert await _job_states(app_engine) == [("waiting", 1, "OperationalError")]
+            assert await _document_titles(app_engine) == []
+        await _make_jobs_due(app_engine)
+        await _run_all(worker)
+    finally:
+        await impatient.dispose()
+
+    assert await _document_titles(app_engine) == ["a", "b", "c"]
+    assert await _job_states(app_engine) == [("finished", 2, None)]
+
+
+async def test_the_client_is_closed_when_the_worker_fails(
+    app_settings: DatabaseSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed = []
+    close = EmbeddingClient.aclose
+
+    async def fail(_worker: Worker) -> None:
+        raise RuntimeError("broken")
+
+    async def note_close(client: EmbeddingClient) -> None:
+        closed.append(client)
+        await close(client)
+
+    monkeypatch.setattr(Worker, "run", fail)
+    monkeypatch.setattr(EmbeddingClient, "aclose", note_close)
+
+    with pytest.raises(RuntimeError, match="broken"):
+        await run(app_settings, EmbeddingSettings(), (), WorkerSettings(packs=("wazuh",)))
+
+    assert len(closed) == 1
+
+
+async def test_a_long_outage_of_the_embedding_server_is_one_error_and_one_recovery(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    clock = Clock()
+    embedder = FakeEmbedder(error=TemporaryEmbeddingError("no answer"))
+    worker = _worker(app_engine, Source(source="runbooks"), clock=clock, embedder=embedder)
+    for _ in range(3):
+        await _fail_a_job_for_good(app_engine, worker, clock)
+    embedder.error = None
+    clock.now += 60
+    await _run_all(worker)
+
+    (error,) = _errors(caplog)
+    assert "TemporaryEmbeddingError: 'no answer'" in error
+    (recovery,) = [message for message in caplog.messages if "reading again" in message]
+    assert recovery.endswith(": 3")

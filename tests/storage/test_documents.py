@@ -12,6 +12,7 @@ from wazuh_samples import RUNBOOK_DOCUMENTS
 
 from knowledge_platform.core import Document, SourceRef
 from knowledge_platform.storage import (
+    EMBEDDING_SIZE,
     Chunk,
     ChunkedDocument,
     delete_documents,
@@ -22,6 +23,8 @@ from knowledge_platform.storage import (
 from knowledge_platform.storage.documents import chunks, documents
 
 pytestmark = pytest.mark.anyio
+
+EMBEDDING = (0.1, -2.5, 1e-30) + (0.0,) * (EMBEDDING_SIZE - 3)
 
 ROW_VERSIONS = text(
     """
@@ -89,11 +92,11 @@ async def test_every_runbook_comes_back_unchanged(app_engine: AsyncEngine) -> No
     assert await stored(app_engine, *items) == items
 
 
-async def test_a_chunk_can_hold_an_embedding_of_any_size(app_engine: AsyncEngine) -> None:
+async def test_a_chunk_comes_back_with_its_section_and_embedding(app_engine: AsyncEngine) -> None:
     item = make_document(
         parts=(
-            make_chunk(0, embedding=(0.1, -2.5, 1e-30), embedding_model="model-a"),
-            make_chunk(1, embedding=(1.0,) * 1024, embedding_model="model-b"),
+            make_chunk(0, section="A > B", embedding=EMBEDDING, embedding_model="model-a"),
+            make_chunk(1, embedding=EMBEDDING, embedding_model="model-b"),
             make_chunk(2),
         )
     )
@@ -103,8 +106,25 @@ async def test_a_chunk_can_hold_an_embedding_of_any_size(app_engine: AsyncEngine
     assert await stored(app_engine, item) == [item]
 
 
+async def test_the_statement_does_not_hold_the_embeddings(app_engine: AsyncEngine) -> None:
+    held = []
+
+    def note(_connection: object, statement: Any, *_: object) -> None:  # noqa: ANN401
+        if getattr(statement, "table", None) is chunks and statement.is_insert:
+            held.append(statement.compile(dialect=app_engine.dialect).params["embeddings"])
+
+    event.listen(app_engine.sync_engine, "before_execute", note)
+    await store(
+        app_engine,
+        make_document(parts=(make_chunk(embedding=EMBEDDING, embedding_model="model-a"),)),
+    )
+
+    # SQLAlchemy keeps statements for a while, and a page can have 50,000 embeddings.
+    assert held == [None]
+
+
 async def test_storing_the_same_document_again_writes_nothing(app_engine: AsyncEngine) -> None:
-    item = make_document(parts=(make_chunk(embedding=(0.1, 0.2), embedding_model="model-a"),))
+    item = make_document(parts=(make_chunk(embedding=EMBEDDING, embedding_model="model-a"),))
     await store(app_engine, item)
     before = await row_versions(app_engine)
 
@@ -127,10 +147,11 @@ async def test_storing_the_same_document_again_writes_nothing(app_engine: AsyncE
         make_document(parts=(make_chunk(0), make_chunk(1, text="other"))),
         make_document(parts=(make_chunk(0), make_chunk(1, splitting_version="2"))),
         make_document(
-            parts=(make_chunk(0), make_chunk(1, embedding=(1.0,), embedding_model="model-a"))
+            parts=(make_chunk(0), make_chunk(1, embedding=EMBEDDING, embedding_model="model-a"))
         ),
+        make_document(parts=(make_chunk(0), make_chunk(1, section="Check"))),
     ],
-    ids=range(10),
+    ids=range(11),
 )
 async def test_a_changed_document_replaces_the_old_one_with_its_chunks(
     app_engine: AsyncEngine, changed: ChunkedDocument
@@ -310,6 +331,19 @@ async def test_a_failure_between_the_steps_keeps_the_old_document(
     assert await stored(app_engine, old) == [old]
 
 
+async def test_the_database_refuses_an_embedding_of_another_size(app_engine: AsyncEngine) -> None:
+    await store(app_engine, make_document())
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(DBAPIError, match="SQLSTATE 22000"):
+            await connection.execute(
+                text(
+                    "INSERT INTO chunks (document_id, passage, text, embedding, embedding_model,"
+                    " splitting_version) SELECT id, 9, 'x', '[1,2]', 'm', '1' FROM documents"
+                )
+            )
+
+
 async def test_a_chunk_needs_its_document(app_engine: AsyncEngine) -> None:
     async with app_engine.connect() as connection:
         with pytest.raises(IntegrityError):
@@ -321,16 +355,22 @@ async def test_a_chunk_needs_its_document(app_engine: AsyncEngine) -> None:
 @pytest.mark.parametrize(
     "changes",
     [
-        {"embedding": (1.0,)},
+        {"embedding": EMBEDDING},
         {"embedding_model": "model-a"},
         {"embedding": (), "embedding_model": "model-a"},
-        {"embedding": (float("nan"),), "embedding_model": "model-a"},
-        {"embedding": (1e300,), "embedding_model": "model-a"},
+        {"embedding": EMBEDDING[1:], "embedding_model": "model-a"},
+        {"embedding": (*EMBEDDING, 0.0), "embedding_model": "model-a"},
+        {"embedding": (float("nan"), *EMBEDDING[1:]), "embedding_model": "model-a"},
+        {"embedding": (1e300, *EMBEDDING[1:]), "embedding_model": "model-a"},
+        {"section": " "},
         {"passage": -1},
         {"text": " "},
         {"splitting_version": ""},
     ],
-    ids=str,
+    ids=(
+        *("no model", "no embedding", "empty", "too short", "too long", "nan", "too large"),
+        *("blank section", "negative passage", "blank text", "no splitting version"),
+    ),
 )
 def test_refuses_a_chunk_that_cannot_be_right(changes: dict[str, object]) -> None:
     with pytest.raises(ValidationError):

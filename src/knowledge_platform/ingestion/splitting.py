@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import islice
 
 MAX_PASSAGE_LENGTH = 1500  # characters, with the overlap
 _OVERLAP = 200
@@ -57,16 +58,17 @@ class _Fence:
     column: int
 
 
-def split_text(text: str) -> tuple[Passage, ...]:
+def split_text(text: str, *, limit: int | None = None) -> tuple[Passage, ...]:
     """Split Markdown or plain text at its headings, and long sections at their paragraphs.
 
     Only blank space between passages is left out. No passage is longer than MAX_PASSAGE_LENGTH.
     Passages of one section overlap when the section had to be cut. Blank text has no passages.
+    With `limit` it stops after that many passages, so a huge text costs no more than needed.
     """
     parts = ((section.name, part) for section in _sections(text) for part in _cut_section(section))
     return tuple(
         Passage(number=number, section=name, text=part)
-        for number, (name, part) in enumerate(parts)
+        for number, (name, part) in enumerate(islice(parts, limit))
     )
 
 
@@ -149,13 +151,26 @@ def _width(text: str) -> int:
 
 def _heading_name(text: str) -> str:
     """Return the heading for use in a section name, or "" when nothing readable is in it."""
-    name = _one_line("".join(filter(_is_readable, _one_line(text))))
+    name = _readable_line(text)
     without_marks = name.rstrip("#")
     # Closing marks need a space before them: "Do ##" is "Do", but "C#" stays "C#".
     if not without_marks or without_marks[-1].isspace():
         name = without_marks.rstrip()
+    return _as_level(name)
+
+
+def clean_title(title: str) -> str:
+    """Return the title in the form that a heading has in a section name."""
+    return _as_level(_readable_line(title))
+
+
+def _as_level(name: str) -> str:
     # A ">" in a heading would look like a step between two levels.
     return name.replace(">", "\u203a")[:_MAX_SECTION_NAME].rstrip()
+
+
+def _readable_line(text: str) -> str:
+    return _one_line("".join(filter(_is_readable, _one_line(text))))
 
 
 def _one_line(text: str) -> str:

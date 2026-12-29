@@ -6,6 +6,12 @@ import os
 import signal
 import sys
 
+from knowledge_platform.embedding import (
+    EmbeddingClient,
+    EmbeddingSettings,
+    EmbeddingSettingsError,
+    load_embedding_settings,
+)
 from knowledge_platform.storage import (
     DatabaseAccount,
     DatabaseSettings,
@@ -25,23 +31,29 @@ logger = logging.getLogger(__name__)
 
 
 async def run(
-    database: DatabaseSettings, sources: tuple[ReadableSource, ...], settings: WorkerSettings
+    database: DatabaseSettings,
+    embeddings: EmbeddingSettings,
+    sources: tuple[ReadableSource, ...],
+    settings: WorkerSettings,
 ) -> None:
     engine = create_database_engine(database)
     try:
-        worker = Worker(
-            engine,
-            sources,
-            concurrency=settings.concurrency,
-            keep_finished_days=settings.keep_finished_days,
-            keep_failed_days=settings.keep_failed_days,
-        )
-        loop = asyncio.get_running_loop()
-        for signal_number in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(signal_number, worker.stop)
-        logger.info("The worker started with %s sources", len(sources))
-        await worker.run()
-        logger.info("The worker stopped")
+        # It connects at the first document, so the worker starts without the embedding server.
+        async with EmbeddingClient(embeddings) as embedder:
+            worker = Worker(
+                engine,
+                sources,
+                embedder,
+                concurrency=settings.concurrency,
+                keep_finished_days=settings.keep_finished_days,
+                keep_failed_days=settings.keep_failed_days,
+            )
+            loop = asyncio.get_running_loop()
+            for signal_number in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(signal_number, worker.stop)
+            logger.info("The worker started with %s sources", len(sources))
+            await worker.run()
+            logger.info("The worker stopped")
     finally:
         await engine.dispose()
 
@@ -52,14 +64,15 @@ def main() -> int:
         settings = load_worker_settings(os.environ)
         sources = load_sources(os.environ)
         database = load_database_settings(os.environ, DatabaseAccount.APP)
+        embeddings = load_embedding_settings(os.environ)
         # Every reader and the loop that adds jobs may each need a connection. Removing old jobs is
         # rare and short, so it may wait for one.
         if database.pool_size <= settings.concurrency:
             raise WorkerSettingsError("WORKER_CONCURRENCY must be less than DATABASE_POOL_SIZE")
-    except (DatabaseSettingsError, WorkerSettingsError) as error:
+    except (DatabaseSettingsError, EmbeddingSettingsError, WorkerSettingsError) as error:
         logger.error("%s", error)  # noqa: TRY400 - the message says all
         return 1
-    asyncio.run(run(database, sources, settings))
+    asyncio.run(run(database, embeddings, sources, settings))
     return 0
 
 
