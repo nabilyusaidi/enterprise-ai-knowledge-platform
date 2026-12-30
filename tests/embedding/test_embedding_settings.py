@@ -76,7 +76,7 @@ def test_accepts_the_address_of_a_server(value: str, expected: str) -> None:
         ("EMBEDDINGS_BATCH_SIZE", "33"),
         ("EMBEDDINGS_BATCH_SIZE", "1_0"),
         ("EMBEDDINGS_TIMEOUT_SECONDS", "0"),
-        ("EMBEDDINGS_TIMEOUT_SECONDS", "301"),
+        ("EMBEDDINGS_TIMEOUT_SECONDS", "121"),
         ("EMBEDDINGS_TIMEOUT_SECONDS", "1e1"),
     ],
 )

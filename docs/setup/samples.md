@@ -5,7 +5,7 @@ This guide runs the worker from the Docker image and stores the saved [Wazuh sam
 ## Before you start
 
 - [Set up the database](database.md), without the step that creates the tables.
-- For the runbooks, an NVIDIA GPU and about 4 GB of free memory, see [Run the embedding server](embeddings.md). Without them the alerts and assets are still stored.
+- For the runbooks, an NVIDIA GPU and about 4 GB of free memory, see [Run the embedding server](embeddings.md). Without them everything is still stored, but the runbooks get no embeddings.
 
 ## Run
 
@@ -41,7 +41,7 @@ docker compose exec database psql --host=127.0.0.1 --username=knowledge_app --db
 
 The answer is 110, 7, 8, 32 and 32.
 
-`docker compose restart worker` compares every file with what was read before. Nothing is stored twice, and the numbers stay the same. Without the embedding server, `runbooks` stays 0 until you start it. The worker then stores them by itself.
+`docker compose restart worker` compares every file with what was read before. Nothing is stored twice, and the numbers stay the same. Without the embedding server the last number is 0 until you start it. The worker then adds the embeddings by itself, within about a minute.
 
 ## Good to know
 

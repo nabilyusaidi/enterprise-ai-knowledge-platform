@@ -22,10 +22,6 @@ class MappedPage(ReadOnlyModel):
     cursor: str | None
 
 
-class ReadStoppedError(Exception):
-    """The store was asked to stop before the page was complete. Nothing of it is stored."""
-
-
 @dataclass(frozen=True)
 class StoredPage:
     """What storing a page did: how many rows changed, and which items could not be used."""
@@ -41,9 +37,7 @@ class PageStore(Protocol):
         """Store the page and its position together. When this raises, nothing is stored.
 
         An item that can never be stored is refused, and the rest of the page is kept.
-        Raises PositionMovedError when the saved position is not `expected`, or when another
-        reader changed an item of the page meanwhile. Raises ReadStoppedError when the reader has
-        to stop.
+        Raises PositionMovedError when the saved position is not `expected`.
         """
         ...
 

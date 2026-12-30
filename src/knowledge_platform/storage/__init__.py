@@ -11,7 +11,11 @@ from knowledge_platform.storage.action_cases import (
     save_action_case,
 )
 from knowledge_platform.storage.connector_positions import DatabaseCheckpointStore
-from knowledge_platform.storage.database import create_database_engine, describe_database_error
+from knowledge_platform.storage.database import (
+    create_database_engine,
+    describe_database_error,
+    is_database_outage,
+)
 from knowledge_platform.storage.documents import (
     EMBEDDING_SIZE,
     Chunk,
@@ -21,6 +25,7 @@ from knowledge_platform.storage.documents import (
     delete_documents,
     delete_missing_documents,
     load_documents,
+    lock_documents,
     store_documents,
     update_details,
 )
@@ -41,6 +46,20 @@ from knowledge_platform.storage.jobs import (
     has_open_job,
     remove_ended_jobs,
     retry_job,
+)
+from knowledge_platform.storage.missing_embeddings import (
+    FailedDocument,
+    MissingCounts,
+    WaitingChunk,
+    WaitingDocument,
+    claim_waiting_document,
+    count_missing_embeddings,
+    list_failed_documents,
+    note_embedding_failure,
+    release_waiting_document,
+    remove_embeddings,
+    retry_failed_embeddings,
+    save_embeddings,
 )
 from knowledge_platform.storage.record_search import count_records, search_records
 from knowledge_platform.storage.records import (
@@ -70,16 +89,22 @@ __all__ = [
     "DatabaseCheckpointStore",
     "DatabaseSettings",
     "DatabaseSettingsError",
+    "FailedDocument",
     "FailedJob",
     "JobStatus",
+    "MissingCounts",
     "NewJob",
     "OutdatedActionCaseError",
     "StoredActionCaseError",
     "StoredState",
+    "WaitingChunk",
+    "WaitingDocument",
     "add_action_case",
     "add_job",
     "claim_job",
+    "claim_waiting_document",
     "compare_documents",
+    "count_missing_embeddings",
     "count_records",
     "create_database_engine",
     "delete_documents",
@@ -93,15 +118,23 @@ __all__ = [
     "finish_job",
     "give_back_job",
     "has_open_job",
+    "is_database_outage",
+    "list_failed_documents",
     "load_action_case",
     "load_approval_queue",
     "load_database_settings",
     "load_documents",
     "load_records",
+    "lock_documents",
     "metadata",
+    "note_embedding_failure",
+    "release_waiting_document",
+    "remove_embeddings",
     "remove_ended_jobs",
+    "retry_failed_embeddings",
     "retry_job",
     "save_action_case",
+    "save_embeddings",
     "search_records",
     "store_documents",
     "store_records",

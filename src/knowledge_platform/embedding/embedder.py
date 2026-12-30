@@ -37,6 +37,11 @@ class Embedder(Protocol):
         """How many texts go into one request to the server."""
         ...
 
+    @property
+    def timeout_seconds(self) -> int:
+        """After how long the embedder ends one request by itself."""
+        ...
+
     async def embed_documents(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """One embedding for each text, in the same order. When one text fails, the call fails."""
         ...

@@ -8,7 +8,7 @@ import json
 import math
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated
@@ -25,7 +25,6 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Column,
-    ColumnElement,
     DateTime,
     Identity,
     Index,
@@ -45,6 +44,7 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from knowledge_platform.core import JsonObject, ReadOnlyModel, RequiredText
+from knowledge_platform.storage.content import ERROR_PATTERN, database_time
 from knowledge_platform.storage.schema import metadata
 
 # The error of a job whose workers all stopped before they reported anything.
@@ -59,7 +59,6 @@ MAX_ATTEMPTS = 20
 MAX_PAYLOAD_BYTES = 8192
 
 _TIME = DateTime(timezone=True)
-_ERROR_PATTERN = "^[A-Za-z][A-Za-z0-9_.]{0,99}$"
 # Written out in the queries too, because an index is used only for the condition it was made with.
 _OPEN = "status IN ('waiting', 'running')"
 _USED_UP = "status = 'running' AND attempts >= max_attempts"
@@ -89,7 +88,7 @@ jobs = Table(
     CheckConstraint("attempts BETWEEN 0 AND max_attempts", name="attempts"),
     CheckConstraint("(status = 'running') = (claim_token IS NOT NULL)", name="claim"),
     CheckConstraint("(status IN ('finished', 'failed')) = (ended_at IS NOT NULL)", name="end"),
-    CheckConstraint(f"last_error ~ '{_ERROR_PATTERN}'", name="last_error"),
+    CheckConstraint(f"last_error ~ '{ERROR_PATTERN}'", name="last_error"),
 )
 Index(
     None,
@@ -163,7 +162,7 @@ def _check_payload(payload: Mapping[str, object]) -> Mapping[str, object]:
 
 type ClaimTime = Annotated[timedelta, Field(gt=timedelta(0), le=MAX_WAIT)]
 # A name such as "TemporaryConnectorError". It has no spaces, so source text does not fit in it.
-type ErrorName = Annotated[str, StringConstraints(pattern=_ERROR_PATTERN)]
+type ErrorName = Annotated[str, StringConstraints(pattern=ERROR_PATTERN)]
 
 _CLAIM_TIME = TypeAdapter[timedelta](ClaimTime)
 _ERROR_NAME = TypeAdapter[str](ErrorName, config=ConfigDict(hide_input_in_errors=True))
@@ -255,7 +254,9 @@ async def fail_used_up_jobs(
         raise ValueError("kinds must name at least one kind of job")
     used_up = (
         select(jobs.c.id)
-        .where(text(_USED_UP), jobs.c.claimable_at <= _now(), jobs.c.kind.in_(sorted(kinds)))
+        .where(
+            text(_USED_UP), jobs.c.claimable_at <= database_time(), jobs.c.kind.in_(sorted(kinds))
+        )
         .with_for_update(skip_locked=True)
     )
     statement = (
@@ -279,7 +280,7 @@ async def claim_job(
     if not kinds:
         raise ValueError("kinds must name at least one kind of job")
     claim_time = _CLAIM_TIME.validate_python(claim_time)
-    due = (jobs.c.claimable_at <= _now(), jobs.c.kind.in_(sorted(kinds)))
+    due = (jobs.c.claimable_at <= database_time(), jobs.c.kind.in_(sorted(kinds)))
     # SKIP LOCKED passes over a job that another worker is claiming at this moment.
     next_job = (
         select(jobs.c.id)
@@ -295,7 +296,7 @@ async def claim_job(
         .values(
             status=JobStatus.RUNNING,
             attempts=jobs.c.attempts + 1,
-            claimable_at=_now() + claim_time,
+            claimable_at=database_time() + claim_time,
             claim_token=func.gen_random_uuid(),
         )
         .returning(jobs)
@@ -318,7 +319,7 @@ async def extend_claim(
 ) -> None:
     """Keep the job for `claim_time` from now. Raises ClaimLostError when it is not ours."""
     claim_time = _CLAIM_TIME.validate_python(claim_time)
-    await _change(connection, job, {"claimable_at": _now() + claim_time})
+    await _change(connection, job, {"claimable_at": database_time() + claim_time})
 
 
 async def finish_job(connection: AsyncConnection, job: ClaimedJob) -> None:
@@ -362,10 +363,10 @@ async def retry_job(
         job,
         {
             "status": case((is_last, JobStatus.FAILED), else_=JobStatus.WAITING),
-            "claimable_at": _now() + delay,
+            "claimable_at": database_time() + delay,
             "claim_token": None,
             "last_error": error,
-            "ended_at": case((is_last, _now())),
+            "ended_at": case((is_last, database_time())),
         },
     )
     return JobStatus(status)
@@ -385,7 +386,7 @@ async def give_back_job(connection: AsyncConnection, job: ClaimedJob, *, reason:
         {
             "status": JobStatus.WAITING,
             "attempts": jobs.c.attempts - 1,
-            "claimable_at": _now(),
+            "claimable_at": database_time(),
             "claim_token": None,
             "last_error": reason,
         },
@@ -415,7 +416,7 @@ async def remove_ended_jobs(
         select(jobs.c.id)
         .where(
             jobs.c.status == status,
-            jobs.c.ended_at < _now() - older_than,
+            jobs.c.ended_at < database_time() - older_than,
             jobs.c.kind.in_(sorted(kinds)),
         )
         .order_by(jobs.c.ended_at)
@@ -427,14 +428,13 @@ async def remove_ended_jobs(
     return result.rowcount
 
 
-def _now() -> ColumnElement[datetime]:
-    # The database's clock, because the clocks of two workers can differ. Unlike now(), it does
-    # not stand still during a transaction, and unlike clock_timestamp() it can use the index.
-    return func.statement_timestamp(type_=_TIME)
-
-
 def _ended(status: JobStatus, error: str | None) -> dict[str, object]:
-    return {"status": status, "claim_token": None, "last_error": error, "ended_at": _now()}
+    return {
+        "status": status,
+        "claim_token": None,
+        "last_error": error,
+        "ended_at": database_time(),
+    }
 
 
 async def _change(

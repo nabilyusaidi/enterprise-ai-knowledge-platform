@@ -10,7 +10,6 @@ from array import array
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import datetime
 from hashlib import sha256
 from itertools import pairwise
 from typing import Annotated, Self
@@ -19,12 +18,14 @@ from pgvector.sqlalchemy import Vector
 from pydantic import AfterValidator, Field, Strict, model_validator
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     ColumnElement,
     DateTime,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     LargeBinary,
     Row,
@@ -33,9 +34,12 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     bindparam,
+    case,
     cast,
     delete,
     func,
+    literal,
+    null,
     or_,
     select,
     true,
@@ -48,7 +52,9 @@ from sqlalchemy.types import TypeEngine
 from knowledge_platform.core import Document, ReadOnlyModel, RequiredText, SourceRef
 from knowledge_platform.storage.content import (
     ACCESS_LABEL_FORM,
+    ERROR_PATTERN,
     REF_LENGTHS,
+    database_time,
     fields_to_json,
     fingerprint,
     has_row_id,
@@ -79,11 +85,26 @@ documents = Table(
     Column("metadata", JSONB, nullable=False),
     # Leaves out updated_at: a fresh copy of a file gets a new date with the same content.
     Column("content_hash", LargeBinary, nullable=False),
+    # Of the chunks as they were stored. An embedding that is added later does not change it.
     Column("chunks_hash", LargeBinary, nullable=False),
+    # When a worker may make the missing embeddings. None when nothing is missing, or when they
+    # failed for good: then `embedding_error` says why.
+    Column("embedding_due_at", DateTime(timezone=True)),
+    Column("embedding_tries", Integer, nullable=False, server_default="0"),
+    Column("embedding_error", Text),
     UniqueConstraint("source", "instance", "source_id"),
     CheckConstraint(REF_LENGTHS, name="ref_lengths"),
     CheckConstraint(ACCESS_LABEL_FORM, name="access_label"),
     CheckConstraint("jsonb_typeof(metadata) = 'object'", name="metadata"),
+    CheckConstraint("embedding_tries >= 0", name="embedding_tries"),
+    CheckConstraint(f"embedding_error ~ '{ERROR_PATTERN}'", name="embedding_error"),
+    CheckConstraint("(embedding_tries = 0) = (embedding_error IS NULL)", name="embedding_failure"),
+)
+Index(
+    None,
+    documents.c.embedding_due_at,
+    documents.c.id,
+    postgresql_where=documents.c.embedding_due_at.is_not(None),
 )
 # A chunk has no access label of its own: it always has the label of its document.
 chunks = Table(
@@ -102,7 +123,8 @@ chunks = Table(
 
 _REF = ("source", "instance", "source_id")
 _DETAILS = ("kind", "access_label", "updated_at", "metadata", "content_hash")
-_CHANGEABLE = (*_DETAILS, "title", "text", "chunks_hash")
+_EMBEDDING_STATE = ("embedding_due_at", "embedding_tries", "embedding_error")
+_CHANGEABLE = (*_DETAILS, "title", "text", "chunks_hash", *_EMBEDDING_STATE)
 
 
 def _to_stored_precision(values: tuple[float, ...]) -> tuple[float, ...]:
@@ -160,12 +182,12 @@ class StoredState:
     """How a stored document compares with a new version of it.
 
     `same_chunks` means that the new version would get the chunks that are stored: the title, the
-    text, the embedding model and the splitting rules are the same. `version` changes with every
-    change of the stored document.
+    text and the splitting rules are the same. `other_model` means that a stored embedding was made
+    by another model. Missing embeddings change neither of them.
     """
 
     same_chunks: bool
-    version: tuple[bytes, bytes, datetime]
+    other_model: bool
 
 
 async def store_documents(connection: AsyncConnection, items: Iterable[ChunkedDocument]) -> int:
@@ -173,7 +195,8 @@ async def store_documents(connection: AsyncConnection, items: Iterable[ChunkedDo
 
     Returns how many documents were written. A document that is already stored with the same
     content, date and chunks is not written again. When a document is in `items` more than once,
-    the last one counts.
+    the last one counts. A document with a chunk that has no embedding waits for its embeddings
+    from now on.
     """
     latest = {item.document.ref: item for item in items}
     if not latest:
@@ -201,15 +224,15 @@ async def compare_documents(
 ) -> dict[SourceRef, StoredState]:
     """Compare documents with what is stored, without reading a text or an embedding.
 
-    A document that is not stored is left out.
+    A document that is not stored is left out. Lock the documents first, or the answer can be
+    outdated before it is used.
     """
     columns = await asyncio.to_thread(_state_columns, list(items))
     rows = values_table("new", columns)
     of_document = select(1).where(chunks.c.document_id == documents.c.id)
-    other_rules = or_(
-        chunks.c.embedding_model.is_distinct_from(embedding_model),
-        chunks.c.splitting_version != splitting_version,
-    )
+    other_rules = chunks.c.splitting_version != splitting_version
+    # False for a chunk without an embedding, because its model is NULL.
+    other_model = chunks.c.embedding_model != embedding_model
     same_chunks = and_(
         documents.c.title == rows.c.title,
         func.sha256(func.convert_to(documents.c.text, "UTF8")) == rows.c.text_hash,
@@ -221,26 +244,26 @@ async def compare_documents(
             documents.c.source,
             documents.c.instance,
             documents.c.source_id,
-            documents.c.content_hash,
-            documents.c.chunks_hash,
-            documents.c.updated_at,
             same_chunks.label("same_chunks"),
+            of_document.where(other_model).exists().label("other_model"),
         ).join(rows, _same_ref(rows))
     )
     return {
-        _ref_of(row): StoredState(
-            same_chunks=row.same_chunks,
-            version=(row.content_hash, row.chunks_hash, row.updated_at),
-        )
+        ref_of(row): StoredState(same_chunks=row.same_chunks, other_model=row.other_model)
         for row in result
     }
 
 
-async def update_details(connection: AsyncConnection, items: Iterable[Document]) -> int:
+async def lock_documents(connection: AsyncConnection, refs: Iterable[SourceRef]) -> None:
+    """Hold the stored documents with these refs until the transaction ends."""
+    await lock_rows(connection, documents, refs)
+
+
+async def update_details(connection: AsyncConnection, items: Iterable[Document]) -> set[SourceRef]:
     """Save everything except the title and the text, which the chunks are made from.
 
     Only for documents that `compare_documents` found with the same chunks in this transaction.
-    Returns how many documents changed.
+    Returns the documents that changed.
     """
     latest = {document.ref: document for document in items}
     found = [latest[ref] for ref in in_ref_order(latest)]
@@ -254,15 +277,16 @@ async def update_details(connection: AsyncConnection, items: Iterable[Document])
             or_(*(documents.c[name] != rows.c[name] for name in ("content_hash", "updated_at"))),
         )
         .values(new)
+        .returning(documents.c.source, documents.c.instance, documents.c.source_id)
     )
-    return result.rowcount
+    return set(map(ref_of, result))
 
 
 def _same_ref(rows: Table) -> ColumnElement[bool]:
     return and_(*(documents.c[name] == rows.c[name] for name in _REF))
 
 
-def _ref_of(row: Row) -> SourceRef:
+def ref_of(row: Row) -> SourceRef:
     return SourceRef(source=row.source, instance=row.instance, source_id=row.source_id)
 
 
@@ -272,7 +296,7 @@ async def _store_documents(
     """Return the row ids of the documents that were added or changed."""
     found = [item.document for item in items]
     details = await asyncio.to_thread(_detail_columns, found)
-    # Writing out 500 embeddings takes a quarter of a second.
+    # Outside the event loop, because a page can hold some megabytes of text.
     hashes = await asyncio.to_thread(lambda: [_chunks_hash(item.chunks) for item in items])
     rows = values_table(
         "new",
@@ -282,10 +306,19 @@ async def _store_documents(
             "title": (Text(), [document.title for document in found]),
             "text": (Text(), [document.text for document in found]),
             "chunks_hash": (LargeBinary(), hashes),
+            "waits": (
+                Boolean(),
+                [any(chunk.embedding is None for chunk in item.chunks) for item in items],
+            ),
         },
     )
-    source = select(*(cast(c, JSONB) if c.name == "metadata" else c for c in rows.c))
-    statement = insert(documents).from_select(list(rows.c.keys()), source)
+    values = {name: column for name, column in rows.c.items() if name != "waits"} | {
+        "metadata": cast(rows.c.metadata, JSONB),
+        "embedding_due_at": case((rows.c.waits, database_time())),
+        "embedding_tries": literal(0),
+        "embedding_error": null(),
+    }
+    statement = insert(documents).from_select(list(values), select(*values.values()))
     new = statement.excluded
     result = await connection.execute(
         statement.on_conflict_do_update(
@@ -301,7 +334,7 @@ async def _store_documents(
             documents.c.id, documents.c.source, documents.c.instance, documents.c.source_id
         )
     )
-    return {_ref_of(row): row.id for row in result}
+    return {ref_of(row): row.id for row in result}
 
 
 def _ref_columns(found: list[Document]) -> dict[str, tuple[TypeEngine, list[object]]]:
@@ -382,7 +415,7 @@ def _document_from_row(row: Row) -> ChunkedDocument:
     ]
     return ChunkedDocument(
         document=Document(
-            ref=_ref_of(row),
+            ref=ref_of(row),
             kind=row.kind,
             title=row.title,
             access_label=row.access_label,
@@ -419,7 +452,12 @@ async def delete_missing_documents(
 def _embedding_text(chunk: Chunk) -> str | None:
     if chunk.embedding is None:
         return None
-    return "[" + ",".join(map(repr, chunk.embedding)) + "]"
+    return embedding_to_text(chunk.embedding)
+
+
+def embedding_to_text(values: Iterable[float]) -> str:
+    """Write an embedding in the form that PostgreSQL casts to a vector."""
+    return "[" + ",".join(map(repr, values)) + "]"
 
 
 def _embedding_from_text(value: str | None) -> tuple[float, ...] | None:

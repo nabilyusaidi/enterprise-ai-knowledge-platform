@@ -62,8 +62,41 @@ def test_a_document_without_embeddings_survives_the_migration(
 
     with engine.connect() as connection:
         rows = connection.execute(text("SELECT text, section, embedding FROM chunks")).all()
+        waits = connection.scalar(text("SELECT embedding_due_at <= now() FROM documents"))
     engine.dispose()
     assert rows == [("whole", None, None)]
+    assert waits
+
+
+def test_a_document_with_its_embeddings_does_not_wait_after_the_migration(
+    empty_database: DatabaseSettings,
+) -> None:
+    migrate(empty_database, revision="0008")
+    engine = create_engine(database_url(empty_database))
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO documents (source, instance, source_id, kind, title, access_label,"
+                " updated_at, text, metadata, content_hash, chunks_hash) VALUES ('runbooks',"
+                " 'samples', 'a.md', 'runbook', 'A', 'soc', now(), 'x', '{}', '', '')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO chunks (document_id, passage, text, embedding, embedding_model,"
+                " splitting_version) SELECT id, 0, 'x', array_fill(1, ARRAY[1024])::vector, 'm',"
+                " '1' FROM documents"
+            )
+        )
+
+    migrate(empty_database)
+
+    with engine.connect() as connection:
+        state = connection.execute(
+            text("SELECT embedding_due_at, embedding_tries, embedding_error FROM documents")
+        ).one()
+    engine.dispose()
+    assert tuple(state) == (None, 0, None)
 
 
 def test_the_command_explains_an_embedding_of_another_size(

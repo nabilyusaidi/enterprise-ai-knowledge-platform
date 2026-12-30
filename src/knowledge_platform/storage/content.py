@@ -1,8 +1,9 @@
-"""Helpers shared by the modules that store items: JSON, fingerprints and bulk statements."""
+"""Helpers shared by the storage modules: JSON, fingerprints, bulk statements, time and errors."""
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 
@@ -11,6 +12,7 @@ from sqlalchemy import (
     BigInteger,
     BindParameter,
     ColumnElement,
+    DateTime,
     Table,
     Text,
     and_,
@@ -30,6 +32,18 @@ ACCESS_LABEL_FORM = "access_label ~ '^[a-z][a-z0-9_-]{0,62}$'"
 REF_LENGTHS = (
     "char_length(source) <= 63 AND char_length(instance) <= 63 AND char_length(source_id) <= 512"
 )
+
+# The name of an error, such as "TemporaryConnectorError". Source text does not fit in it.
+ERROR_PATTERN = "^[A-Za-z][A-Za-z0-9_.]{0,99}$"
+
+
+def database_time() -> ColumnElement[datetime]:
+    """The database's clock, because the clocks of two workers can differ.
+
+    Unlike now(), it does not stand still during a transaction, and unlike clock_timestamp() it
+    can use an index.
+    """
+    return func.statement_timestamp(type_=DateTime(timezone=True))
 
 
 def fields_to_json(fields: Mapping[str, FieldValue]) -> str:

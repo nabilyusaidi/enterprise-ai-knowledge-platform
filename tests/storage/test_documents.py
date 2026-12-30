@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -15,8 +15,10 @@ from knowledge_platform.storage import (
     EMBEDDING_SIZE,
     Chunk,
     ChunkedDocument,
+    claim_waiting_document,
     delete_documents,
     delete_missing_documents,
+    list_failed_documents,
     load_documents,
     store_documents,
 )
@@ -260,13 +262,23 @@ async def test_the_app_account_has_only_the_rights_it_needs(owner_engine: AsyncE
         "metadata",
         "content_hash",
         "chunks_hash",
+        "embedding_due_at",
+        "embedding_tries",
+        "embedding_error",
     )
 
     async with owner_engine.connect() as connection:
         assert await app_rights(connection, "documents") == {"SELECT", "INSERT", "DELETE"} | {
             f"UPDATE ({name})" for name in changeable
         }
-        assert await app_rights(connection, "chunks") == {"SELECT", "INSERT", "DELETE"}
+        assert await app_rights(connection, "chunks") == {
+            "SELECT",
+            "INSERT",
+            "DELETE",
+            # The text of a chunk never changes.
+            "UPDATE (embedding)",
+            "UPDATE (embedding_model)",
+        }
 
 
 async def test_the_text_of_a_document_is_read_once(app_engine: AsyncEngine) -> None:
@@ -397,3 +409,40 @@ async def test_deletes_the_documents_that_are_missing_from_the_list(
     assert await stored(app_engine, kept, gone, other) == [kept, None, other]
     # Two passages for each document that is left.
     assert len(await row_versions(app_engine)) == 2 * (1 + 2)
+
+
+@pytest.mark.parametrize("state", [(1, None), (0, "TextTooLongError")])
+async def test_a_failure_has_both_a_try_and_an_error(
+    app_engine: AsyncEngine, state: tuple[int, str | None]
+) -> None:
+    await store(app_engine, make_document())
+    tries, error = state
+
+    with pytest.raises(IntegrityError, match="embedding_failure"):
+        async with app_engine.begin() as connection:
+            await connection.execute(
+                documents.update().values(embedding_tries=tries, embedding_error=error)
+            )
+
+
+@pytest.mark.parametrize("step", ["claim", "list"])
+async def test_the_text_of_a_document_is_not_read_for_its_embeddings(
+    app_engine: AsyncEngine, step: str
+) -> None:
+    await store(app_engine, make_document())
+    statements = []
+    event.listen(
+        app_engine.sync_engine,
+        "before_cursor_execute",
+        lambda _connection, _cursor, statement, *_: statements.append(statement),
+    )
+
+    async with app_engine.begin() as connection:
+        if step == "claim":
+            assert await claim_waiting_document(connection, claim_time=timedelta(minutes=1))
+        else:
+            await list_failed_documents(connection, limit=1)
+
+    assert statements
+    assert not [found for found in statements if "documents.text" in found]
+    assert not [found for found in statements if "documents.metadata" in found]

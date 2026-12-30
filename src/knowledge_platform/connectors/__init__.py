@@ -3,7 +3,6 @@
 from knowledge_platform.connectors.pages import (
     MappedPage,
     PageStore,
-    ReadStoppedError,
     StoredPage,
 )
 from knowledge_platform.connectors.runner import PageRefusedError, ReadResult, read_source
@@ -13,7 +12,6 @@ __all__ = [
     "PageRefusedError",
     "PageStore",
     "ReadResult",
-    "ReadStoppedError",
     "StoredPage",
     "read_source",
 ]

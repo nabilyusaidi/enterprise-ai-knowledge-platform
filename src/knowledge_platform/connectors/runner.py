@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 
-from knowledge_platform.connectors.pages import MappedPage, PageStore, ReadStoppedError
+from knowledge_platform.connectors.pages import MappedPage, PageStore
 from knowledge_platform.core import (
     Connector,
     ConnectorError,
@@ -86,11 +86,7 @@ async def read_source(
                 expected=expected,
                 cursor=page.cursor,
             )
-            try:
-                saved = await store.store_page(mapped)
-            except ReadStoppedError:
-                completed = False
-                break
+            saved = await store.store_page(mapped)
             stored += saved.changed
             failures += saved.refused
         # Only now, so a page that is tried again does not report the same items every time.

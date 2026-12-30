@@ -82,13 +82,14 @@ services:
     image: ${PLATFORM_IMAGE:-knowledge-platform}
     pull_policy: never
     command: python -m knowledge_platform.worker
-    # Not the embedding server: without it, everything except the runbooks is stored.
+    # Not the embedding server: without it, everything is stored and the embeddings follow later.
     depends_on:
       database:
         condition: service_healthy
     restart: unless-stopped
-    # Time to finish the page it is working on. A page that is cut off is read again.
-    stop_grace_period: 1m
+    # Time to finish its page and its call to the embedding server, which can take 130 seconds with
+    # the highest EMBEDDINGS_TIMEOUT_SECONDS. Work that is cut off is done again.
+    stop_grace_period: 2m30s
     # The check in the image asks the API, which does not run here.
     healthcheck:
       disable: true
