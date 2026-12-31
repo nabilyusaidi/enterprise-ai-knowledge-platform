@@ -51,6 +51,7 @@ from knowledge_platform.core.retrieval import (
     RetrievalError,
     Retriever,
     SearchResults,
+    TemporaryRetrievalError,
     check_filters,
 )
 from knowledge_platform.core.tools import (
@@ -113,6 +114,7 @@ __all__ = [
     "SearchResults",
     "SourceRef",
     "TemporaryConnectorError",
+    "TemporaryRetrievalError",
     "Tool",
     "ToolContext",
     "ToolResult",

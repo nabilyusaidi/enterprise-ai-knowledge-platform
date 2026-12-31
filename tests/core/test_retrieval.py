@@ -16,10 +16,13 @@ from knowledge_platform.core import (
     FilterOperator,
     PassageEvidence,
     Record,
+    RecordEvidence,
     RecordQuery,
     RetrievalError,
     Retriever,
+    SearchResults,
     SourceRef,
+    TemporaryRetrievalError,
     check_filters,
 )
 
@@ -189,6 +192,23 @@ def test_a_cut_list_says_so_and_the_count_ignores_the_limit() -> None:
 def test_a_failed_search_is_an_error() -> None:
     with pytest.raises(RetrievalError):
         asyncio.run(BrokenRetriever(FIELDS, []).count_records(record_query()))
+
+
+def test_a_failure_that_may_pass_is_also_a_failed_search() -> None:
+    assert issubclass(TemporaryRetrievalError, RetrievalError)
+
+
+def test_results_say_how_many_items_could_not_be_read() -> None:
+    results = SearchResults[RecordEvidence]
+
+    assert results(evidence=(), has_more=False).unreadable == 0
+    assert results(evidence=(), has_more=False, unreadable=2).unreadable == 2
+
+
+@pytest.mark.parametrize("unreadable", [-1, True, "1", 1.0])
+def test_a_wrong_number_of_unreadable_items_is_refused(unreadable: object) -> None:
+    with pytest.raises(ValidationError, match="unreadable"):
+        SearchResults[RecordEvidence](evidence=(), has_more=False, unreadable=unreadable)
 
 
 @pytest.mark.parametrize("labels", [None, [], ["SOC"], [""]])

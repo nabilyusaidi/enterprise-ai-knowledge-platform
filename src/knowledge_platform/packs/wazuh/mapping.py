@@ -7,7 +7,6 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 from ipaddress import ip_address
-from pathlib import PurePosixPath
 from types import MappingProxyType
 
 from knowledge_platform.core import (
@@ -22,8 +21,11 @@ from knowledge_platform.core import (
 )
 
 ACCESS_LABEL = "soc"
+ALERT_KIND = "alert"
+FILE_ADDED = "file_added"
+SERVICE_ADDED = "service_added"
 
-_ACTIVITIES = MappingProxyType(
+ACTIVITIES = MappingProxyType(
     {
         "5503": "login_failed",
         "5710": "login_failed",
@@ -41,7 +43,7 @@ _ACTIVITIES = MappingProxyType(
         "5902": "account_created",
         "550": "file_changed",
         "553": "file_deleted",
-        "554": "file_added",
+        "554": FILE_ADDED,
         # One name, because dpkg reports 2902 and 2904 for a removal too.
         "2901": "software_changed",
         "2902": "software_changed",
@@ -53,7 +55,10 @@ _ACTIVITIES = MappingProxyType(
     }
 )
 # In these rules data.srcuser is the account that was tried. Elsewhere it is who acted.
-_UNKNOWN_ACCOUNT_RULES = frozenset({"5710", "5712"})
+UNKNOWN_ACCOUNT_RULES = frozenset({"5710", "5712"})
+# Wazuh has no rule of its own for a new service: only a folder named systemd tells. The indexer
+# gets this pattern too, so it uses only what both sides read the same way.
+SERVICE_PATH = "(.*/)?systemd(/.*)?"
 # NUL and halves of surrogate pairs, which the database refuses.
 _UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
 
@@ -114,7 +119,7 @@ def _map_alert(raw: RawItem) -> Record:
     account, acting_account = _accounts(rule["id"], data)
     return Record(
         ref=raw.ref,
-        kind="alert",
+        kind=ALERT_KIND,
         title=rule["description"],
         occurred_at=datetime.fromisoformat(alert["timestamp"]),
         access_label=ACCESS_LABEL,
@@ -179,16 +184,15 @@ def _map_asset(raw: RawItem) -> Record:
 
 def _accounts(rule_id: str, data: Mapping[str, str]) -> tuple[str | None, str | None]:
     """Return the account the alert is about, and the account of the person who acted."""
-    if rule_id in _UNKNOWN_ACCOUNT_RULES:
+    if rule_id in UNKNOWN_ACCOUNT_RULES:
         return data.get("srcuser"), None
     return data.get("dstuser"), data.get("srcuser")
 
 
 def _activity(rule_id: str, file_path: str | None) -> str | None:
-    activity = _ACTIVITIES.get(rule_id)
-    # Wazuh has no rule of its own for a new service: only the folder tells.
-    if activity == "file_added" and file_path and "systemd" in PurePosixPath(file_path).parts:
-        return "service_added"
+    activity = ACTIVITIES.get(rule_id)
+    if activity == FILE_ADDED and file_path and re.fullmatch(SERVICE_PATH, file_path, re.DOTALL):
+        return SERVICE_ADDED
     return activity
 
 

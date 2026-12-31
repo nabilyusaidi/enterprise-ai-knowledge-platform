@@ -1,0 +1,5 @@
+# Empty, so that the image's own users and their known passwords are gone.
+# start.sh adds the test users with new passwords.
+_meta:
+  type: "internalusers"
+  config_version: 2

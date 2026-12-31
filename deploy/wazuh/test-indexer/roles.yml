@@ -1,0 +1,15 @@
+# The roles of the test users. None has a cluster permission.
+_meta:
+  type: "roles"
+  config_version: 2
+
+read_all_alerts:
+  index_permissions:
+    - index_patterns: ["wazuh-alerts-*"]
+      allowed_actions: ["read"]
+
+read_team_a_alerts:
+  index_permissions:
+    - index_patterns: ["wazuh-alerts-*"]
+      dls: '{"term": {"agent.labels.team": "team_a"}}'
+      allowed_actions: ["read"]

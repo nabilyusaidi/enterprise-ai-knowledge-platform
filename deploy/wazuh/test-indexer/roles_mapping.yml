@@ -1,0 +1,14 @@
+# The user "nobody" is left out on purpose: it can sign in and has no rights.
+_meta:
+  type: "rolesmapping"
+  config_version: 2
+
+all_access:
+  reserved: false
+  users: ["admin"]
+
+read_all_alerts:
+  users: ["everything"]
+
+read_team_a_alerts:
+  users: ["limited"]

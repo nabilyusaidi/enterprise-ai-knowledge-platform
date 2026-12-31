@@ -25,6 +25,7 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 # The long form prints the arguments of every call, and those of a failed connection hold a password.
 addopts = "--tb=short"
+markers = ["wazuh_indexer: needs the temporary indexer of deploy/wazuh/test-indexer"]
 
 [tool.ruff]
 line-length = 99

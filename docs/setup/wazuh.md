@@ -80,7 +80,7 @@ Every port is open to this PC only, not to the rest of the network.
 | 1514 | Events from agents |
 | 1515 | Enrolling a new agent |
 
-Enrolling an agent needs the password in `deploy/wazuh/local/authd.pass`. To add test machines and create alerts, see [Create alerts with the lab machines](lab-machines.md).
+Enrolling an agent needs the password in `deploy/wazuh/local/authd.pass`. To add test machines and create alerts, see [Create alerts with the lab machines](lab-machines.md). To let a person see only the alerts of their team, see [this guide](live-search.md).
 
 ## Stop, start and restart
 
@@ -125,6 +125,7 @@ The files are based on the single-node setup of [wazuh-docker v4.14.12](https://
 
 - The default passwords are replaced by random ones, and the unused demo users are removed.
 - Enrolling an agent needs a password.
+- The alerts of the manager itself have the label `team`, with the value `wazuh`.
 - Ports are open to this PC only, and the syslog port (514) is not opened.
 - Each container has a memory limit.
 - Images are fixed by digest as well as version, so the same files are used on every install.

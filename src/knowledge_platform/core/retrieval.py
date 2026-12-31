@@ -41,6 +41,10 @@ class RetrievalError(Exception):
     """The search could not run. An empty result always means that nothing was found."""
 
 
+class TemporaryRetrievalError(RetrievalError):
+    """The search could not run now, for example because of a timeout. It can be tried again."""
+
+
 class FilterOperator(StrEnum):
     EQUALS = "equals"
     ANY_OF = "any_of"
@@ -176,10 +180,14 @@ type Evidence = RecordEvidence | PassageEvidence
 
 
 class SearchResults[EvidenceT: (RecordEvidence, PassageEvidence)](ReadOnlyModel):
-    """What was found. `has_more` is true when the limit cut the list short."""
+    """What was found. `has_more` is true when the limit cut the list short.
+
+    `unreadable` counts the items that belong in this list but could not be read.
+    """
 
     evidence: tuple[EvidenceT, ...]
     has_more: bool
+    unreadable: Annotated[int, Strict(), Field(ge=0)] = 0
 
 
 class Retriever(Protocol):
@@ -192,7 +200,7 @@ class Retriever(Protocol):
     async def search_records(self, query: RecordQuery) -> SearchResults[RecordEvidence]: ...
 
     async def count_records(self, query: RecordQuery) -> int:
-        """Count every match. `limit` is ignored."""
+        """Count every match, also one that cannot be read. `limit` is ignored."""
         ...
 
     async def search_documents(self, query: DocumentQuery) -> SearchResults[PassageEvidence]: ...
