@@ -1,0 +1,2766 @@
+[
+  {
+    "@timestamp": "2026-12-02T10:15:01.536Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "srcip": "10.20.30.51",
+      "srcport": "42751"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-12-02T10:15:00.000000+00:00 files-02 sshd[2627]: Accepted password for tomas from 10.20.30.51 port 42751 ssh2",
+    "id": "1796206501.8259",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-02T10:15:00.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:15:01.536+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:01.536Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "srcuser": "tomas",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-02T10:15:00.002000+00:00 files-02 sshd[2627]: pam_unix(sshd:session): session opened for user tomas(uid=1001) by tomas(uid=0)",
+    "id": "1796206501.8721",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-02T10:15:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:15:01.536+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.308Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/group.lock' added\nMode: realtime\n",
+    "id": "1796206550.9169",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 5,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832961,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/group.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.308+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.314Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/gshadow.lock' added\nMode: realtime\n",
+    "id": "1796206550.9842",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 6,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832976,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/gshadow.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.314+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.321Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/passwd.lock' added\nMode: realtime\n",
+    "id": "1796206550.10517",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 7,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832977,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/passwd.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.321+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.327Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/shadow.lock' added\nMode: realtime\n",
+    "id": "1796206550.11192",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 8,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832980,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/shadow.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.327+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.334Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/subgid.lock' added\nMode: realtime\n",
+    "id": "1796206550.11867",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 9,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832984,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/subgid.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.334+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.340Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/subuid.lock' added\nMode: realtime\n",
+    "id": "1796206550.12542",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 10,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832987,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/subuid.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.340+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.369Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/group-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '256' to '275'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824434', now it is '33833001'\nOld md5sum was: '1b1444b9f7c0f05c4c41c39af0c6b882'\nNew md5sum is : 'b3872c010ac3097e5f5ad6c7f681fe4e'\nOld sha1sum was: '7c43f1097e7a325bd5cfa50b1880a7b4ad908e62'\nNew sha1sum is : 'ad93dbea26bc85868443378e68af17d789ab8591'\nOld sha256sum was: '72b52dfd982c180980d3deee63fdec3922456eeb79df5629f19785b48aac96d9'\nNew sha256sum is : '69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558'\n",
+    "id": "1796206550.13217",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "18a19\n> svc-backup:x:1005:\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33833001,
+      "inode_before": 33824434,
+      "md5_after": "b3872c010ac3097e5f5ad6c7f681fe4e",
+      "md5_before": "1b1444b9f7c0f05c4c41c39af0c6b882",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/group-",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "ad93dbea26bc85868443378e68af17d789ab8591",
+      "sha1_before": "7c43f1097e7a325bd5cfa50b1880a7b4ad908e62",
+      "sha256_after": "69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558",
+      "sha256_before": "72b52dfd982c180980d3deee63fdec3922456eeb79df5629f19785b48aac96d9",
+      "size_after": "275",
+      "size_before": "256",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.369+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.377Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/group' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '275' to '287'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824399', now it is '33824434'\nOld md5sum was: 'b3872c010ac3097e5f5ad6c7f681fe4e'\nNew md5sum is : '8d6c84d50ee9cd1035238d48d112dd51'\nOld sha1sum was: 'ad93dbea26bc85868443378e68af17d789ab8591'\nNew sha1sum is : 'e250d9bc755831886604a8ed30a4d39a3010389a'\nOld sha256sum was: '69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558'\nNew sha256sum is : 'e8a418db3515dc0d24574f82e6d25d4be905d9641853016bd2fe0af9741aeba3'\n",
+    "id": "1796206550.14538",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "19a20\n> lea:x:1006:\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824434,
+      "inode_before": 33824399,
+      "md5_after": "8d6c84d50ee9cd1035238d48d112dd51",
+      "md5_before": "b3872c010ac3097e5f5ad6c7f681fe4e",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/group",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "e250d9bc755831886604a8ed30a4d39a3010389a",
+      "sha1_before": "ad93dbea26bc85868443378e68af17d789ab8591",
+      "sha256_after": "e8a418db3515dc0d24574f82e6d25d4be905d9641853016bd2fe0af9741aeba3",
+      "sha256_before": "69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558",
+      "size_after": "287",
+      "size_before": "275",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.377+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.383Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/gshadow' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '227' to '235'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824401', now it is '33824442'\nOld md5sum was: '0a79e297851f75ed9cc9bd00fae15e2c'\nNew md5sum is : 'c3e7d9383d0079ca18ac2b0a961fabf5'\nOld sha1sum was: '92380d2497b5a9ca1d0cbd80902c2e9ebe91c478'\nNew sha1sum is : '864c09eac805f98023c293a939a1633aa54d4841'\nOld sha256sum was: '12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0'\nNew sha256sum is : 'dfe3220e935ff51ef0d70a5de0e35c023e199de7f8f09f0027d80be9094ec981'\n",
+    "id": "1796206550.15851",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 3,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "Diff truncated due to 'nodiff' configuration detected for this file.",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824442,
+      "inode_before": 33824401,
+      "md5_after": "c3e7d9383d0079ca18ac2b0a961fabf5",
+      "md5_before": "0a79e297851f75ed9cc9bd00fae15e2c",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/gshadow",
+      "perm_after": "rw-r-----",
+      "sha1_after": "864c09eac805f98023c293a939a1633aa54d4841",
+      "sha1_before": "92380d2497b5a9ca1d0cbd80902c2e9ebe91c478",
+      "sha256_after": "dfe3220e935ff51ef0d70a5de0e35c023e199de7f8f09f0027d80be9094ec981",
+      "sha256_before": "12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0",
+      "size_after": "235",
+      "size_before": "227",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.383+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.390Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/gshadow-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '212' to '227'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824442', now it is '33824399'\nOld md5sum was: '65027a4c71c3fa38a0ad62e6dd94f55b'\nNew md5sum is : '0a79e297851f75ed9cc9bd00fae15e2c'\nOld sha1sum was: 'c1d3c0ee0c6977057775ee3989cf1d09743e9fa3'\nNew sha1sum is : '92380d2497b5a9ca1d0cbd80902c2e9ebe91c478'\nOld sha256sum was: '6ad35ba5dba93320f5179ba78690071fbf83b47fb6d3bea9d24d0dfc89eae586'\nNew sha256sum is : '12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0'\n",
+    "id": "1796206550.17214",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 4,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "Diff truncated due to 'nodiff' configuration detected for this file.",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824399,
+      "inode_before": 33824442,
+      "md5_after": "0a79e297851f75ed9cc9bd00fae15e2c",
+      "md5_before": "65027a4c71c3fa38a0ad62e6dd94f55b",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/gshadow-",
+      "perm_after": "rw-r-----",
+      "sha1_after": "92380d2497b5a9ca1d0cbd80902c2e9ebe91c478",
+      "sha1_before": "c1d3c0ee0c6977057775ee3989cf1d09743e9fa3",
+      "sha256_after": "12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0",
+      "sha256_before": "6ad35ba5dba93320f5179ba78690071fbf83b47fb6d3bea9d24d0dfc89eae586",
+      "size_after": "227",
+      "size_before": "212",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.390+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.398Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/passwd-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '737' to '788'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824443', now it is '33833034'\nOld md5sum was: 'ca61ef9a22a7f1692685067c0c7f227b'\nNew md5sum is : 'd8248cc1c1c52b892c0cdbbf46016299'\nOld sha1sum was: '53271997bb6d3cccf9409c69242a8648a0b27e07'\nNew sha1sum is : 'c8ac699af064031e23f57b2db528635d8508f3bd'\nOld sha256sum was: 'ddf6d95215227c5f08bdf9a25a812806a0d560f7b962d55b321215db62149144'\nNew sha256sum is : 'e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a'\n",
+    "id": "1796206550.18578",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 5,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "16a17\n> svc-backup:x:1005:1005::/home/svc-backup:/bin/bash\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33833034,
+      "inode_before": 33824443,
+      "md5_after": "d8248cc1c1c52b892c0cdbbf46016299",
+      "md5_before": "ca61ef9a22a7f1692685067c0c7f227b",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/passwd-",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "c8ac699af064031e23f57b2db528635d8508f3bd",
+      "sha1_before": "53271997bb6d3cccf9409c69242a8648a0b27e07",
+      "sha256_after": "e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a",
+      "sha256_before": "ddf6d95215227c5f08bdf9a25a812806a0d560f7b962d55b321215db62149144",
+      "size_after": "788",
+      "size_before": "737",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.398+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.406Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/passwd' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '788' to '825'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824406', now it is '33824401'\nOld md5sum was: 'd8248cc1c1c52b892c0cdbbf46016299'\nNew md5sum is : '67fdf357fac0cd3e4c24c41df6211fa5'\nOld sha1sum was: 'c8ac699af064031e23f57b2db528635d8508f3bd'\nNew sha1sum is : '90da58cc6215ae54d72ac03eea9ffe6cfd96159d'\nOld sha256sum was: 'e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a'\nNew sha256sum is : '775d80c351fc4b5180b28990e201a396cec8721b51c2b6d1439da636b17f2508'\n",
+    "id": "1796206550.19932",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 6,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "17a18\n> lea:x:1006:1006::/home/lea:/bin/bash\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824401,
+      "inode_before": 33824406,
+      "md5_after": "67fdf357fac0cd3e4c24c41df6211fa5",
+      "md5_before": "d8248cc1c1c52b892c0cdbbf46016299",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/passwd",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "90da58cc6215ae54d72ac03eea9ffe6cfd96159d",
+      "sha1_before": "c8ac699af064031e23f57b2db528635d8508f3bd",
+      "sha256_after": "775d80c351fc4b5180b28990e201a396cec8721b51c2b6d1439da636b17f2508",
+      "sha256_before": "e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a",
+      "size_after": "825",
+      "size_before": "788",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.406+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.412Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/shadow' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '476' to '501'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824407', now it is '33824443'\nOld md5sum was: '1aa10745cbee7b1856ff5fc6bd2e457c'\nNew md5sum is : '087c9cd65673e71037c64bd334f6b704'\nOld sha1sum was: '2470c2d59ad0ec0d2f17839a002231f41e2ba72e'\nNew sha1sum is : '5786bdf0ea3a15bb699ff2bffa06b73d38357f94'\nOld sha256sum was: '22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968'\nNew sha256sum is : '26a59ffc2b0d29e8af1b539c58cd8cac6a6201c375bf8f5e84b7cf273f3d6664'\n",
+    "id": "1796206550.21271",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 7,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "Diff truncated due to 'nodiff' configuration detected for this file.",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824443,
+      "inode_before": 33824407,
+      "md5_after": "087c9cd65673e71037c64bd334f6b704",
+      "md5_before": "1aa10745cbee7b1856ff5fc6bd2e457c",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/shadow",
+      "perm_after": "rw-r-----",
+      "sha1_after": "5786bdf0ea3a15bb699ff2bffa06b73d38357f94",
+      "sha1_before": "2470c2d59ad0ec0d2f17839a002231f41e2ba72e",
+      "sha256_after": "26a59ffc2b0d29e8af1b539c58cd8cac6a6201c375bf8f5e84b7cf273f3d6664",
+      "sha256_before": "22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968",
+      "size_after": "501",
+      "size_before": "476",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.412+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.419Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/shadow-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '444' to '476'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824444', now it is '33824406'\nOld md5sum was: 'cedd9ffbff185b6df5b9c681bfaca291'\nNew md5sum is : '1aa10745cbee7b1856ff5fc6bd2e457c'\nOld sha1sum was: 'e1e13cd12670ca5e8e6fbc013de7fc170a97cfe0'\nNew sha1sum is : '2470c2d59ad0ec0d2f17839a002231f41e2ba72e'\nOld sha256sum was: '41a3f41201f1d8ff61f9a97b9eac9289ae08aeecccbd3dd405c28910fec710c6'\nNew sha256sum is : '22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968'\n",
+    "id": "1796206550.22633",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 8,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "Diff truncated due to 'nodiff' configuration detected for this file.",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824406,
+      "inode_before": 33824444,
+      "md5_after": "1aa10745cbee7b1856ff5fc6bd2e457c",
+      "md5_before": "cedd9ffbff185b6df5b9c681bfaca291",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/shadow-",
+      "perm_after": "rw-r-----",
+      "sha1_after": "2470c2d59ad0ec0d2f17839a002231f41e2ba72e",
+      "sha1_before": "e1e13cd12670ca5e8e6fbc013de7fc170a97cfe0",
+      "sha256_after": "22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968",
+      "sha256_before": "41a3f41201f1d8ff61f9a97b9eac9289ae08aeecccbd3dd405c28910fec710c6",
+      "size_after": "476",
+      "size_before": "444",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.419+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.429Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/subgid' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '98' to '115'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824410', now it is '33824407'\nOld md5sum was: 'f4bf54c658df6a4c111901d63bd5d521'\nNew md5sum is : '4f79694219ee7cea6c2d258f473eccfe'\nOld sha1sum was: 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nNew sha1sum is : '2f6472a5af07a05f0323db27bb294939e42ec61a'\nOld sha256sum was: 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\nNew sha256sum is : '2288c46bd817feabe2d08ec9ba6c65bff1cc5c63b37ea2f9070de3b8e65e6b8c'\n",
+    "id": "1796206550.23996",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 9,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "5a6\n> lea:427680:65536\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824407,
+      "inode_before": 33824410,
+      "md5_after": "4f79694219ee7cea6c2d258f473eccfe",
+      "md5_before": "f4bf54c658df6a4c111901d63bd5d521",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/subgid",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "2f6472a5af07a05f0323db27bb294939e42ec61a",
+      "sha1_before": "eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64",
+      "sha256_after": "2288c46bd817feabe2d08ec9ba6c65bff1cc5c63b37ea2f9070de3b8e65e6b8c",
+      "sha256_before": "ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2",
+      "size_after": "115",
+      "size_before": "98",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.429+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.437Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/subgid-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '74' to '98'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824446', now it is '33833033'\nOld md5sum was: '9364fd737cf4acde2dac2f0a5ec127ee'\nNew md5sum is : 'f4bf54c658df6a4c111901d63bd5d521'\nOld sha1sum was: 'bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab'\nNew sha1sum is : 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nOld sha256sum was: '51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c'\nNew sha256sum is : 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\n",
+    "id": "1796206550.25312",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 10,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "4a5\n> svc-backup:362144:65536\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33833033,
+      "inode_before": 33824446,
+      "md5_after": "f4bf54c658df6a4c111901d63bd5d521",
+      "md5_before": "9364fd737cf4acde2dac2f0a5ec127ee",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/subgid-",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64",
+      "sha1_before": "bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab",
+      "sha256_after": "ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2",
+      "sha256_before": "51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c",
+      "size_after": "98",
+      "size_before": "74",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.437+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.445Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/subuid' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '98' to '115'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824417', now it is '33824444'\nOld md5sum was: 'f4bf54c658df6a4c111901d63bd5d521'\nNew md5sum is : '4f79694219ee7cea6c2d258f473eccfe'\nOld sha1sum was: 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nNew sha1sum is : '2f6472a5af07a05f0323db27bb294939e42ec61a'\nOld sha256sum was: 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\nNew sha256sum is : '2288c46bd817feabe2d08ec9ba6c65bff1cc5c63b37ea2f9070de3b8e65e6b8c'\n",
+    "id": "1796206550.26634",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 11,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "5a6\n> lea:427680:65536\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824444,
+      "inode_before": 33824417,
+      "md5_after": "4f79694219ee7cea6c2d258f473eccfe",
+      "md5_before": "f4bf54c658df6a4c111901d63bd5d521",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/subuid",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "2f6472a5af07a05f0323db27bb294939e42ec61a",
+      "sha1_before": "eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64",
+      "sha256_after": "2288c46bd817feabe2d08ec9ba6c65bff1cc5c63b37ea2f9070de3b8e65e6b8c",
+      "sha256_before": "ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2",
+      "size_after": "115",
+      "size_before": "98",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.445+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.454Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_deleted"
+    },
+    "full_log": "File '/etc/subuid-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '74' to '98'\nOld modification time was: '1795427666', now it is '1796206550'\nOld inode was: '33824447', now it is '33824410'\nOld md5sum was: '9364fd737cf4acde2dac2f0a5ec127ee'\nNew md5sum is : 'f4bf54c658df6a4c111901d63bd5d521'\nOld sha1sum was: 'bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab'\nNew sha1sum is : 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nOld sha256sum was: '51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c'\nNew sha256sum is : 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\n",
+    "id": "1796206550.27950",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 12,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "4a5\n> svc-backup:362144:65536\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824410,
+      "inode_before": 33824447,
+      "md5_after": "f4bf54c658df6a4c111901d63bd5d521",
+      "md5_before": "9364fd737cf4acde2dac2f0a5ec127ee",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "mtime_before": "2026-11-23T09:54:26",
+      "path": "/etc/subuid-",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64",
+      "sha1_before": "bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab",
+      "sha256_after": "ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2",
+      "sha256_before": "51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c",
+      "size_after": "98",
+      "size_before": "74",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.454+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.454Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_deleted"
+    },
+    "full_log": "File '/etc/group.lock' deleted\nMode: realtime\n",
+    "id": "1796206550.29272",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File deleted.",
+      "firedtimes": 1,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_deleted",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "553",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1070.004",
+          "T1485"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Impact"
+        ],
+        "technique": [
+          "File Deletion",
+          "Data Destruction"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "deleted",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832961,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/group.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.454+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.454Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_deleted"
+    },
+    "full_log": "File '/etc/gshadow.lock' deleted\nMode: realtime\n",
+    "id": "1796206550.29944",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File deleted.",
+      "firedtimes": 2,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_deleted",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "553",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1070.004",
+          "T1485"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Impact"
+        ],
+        "technique": [
+          "File Deletion",
+          "Data Destruction"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "deleted",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832976,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/gshadow.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.454+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.455Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_deleted"
+    },
+    "full_log": "File '/etc/passwd.lock' deleted\nMode: realtime\n",
+    "id": "1796206550.30618",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File deleted.",
+      "firedtimes": 3,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_deleted",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "553",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1070.004",
+          "T1485"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Impact"
+        ],
+        "technique": [
+          "File Deletion",
+          "Data Destruction"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "deleted",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832977,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/passwd.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.455+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.455Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_deleted"
+    },
+    "full_log": "File '/etc/shadow.lock' deleted\nMode: realtime\n",
+    "id": "1796206550.31291",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File deleted.",
+      "firedtimes": 4,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_deleted",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "553",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1070.004",
+          "T1485"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Impact"
+        ],
+        "technique": [
+          "File Deletion",
+          "Data Destruction"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "deleted",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832980,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/shadow.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.455+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.456Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_deleted"
+    },
+    "full_log": "File '/etc/subgid.lock' deleted\nMode: realtime\n",
+    "id": "1796206550.31964",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File deleted.",
+      "firedtimes": 5,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_deleted",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "553",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1070.004",
+          "T1485"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Impact"
+        ],
+        "technique": [
+          "File Deletion",
+          "Data Destruction"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "deleted",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832984,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/subgid.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.456+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:50.457Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_deleted"
+    },
+    "full_log": "File '/etc/subuid.lock' deleted\nMode: realtime\n",
+    "id": "1796206550.32637",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File deleted.",
+      "firedtimes": 6,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_deleted",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "553",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1070.004",
+          "T1485"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Impact"
+        ],
+        "technique": [
+          "File Deletion",
+          "Data Destruction"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "deleted",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832987,
+      "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
+      "mode": "realtime",
+      "mtime_after": "2026-12-02T10:15:50",
+      "path": "/etc/subuid.lock",
+      "perm_after": "rw-------",
+      "sha1_after": "73e062cc48878f84b76f57c811b601a146840e92",
+      "sha256_after": "0315b4020af3eccab7706679580ac87a710d82970733b8719e70af9b57e7b9e6",
+      "size_after": "4",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-02T10:15:50.457+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:51.537Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "command": "/usr/sbin/useradd -m lea",
+      "dstuser": "root",
+      "pwd": "/home/tomas",
+      "srcuser": "tomas"
+    },
+    "decoder": {
+      "ftscomment": "First time user executed the sudo command",
+      "name": "sudo",
+      "parent": "sudo"
+    },
+    "full_log": "2026-12-02T10:15:50.000000+00:00 files-02 sudo:    tomas : PWD=/home/tomas ; USER=root ; COMMAND=/usr/sbin/useradd -m lea",
+    "id": "1796206551.33310",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-12-02T10:15:50.000000+00:00"
+    },
+    "rule": {
+      "description": "Successful sudo to ROOT executed.",
+      "firedtimes": 6,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.6",
+        "7.8",
+        "7.13"
+      ],
+      "groups": [
+        "syslog",
+        "sudo"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5402",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1548.003"
+        ],
+        "tactic": [
+          "Privilege Escalation",
+          "Defense Evasion"
+        ],
+        "technique": [
+          "Sudo and Sudo Caching"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7",
+        "AC.6"
+      ],
+      "pci_dss": [
+        "10.2.5",
+        "10.2.2"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:15:51.537+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:51.537Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root",
+      "srcuser": "tomas",
+      "uid": "1001"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-02T10:15:50.000500+00:00 files-02 sudo: pam_unix(sudo:session): session opened for user root(uid=0) by tomas(uid=1001)",
+    "id": "1796206551.33818",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-12-02T10:15:50.000500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:15:51.537+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:51.537Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-02T10:15:50.003500+00:00 files-02 sudo: pam_unix(sudo:session): session closed for user root",
+    "id": "1796206551.34262",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-12-02T10:15:50.003500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:15:51.537+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:51.537Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "useradd"
+    },
+    "full_log": "2026-12-02T10:15:50.300000+00:00 files-02 useradd[2828]: new group: name=lea, GID=1006",
+    "id": "1796206551.34647",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "useradd",
+      "timestamp": "2026-12-02T10:15:50.300000+00:00"
+    },
+    "rule": {
+      "description": "New group added to the system.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "4.13"
+      ],
+      "groups": [
+        "syslog",
+        "adduser"
+      ],
+      "hipaa": [
+        "164.312.b",
+        "164.312.a.2.I",
+        "164.312.a.2.II"
+      ],
+      "id": "5901",
+      "level": 8,
+      "mail": true,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7",
+        "AC.2",
+        "IA.4"
+      ],
+      "pci_dss": [
+        "10.2.7",
+        "10.2.5",
+        "8.1.2"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:15:51.537+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:15:51.537Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "lea",
+      "gid": "1006",
+      "home": "/home/lea",
+      "shell": "/bin/bash,",
+      "uid": "1006"
+    },
+    "decoder": {
+      "name": "useradd",
+      "parent": "useradd"
+    },
+    "full_log": "2026-12-02T10:15:50.300300+00:00 files-02 useradd[2828]: new user: name=lea, UID=1006, GID=1006, home=/home/lea, shell=/bin/bash, from=none",
+    "id": "1796206551.35131",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "useradd",
+      "timestamp": "2026-12-02T10:15:50.300300+00:00"
+    },
+    "rule": {
+      "description": "New user added to the system.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "4.13"
+      ],
+      "groups": [
+        "syslog",
+        "adduser"
+      ],
+      "hipaa": [
+        "164.312.b",
+        "164.312.a.2.I",
+        "164.312.a.2.II"
+      ],
+      "id": "5902",
+      "level": 8,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1136"
+        ],
+        "tactic": [
+          "Persistence"
+        ],
+        "technique": [
+          "Create Account"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7",
+        "AC.2",
+        "IA.4"
+      ],
+      "pci_dss": [
+        "10.2.7",
+        "10.2.5",
+        "8.1.2"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:15:51.537+0000"
+  },
+  {
+    "@timestamp": "2026-12-02T10:18:41.537Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "tomas"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-02T10:18:40.002000+00:00 files-02 sshd[2627]: pam_unix(sshd:session): session closed for user tomas",
+    "id": "1796206721.38463",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-02T10:18:40.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-02T10:18:41.537+0000"
+  }
+]

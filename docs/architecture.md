@@ -160,7 +160,7 @@ Checked against the saved alerts from Wazuh 4.14.12 in `samples/wazuh/`. A field
 | --- | --- | --- |
 | `rule_id`, `rule_level`, `rule_groups` | `rule.id`, `rule.level`, `rule.groups` | The description of the rule is the `title` of the record |
 | `mitre_techniques`, `mitre_tactics` | `rule.mitre.id`, `rule.mitre.tactic` | Not every rule has them |
-| `activity` | `rule.id`, `syscheck.path` | What happened, for example `login_failed`, `login_succeeded`, `file_changed` or `service_added` |
+| `activity` | `rule.id`, `syscheck.path` | What happened, for example `login_failed`, `login_succeeded`, `file_changed`, `service_added` or `software_changed` |
 | `machine` | `agent.name` | |
 | `source_ip` | `data.srcip` | Only on sign-in alerts |
 | `account` | `data.dstuser`, or `data.srcuser` for rules 5710 and 5712 | The account that was used, tried or created |
@@ -173,6 +173,7 @@ Checked against the saved alerts from Wazuh 4.14.12 in `samples/wazuh/`. A field
 
 - A sign-in after many failures (40112) is not in the group `authentication_success`. A session that opens (5501) is, but it has no source address.
 - Wazuh reports a new service only as a new file (554). The folder shows that it is a service.
+- Installing, updating or removing software gives several alerts (2901 to 2904 on Debian and Ubuntu, 2932 to 2934 with `yum`), and a removal also raises the "installed" alert (2902). They share the name `software_changed`; the rule and the log line show what happened.
 
 Rules 5503 and 5551 name no account when the account does not exist. The 5710 alerts for the same attempts do. One failed attempt can therefore raise several alerts, so a count of `login_failed` alerts is not a count of attempts.
 

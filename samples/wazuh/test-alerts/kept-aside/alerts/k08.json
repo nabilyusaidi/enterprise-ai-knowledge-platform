@@ -1,0 +1,766 @@
+[
+  {
+    "@timestamp": "2026-11-12T06:03:01.589Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status half-configured",
+      "package": "openssh-server",
+      "version": "1:9.6p1-3ubuntu13.8"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-11-12 06:03:00 status half-configured openssh-server:amd64 1:9.6p1-3ubuntu13.8",
+    "id": "1794463381.5929",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Dpkg (Debian Package) half configured.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2904",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-11-12T06:03:01.589+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T06:03:01.589Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status half-configured",
+      "package": "openssh-server",
+      "version": "1:9.6p1-3ubuntu13.9"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-11-12 06:03:00 status half-configured openssh-server:amd64 1:9.6p1-3ubuntu13.9",
+    "id": "1794463381.6437",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Dpkg (Debian Package) half configured.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2904",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-11-12T06:03:01.589+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T06:03:02.011Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/pam.d/sshd' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '312' to '347'\nOld modification time was: '1793684546', now it is '1794463381'\nOld md5sum was: 'f42c7f684da5c5717e773f14cfb80b95'\nNew md5sum is : 'a69864305a5d3b476719cc18db4c1dd0'\nOld sha1sum was: '657b93036a0d8b0705ed585914a0018d456d71d4'\nNew sha1sum is : '81caaa31da91e4551fcc7fec222232d6922992fe'\nOld sha256sum was: '395c02924e6f71fb1ac456131909b2cacf880780a96b8e02074ee60e8743e4fb'\nNew sha256sum is : 'a43233130f019df0e2797dc826cc2e872481b1a1798afd82d272af639935bf64'\n",
+    "id": "1794463382.6945",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "9a10\n> # Standard Un*x password updating.\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824300,
+      "md5_after": "a69864305a5d3b476719cc18db4c1dd0",
+      "md5_before": "f42c7f684da5c5717e773f14cfb80b95",
+      "mode": "realtime",
+      "mtime_after": "2026-11-12T06:03:01",
+      "mtime_before": "2026-11-03T05:42:26",
+      "path": "/etc/pam.d/sshd",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "81caaa31da91e4551fcc7fec222232d6922992fe",
+      "sha1_before": "657b93036a0d8b0705ed585914a0018d456d71d4",
+      "sha256_after": "a43233130f019df0e2797dc826cc2e872481b1a1798afd82d272af639935bf64",
+      "sha256_before": "395c02924e6f71fb1ac456131909b2cacf880780a96b8e02074ee60e8743e4fb",
+      "size_after": "347",
+      "size_before": "312",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-11-12T06:03:02.011+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T06:03:05.589Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status installed",
+      "package": "openssh-server",
+      "version": "1:9.6p1-3ubuntu13.9"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-11-12 06:03:04 status installed openssh-server:amd64 1:9.6p1-3ubuntu13.9",
+    "id": "1794463385.8229",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "New dpkg (Debian Package) installed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2902",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-11-12T06:03:05.589+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T07:26:21.589Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "euid": "0",
+      "srcip": "198.51.100.9",
+      "tty": "ssh",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam"
+    },
+    "full_log": "2026-11-12T07:26:20.002000+00:00 mail-01 sshd[47561]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.9  user=tomas",
+    "id": "1794468381.8723",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-12T07:26:20.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: User login failed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5503",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001"
+        ],
+        "tactic": [
+          "Credential Access"
+        ],
+        "technique": [
+          "Password Guessing"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-12T07:26:21.589+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T07:26:23.590Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "srcip": "198.51.100.9",
+      "srcport": "37797"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-11-12T07:26:21.600000+00:00 mail-01 sshd[47561]: Failed password for tomas from 198.51.100.9 port 37797 ssh2",
+    "id": "1794468383.9267",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-12T07:26:21.600000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication failed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5760",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001",
+          "T1021.004"
+        ],
+        "tactic": [
+          "Credential Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Password Guessing",
+          "SSH"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-12T07:26:23.590+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T07:26:25.590Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "euid": "0",
+      "srcip": "198.51.100.9",
+      "tty": "ssh",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam"
+    },
+    "full_log": "2026-11-12T07:26:24.002000+00:00 mail-01 sshd[47577]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.9  user=tomas",
+    "id": "1794468385.9756",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-12T07:26:24.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: User login failed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5503",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001"
+        ],
+        "tactic": [
+          "Credential Access"
+        ],
+        "technique": [
+          "Password Guessing"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-12T07:26:25.590+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T07:26:27.590Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "srcip": "198.51.100.9",
+      "srcport": "40138"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-11-12T07:26:25.600000+00:00 mail-01 sshd[47577]: Failed password for tomas from 198.51.100.9 port 40138 ssh2",
+    "id": "1794468387.10300",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-12T07:26:25.600000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication failed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5760",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001",
+          "T1021.004"
+        ],
+        "tactic": [
+          "Credential Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Password Guessing",
+          "SSH"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-12T07:26:27.590+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T07:26:29.590Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "euid": "0",
+      "srcip": "198.51.100.9",
+      "tty": "ssh",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam"
+    },
+    "full_log": "2026-11-12T07:26:28.002000+00:00 mail-01 sshd[47593]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.9  user=tomas",
+    "id": "1794468389.10790",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-12T07:26:28.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: User login failed.",
+      "firedtimes": 3,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5503",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001"
+        ],
+        "tactic": [
+          "Credential Access"
+        ],
+        "technique": [
+          "Password Guessing"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-12T07:26:29.590+0000"
+  },
+  {
+    "@timestamp": "2026-11-12T07:26:31.590Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "tomas",
+      "srcip": "198.51.100.9",
+      "srcport": "46253"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-11-12T07:26:29.600000+00:00 mail-01 sshd[47593]: Failed password for tomas from 198.51.100.9 port 46253 ssh2",
+    "id": "1794468391.14963",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-12T07:26:29.600000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication failed.",
+      "firedtimes": 3,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5760",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001",
+          "T1021.004"
+        ],
+        "tactic": [
+          "Credential Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Password Guessing",
+          "SSH"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-12T07:26:31.590+0000"
+  }
+]

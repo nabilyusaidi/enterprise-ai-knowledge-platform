@@ -1,0 +1,703 @@
+[
+  {
+    "@timestamp": "2026-10-27T09:00:01.574Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcip": "10.20.30.52",
+      "srcport": "60726"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-10-27T09:00:00.000000+00:00 files-02 sshd[14703]: Accepted password for ines from 10.20.30.52 port 60726 ssh2",
+    "id": "1793091601.8259",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-27T09:00:00.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-27T09:00:01.574+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:00:01.574Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcuser": "ines",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-27T09:00:00.002000+00:00 files-02 sshd[14703]: pam_unix(sshd:session): session opened for user ines(uid=1002) by ines(uid=0)",
+    "id": "1793091601.8720",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-27T09:00:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-27T09:00:01.574+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:00:41.575Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "command": "/usr/bin/apt-get install grafana",
+      "dstuser": "root",
+      "pwd": "/home/ines",
+      "srcuser": "ines"
+    },
+    "decoder": {
+      "ftscomment": "First time user executed the sudo command",
+      "name": "sudo",
+      "parent": "sudo"
+    },
+    "full_log": "2026-10-27T09:00:40.000000+00:00 files-02 sudo:     ines : PWD=/home/ines ; USER=root ; COMMAND=/usr/bin/apt-get install grafana",
+    "id": "1793091641.9166",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-10-27T09:00:40.000000+00:00"
+    },
+    "rule": {
+      "description": "Successful sudo to ROOT executed.",
+      "firedtimes": 6,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.6",
+        "7.8",
+        "7.13"
+      ],
+      "groups": [
+        "syslog",
+        "sudo"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5402",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1548.003"
+        ],
+        "tactic": [
+          "Privilege Escalation",
+          "Defense Evasion"
+        ],
+        "technique": [
+          "Sudo and Sudo Caching"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7",
+        "AC.6"
+      ],
+      "pci_dss": [
+        "10.2.5",
+        "10.2.2"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-27T09:00:41.575+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:00:41.575Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root",
+      "srcuser": "ines",
+      "uid": "1002"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-27T09:00:40.000500+00:00 files-02 sudo: pam_unix(sudo:session): session opened for user root(uid=0) by ines(uid=1002)",
+    "id": "1793091641.9687",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-10-27T09:00:40.000500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-27T09:00:41.575+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:00:51.008Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/systemd/system/grafana-server.service' added\nMode: realtime\n",
+    "id": "1793091651.10129",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 5,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33823233,
+      "md5_after": "4ab1ef6180688a697936c5688194629a",
+      "mode": "realtime",
+      "mtime_after": "2026-10-27T09:00:51",
+      "path": "/etc/systemd/system/grafana-server.service",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "17f9d0d295fc36e03d0ad2f8e8a86d6d92485400",
+      "sha256_after": "b4c8c9b59648c42c7367a82340467466b69f90377370f476ec39212d1804702c",
+      "size_after": "45",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-10-27T09:00:51.008+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:00:51.575Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "install",
+      "package": "grafana",
+      "version": "<none>"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-10-27 09:00:50 install grafana:amd64 <none> 11.2.0",
+    "id": "1793091651.10831",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "New dpkg (Debian Package) requested to install.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2901",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.6"
+      ],
+      "pci_dss": [
+        "10.6.1"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-10-27T09:00:51.575+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:00:51.575Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status half-configured",
+      "package": "grafana",
+      "version": "11.2.0"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-10-27 09:00:50 status half-configured grafana:amd64 11.2.0",
+    "id": "1793091651.11223",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Dpkg (Debian Package) half configured.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2904",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-10-27T09:00:51.575+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:00:53.575Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status installed",
+      "package": "grafana",
+      "version": "11.2.0"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-10-27 09:00:53 status installed grafana:amd64 11.2.0",
+    "id": "1793091653.11693",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "New dpkg (Debian Package) installed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2902",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-10-27T09:00:53.575+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:01:00.575Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-27T09:01:00.000500+00:00 files-02 sudo: pam_unix(sudo:session): session closed for user root",
+    "id": "1793091660.12149",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-10-27T09:01:00.000500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-27T09:01:00.575+0000"
+  },
+  {
+    "@timestamp": "2026-10-27T09:03:31.575Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "ines"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-27T09:03:30.002000+00:00 files-02 sshd[14703]: pam_unix(sshd:session): session closed for user ines",
+    "id": "1793091811.15266",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-27T09:03:30.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-27T09:03:31.575+0000"
+  }
+]

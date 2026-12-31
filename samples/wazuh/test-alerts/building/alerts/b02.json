@@ -1,0 +1,545 @@
+[
+  {
+    "@timestamp": "2026-10-06T09:20:01.864Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "data": {
+      "dstuser": "kofi",
+      "srcip": "10.20.30.54",
+      "srcport": "57132"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-10-06T09:20:00.000000+00:00 build-01 sshd[15599]: Accepted password for kofi from 10.20.30.54 port 57132 ssh2",
+    "id": "1791278401.5088",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-06T09:20:00.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-06T09:20:01.864+0000"
+  },
+  {
+    "@timestamp": "2026-10-06T09:20:01.864Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "data": {
+      "dstuser": "kofi",
+      "srcuser": "kofi",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-06T09:20:00.002000+00:00 build-01 sshd[15599]: pam_unix(sshd:session): session opened for user kofi(uid=1004) by kofi(uid=0)",
+    "id": "1791278401.5549",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-06T09:20:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-06T09:20:01.864+0000"
+  },
+  {
+    "@timestamp": "2026-10-06T09:22:01.864Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "data": {
+      "command": "/usr/bin/docker ps",
+      "dstuser": "root",
+      "pwd": "/home/kofi",
+      "srcuser": "kofi"
+    },
+    "decoder": {
+      "ftscomment": "First time user executed the sudo command",
+      "name": "sudo",
+      "parent": "sudo"
+    },
+    "full_log": "2026-10-06T09:22:00.000000+00:00 build-01 sudo:     kofi : PWD=/home/kofi ; USER=root ; COMMAND=/usr/bin/docker ps",
+    "id": "1791278521.5995",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-10-06T09:22:00.000000+00:00"
+    },
+    "rule": {
+      "description": "Successful sudo to ROOT executed.",
+      "firedtimes": 4,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.6",
+        "7.8",
+        "7.13"
+      ],
+      "groups": [
+        "syslog",
+        "sudo"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5402",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1548.003"
+        ],
+        "tactic": [
+          "Privilege Escalation",
+          "Defense Evasion"
+        ],
+        "technique": [
+          "Sudo and Sudo Caching"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7",
+        "AC.6"
+      ],
+      "pci_dss": [
+        "10.2.5",
+        "10.2.2"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-06T09:22:01.864+0000"
+  },
+  {
+    "@timestamp": "2026-10-06T09:22:01.864Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "data": {
+      "dstuser": "root",
+      "srcuser": "kofi",
+      "uid": "1004"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-06T09:22:00.000500+00:00 build-01 sudo: pam_unix(sudo:session): session opened for user root(uid=0) by kofi(uid=1004)",
+    "id": "1791278521.6488",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-10-06T09:22:00.000500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-06T09:22:01.864+0000"
+  },
+  {
+    "@timestamp": "2026-10-06T09:22:01.864Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "data": {
+      "dstuser": "root"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-06T09:22:00.003500+00:00 build-01 sudo: pam_unix(sudo:session): session closed for user root",
+    "id": "1791278521.6930",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-10-06T09:22:00.003500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-06T09:22:01.864+0000"
+  },
+  {
+    "@timestamp": "2026-10-06T09:30:01.864Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "data": {
+      "dstuser": "kofi"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-10-06T09:30:00.002000+00:00 build-01 sshd[15599]: pam_unix(sshd:session): session closed for user kofi",
+    "id": "1791279001.7314",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-06T09:30:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-06T09:30:01.864+0000"
+  },
+  {
+    "@timestamp": "2026-10-06T11:50:00.014Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/crontab' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '393' to '441'\nOld modification time was: '1790499566', now it is '1791287400'\nOld md5sum was: '1b1045ddadd7647c02bad3dc6dadf3b4'\nNew md5sum is : '6329914e826583df00e4688223a9157d'\nOld sha1sum was: '3e10a4377fb0c7f810c9ffda06df1bdb9662c98b'\nNew sha1sum is : '5cb5e2dd9bdf28634ed203323b88d79f7469b2da'\nOld sha256sum was: 'abb4f1e65f3b3a059559ae184c44164d2c122dfdcf77351fdb1f070de85d93d1'\nNew sha256sum is : '082a31a5c5a13f7b4f1b4751d93edd3dc0b8c494cc5593ba4d9d5d3c62760b5b'\n",
+    "id": "1791287400.7705",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "7a8\n> 30 4 * * * root /usr/local/bin/clean-old-builds\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33824238,
+      "md5_after": "6329914e826583df00e4688223a9157d",
+      "md5_before": "1b1045ddadd7647c02bad3dc6dadf3b4",
+      "mode": "realtime",
+      "mtime_after": "2026-10-06T11:50:00",
+      "mtime_before": "2026-09-27T08:59:26",
+      "path": "/etc/crontab",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "5cb5e2dd9bdf28634ed203323b88d79f7469b2da",
+      "sha1_before": "3e10a4377fb0c7f810c9ffda06df1bdb9662c98b",
+      "sha256_after": "082a31a5c5a13f7b4f1b4751d93edd3dc0b8c494cc5593ba4d9d5d3c62760b5b",
+      "sha256_before": "abb4f1e65f3b3a059559ae184c44164d2c122dfdcf77351fdb1f070de85d93d1",
+      "size_after": "441",
+      "size_before": "393",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-10-06T11:50:00.014+0000"
+  }
+]

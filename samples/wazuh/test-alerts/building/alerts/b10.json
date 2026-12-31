@@ -1,0 +1,322 @@
+[
+  {
+    "@timestamp": "2026-10-21T11:05:04.688Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root",
+      "euid": "0",
+      "srcip": "10.20.30.13",
+      "tty": "ssh",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam"
+    },
+    "full_log": "2026-10-21T11:05:03.996527+00:00 files-02 sshd[25021]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.13  user=root",
+    "id": "1792580704.7969",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-21T11:05:03.996527+00:00"
+    },
+    "rule": {
+      "description": "PAM: User login failed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5503",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001"
+        ],
+        "tactic": [
+          "Credential Access"
+        ],
+        "technique": [
+          "Password Guessing"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-21T11:05:04.688+0000"
+  },
+  {
+    "@timestamp": "2026-10-21T11:05:06.688Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root",
+      "srcip": "10.20.30.13",
+      "srcport": "59595"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-10-21T11:05:05.594527+00:00 files-02 sshd[25021]: Failed password for root from 10.20.30.13 port 59595 ssh2",
+    "id": "1792580706.8511",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-21T11:05:05.594527+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication failed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5760",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001",
+          "T1021.004"
+        ],
+        "tactic": [
+          "Credential Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Password Guessing",
+          "SSH"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-21T11:05:06.688+0000"
+  },
+  {
+    "@timestamp": "2026-10-21T11:05:10.689Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root",
+      "euid": "0",
+      "srcip": "10.20.30.13",
+      "tty": "ssh",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam"
+    },
+    "full_log": "2026-10-21T11:05:10.154042+00:00 files-02 sshd[25046]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.13  user=root",
+    "id": "1792580710.8998",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-21T11:05:10.154042+00:00"
+    },
+    "rule": {
+      "description": "PAM: User login failed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5503",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001"
+        ],
+        "tactic": [
+          "Credential Access"
+        ],
+        "technique": [
+          "Password Guessing"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-21T11:05:10.689+0000"
+  },
+  {
+    "@timestamp": "2026-10-21T11:05:12.689Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "root",
+      "srcip": "10.20.30.13",
+      "srcport": "50395"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-10-21T11:05:11.752042+00:00 files-02 sshd[25046]: Failed password for root from 10.20.30.13 port 50395 ssh2",
+    "id": "1792580712.11807",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-10-21T11:05:11.752042+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication failed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5760",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001",
+          "T1021.004"
+        ],
+        "tactic": [
+          "Credential Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Password Guessing",
+          "SSH"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-10-21T11:05:12.689+0000"
+  }
+]

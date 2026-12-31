@@ -1,0 +1,767 @@
+[
+  {
+    "@timestamp": "2026-11-24T02:31:01.520Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "euid": "0",
+      "srcip": "192.0.2.203",
+      "tty": "ssh",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam"
+    },
+    "full_log": "2026-11-24T02:31:00.002000+00:00 mail-01 sshd[19423]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.203  user=ines",
+    "id": "1795487461.8247",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-24T02:31:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: User login failed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5503",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001"
+        ],
+        "tactic": [
+          "Credential Access"
+        ],
+        "technique": [
+          "Password Guessing"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:31:01.520+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:31:03.520Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcip": "192.0.2.203",
+      "srcport": "54980"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-11-24T02:31:01.600000+00:00 mail-01 sshd[19423]: Failed password for ines from 192.0.2.203 port 54980 ssh2",
+    "id": "1795487463.8787",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-24T02:31:01.600000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication failed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5760",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001",
+          "T1021.004"
+        ],
+        "tactic": [
+          "Credential Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Password Guessing",
+          "SSH"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:31:03.520+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:31:09.520Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "euid": "0",
+      "srcip": "192.0.2.203",
+      "tty": "ssh",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam"
+    },
+    "full_log": "2026-11-24T02:31:08.002000+00:00 mail-01 sshd[19455]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.203  user=ines",
+    "id": "1795487469.9272",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-24T02:31:08.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: User login failed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5503",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001"
+        ],
+        "tactic": [
+          "Credential Access"
+        ],
+        "technique": [
+          "Password Guessing"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:31:09.520+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:31:11.520Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcip": "192.0.2.203",
+      "srcport": "35318"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-11-24T02:31:09.600000+00:00 mail-01 sshd[19455]: Failed password for ines from 192.0.2.203 port 35318 ssh2",
+    "id": "1795487471.9812",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-24T02:31:09.600000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication failed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d",
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_failed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5760",
+      "level": 5,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1110.001",
+          "T1021.004"
+        ],
+        "tactic": [
+          "Credential Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Password Guessing",
+          "SSH"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.4",
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:31:11.520+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:31:21.521Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcip": "192.0.2.203",
+      "srcport": "50934"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-11-24T02:31:20.000000+00:00 mail-01 sshd[19503]: Accepted password for ines from 192.0.2.203 port 50934 ssh2",
+    "id": "1795487481.10297",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-24T02:31:20.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:31:21.521+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:31:21.521Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcuser": "ines",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-11-24T02:31:20.002000+00:00 mail-01 sshd[19503]: pam_unix(sshd:session): session opened for user ines(uid=1002) by ines(uid=0)",
+    "id": "1795487481.10757",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-24T02:31:20.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:31:21.521+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:32:01.521Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "command": "/usr/bin/postqueue -p",
+      "dstuser": "root",
+      "pwd": "/home/ines",
+      "srcuser": "ines"
+    },
+    "decoder": {
+      "ftscomment": "First time user executed the sudo command",
+      "name": "sudo",
+      "parent": "sudo"
+    },
+    "full_log": "2026-11-24T02:32:00.000000+00:00 mail-01 sudo:     ines : PWD=/home/ines ; USER=root ; COMMAND=/usr/bin/postqueue -p",
+    "id": "1795487521.11202",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-11-24T02:32:00.000000+00:00"
+    },
+    "rule": {
+      "description": "Successful sudo to ROOT executed.",
+      "firedtimes": 6,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.6",
+        "7.8",
+        "7.13"
+      ],
+      "groups": [
+        "syslog",
+        "sudo"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5402",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1548.003"
+        ],
+        "tactic": [
+          "Privilege Escalation",
+          "Defense Evasion"
+        ],
+        "technique": [
+          "Sudo and Sudo Caching"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7",
+        "AC.6"
+      ],
+      "pci_dss": [
+        "10.2.5",
+        "10.2.2"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:32:01.521+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:32:01.521Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "root",
+      "srcuser": "ines",
+      "uid": "1002"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-11-24T02:32:00.000500+00:00 mail-01 sudo: pam_unix(sudo:session): session opened for user root(uid=0) by ines(uid=1002)",
+    "id": "1795487521.11700",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-11-24T02:32:00.000500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:32:01.521+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:32:01.521Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "root"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-11-24T02:32:00.003500+00:00 mail-01 sudo: pam_unix(sudo:session): session closed for user root",
+    "id": "1795487521.12141",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-11-24T02:32:00.003500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:32:01.521+0000"
+  },
+  {
+    "@timestamp": "2026-11-24T02:34:41.521Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "dstuser": "ines"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-11-24T02:34:40.002000+00:00 mail-01 sshd[19503]: pam_unix(sshd:session): session closed for user ines",
+    "id": "1795487681.15252",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-24T02:34:40.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-24T02:34:41.521+0000"
+  }
+]

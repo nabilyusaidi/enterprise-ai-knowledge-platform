@@ -1,0 +1,122 @@
+{
+  "k01": {
+    "kind": "new-user",
+    "start_alert_id": "1793724721.1026904"
+  },
+  "k02": {
+    "kind": "failed-logins",
+    "start_alert_id": "1793765527.13812"
+  },
+  "k03": {
+    "kind": "changed-file",
+    "start_alert_id": "1793893260.8876"
+  },
+  "k04": {
+    "kind": "normal-activity",
+    "start_alert_id": "1793932701.10494"
+  },
+  "k05": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1794196501.87340"
+  },
+  "k06": {
+    "kind": "new-service",
+    "start_alert_id": "1794313600.9501"
+  },
+  "k07": {
+    "kind": "failed-logins",
+    "start_alert_id": "1794399105.15391"
+  },
+  "k08": {
+    "kind": "changed-file",
+    "start_alert_id": "1794463382.6945"
+  },
+  "k09": {
+    "kind": "normal-activity",
+    "start_alert_id": "1794591991.8881"
+  },
+  "k10": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1794816292.21854"
+  },
+  "k11": {
+    "kind": "new-service",
+    "start_alert_id": "1794876370.21930"
+  },
+  "k12": {
+    "kind": "new-user",
+    "start_alert_id": "1794993155.27272"
+  },
+  "k13": {
+    "kind": "failed-logins",
+    "start_alert_id": "1795096502.7969"
+  },
+  "k14": {
+    "kind": "changed-file",
+    "start_alert_id": "1795199580.7969"
+  },
+  "k15": {
+    "kind": "normal-activity",
+    "start_alert_id": "1795429241.9169"
+  },
+  "k16": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1795487481.10297"
+  },
+  "k17": {
+    "kind": "new-service",
+    "start_alert_id": "1795586561.17226"
+  },
+  "k18": {
+    "kind": "new-user",
+    "start_alert_id": "1795662361.58590"
+  },
+  "k19": {
+    "kind": "changed-file",
+    "start_alert_id": "1795780180.8433"
+  },
+  "k20": {
+    "kind": "failed-logins",
+    "start_alert_id": "1796031005.8499"
+  },
+  "k21": {
+    "kind": "new-service",
+    "start_alert_id": "1796169071.8876"
+  },
+  "k22": {
+    "kind": "new-user",
+    "start_alert_id": "1796206551.35131"
+  },
+  "k23": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1796339851.22438"
+  },
+  "k24": {
+    "kind": "normal-activity",
+    "start_alert_id": "1796375131.8874"
+  },
+  "k25": {
+    "kind": "changed-file",
+    "start_alert_id": "1796657030.10121"
+  },
+  "k26": {
+    "kind": "failed-logins",
+    "start_alert_id": "1796692567.17635"
+  },
+  "k27": {
+    "kind": "new-service",
+    "start_alert_id": "1796825137.10161"
+  },
+  "k28": {
+    "kind": "normal-activity",
+    "start_alert_id": "1796924460.10477"
+  },
+  "k29": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1796954551.20216"
+  },
+  "k30": {
+    "kind": "new-user",
+    "start_alert_id": "1797228063.25522"
+  }
+}

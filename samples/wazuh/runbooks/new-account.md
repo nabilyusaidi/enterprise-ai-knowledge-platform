@@ -13,7 +13,7 @@ Several file alerts arrive at the same moment (550, 553, 554), because the machi
 3. **Rights:** is `data.uid` 0, which gives full administrator rights? Do the changes to `/etc/group` in `syscheck.diff` add the account to `sudo` or another administrator group?
 4. **Who did it:** the alert does not name the person. Look for administrator commands (5402, 5403) and sign-ins (5715, 40112) on the same machine just before.
 5. **Use:** has the new account signed in yet?
-6. **Software:** was software installed at the same time? Packages often create their own system account.
+6. **Software:** was software installed at the same time (2901, 2902)? A removal gives 2902 too, but together with 2903. Packages often create their own system account.
 
 ## Decide
 

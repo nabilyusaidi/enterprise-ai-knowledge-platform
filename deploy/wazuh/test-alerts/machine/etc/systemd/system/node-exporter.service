@@ -1,0 +1,9 @@
+[Unit]
+Description=Sends measurements of this machine to monitoring
+
+[Service]
+User=nobody
+ExecStart=/usr/bin/node-exporter
+
+[Install]
+WantedBy=multi-user.target
