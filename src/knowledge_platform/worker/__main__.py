@@ -38,7 +38,7 @@ async def run(
 ) -> None:
     engine = create_database_engine(database)
     try:
-        # It connects at the first document, so the worker starts without the embedding server.
+        # It connects at the first text, so the worker starts without the embedding server.
         async with EmbeddingClient(embeddings) as embedder:
             worker = Worker(
                 engine,
@@ -65,8 +65,8 @@ def main() -> int:
         sources = load_sources(os.environ)
         database = load_database_settings(os.environ, DatabaseAccount.APP)
         embeddings = load_embedding_settings(os.environ)
-        # Every reader and the loop that adds jobs may each need a connection. Removing old jobs is
-        # rare and short, so it may wait for one.
+        # Every reader and the loop that adds jobs may each need a connection. Removing old
+        # jobs and saving embeddings are short, so they may wait for one.
         if database.pool_size <= settings.concurrency:
             raise WorkerSettingsError("WORKER_CONCURRENCY must be less than DATABASE_POOL_SIZE")
     except (DatabaseSettingsError, EmbeddingSettingsError, WorkerSettingsError) as error:

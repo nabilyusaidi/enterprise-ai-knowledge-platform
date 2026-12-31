@@ -2,12 +2,12 @@
 # Lets the worker of an image read the samples into the running database, and checks the result.
 # Usage, with an empty but migrated database running, because the samples stay in it:
 #   PLATFORM_IMAGE=<image> deploy/platform/check-worker.sh --store-samples
-# CI may leave out the flag. No embedding server is needed, so the runbooks are not stored.
+# CI may leave out the flag. No embedding server is needed: the runbooks wait for their embeddings.
 set -euo pipefail
 
 START_LIMIT_SECONDS=90
 DOCKER_LIMIT_SECONDS=90
-EXPECTED="110 alerts, 7 assets"
+EXPECTED="110 alerts, 7 assets, 8 runbooks"
 FLAG="--store-samples"
 
 fail() {
@@ -54,7 +54,8 @@ docker compose --profile worker run --detach --no-deps -T --name "$container" wo
 deadline=$((SECONDS + START_LIMIT_SECONDS))
 while true; do
   found=$(query "SELECT count(*) FILTER (WHERE source = 'wazuh') || ' alerts, '
-    || count(*) FILTER (WHERE source = 'assets') || ' assets' FROM records")
+    || count(*) FILTER (WHERE source = 'assets') || ' assets, '
+    || (SELECT count(*) FROM documents) || ' runbooks' FROM records")
   [[ "$found" != "$EXPECTED" ]] || break
   state=$(docker inspect --format '{{.State.Status}}, {{.RestartCount}} restarts' "$container") ||
     fail "the worker is gone."

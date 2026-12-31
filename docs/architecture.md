@@ -44,7 +44,7 @@ Two ways in:
 | --- | --- | --- | --- | --- |
 | 1 | Data sources | (outside the platform) | Their own data, through their own APIs | Not our code. Wazuh, the ITSM system, runbook files. |
 | 2 | Connectors | A source's API | Raw items, each tagged with its source id and the source instance it came from | Talking to the source. It logs in, pulls new and changed items, reports deleted ones, remembers where it stopped, and retries on timeouts. It also carries out approved actions that write to the source (for example creating a ticket). It does not change what an item means. |
-| 3 | Ingestion | Items in the common shape | Records and chunks, ready to store | Preparing. It skips duplicates, splits documents into chunks and creates embeddings. |
+| 3 | Ingestion | Items in the common shape | Records and chunks, ready to store | Preparing. It skips duplicates, splits documents into chunks, and adds the embeddings after the text is stored. |
 | 4 | Storage | Records, chunks, approvals, jobs | The same, on request | Keeping data. It holds no logic about what the data means. |
 | 5 | Retrieval | Filters and search text | Ranked pieces of evidence, each with its source id, or a count of matching records | Finding evidence. It never writes an answer. |
 | 6 | AI agent | A question or an alert | Drafts and proposed actions, waiting for a person | Proposing. It never makes anything final. |
@@ -94,12 +94,22 @@ Every source fits one or both of two shapes:
 | The platform itself | Approvals, action log | Approved investigation reports |
 
 - **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) share one index for exact matches, because the investigation checklist filters on them with time ranges. "At least" and "at most" filters do not use it. A new filterable field needs no new index ([0007](decisions/0007-database-access.md)).
-- **Documents** are split into chunks: at the headings first, and a section of more than 1,500 characters at its paragraphs, with a short overlap. Each chunk keeps its number, its section, its embedding, and the names of the embedding model and the splitting rules that made it. The title and the section are embedded together with the text. It belongs to one stored document, which holds the source id, the access label and the metadata, so a citation can point back to the exact passage.
+- **Documents** are split into chunks: at the headings first, and a section of more than 1,500 characters at its paragraphs, with a short overlap. Each chunk keeps its number, its section and the name of the splitting rules that made it. Its embedding and the name of the embedding model are added later. The title and the section are embedded together with the text. It belongs to one stored document, which holds the source id, the access label and the metadata, so a citation can point back to the exact passage.
 - **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
 
-Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Retrieval filters on it. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search. A chunk always has the label of its document.
+Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Retrieval will filter on it. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search. A chunk always has the label of its document.
 
-Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. A changed document gets all its new chunks, and the old ones are removed. A new date on a document is saved, but does not count as new content. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. The embeddings of a page are made before its transaction opens. If one fails, nothing of the page is stored, because a connector may compare the source with its position and would never correct a page stored in part. A document that can never be embedded, for example one with more than 500 chunks, is refused and loses its older version.
+Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. A changed document gets all its new chunks, and the old ones are removed. A new date on a document is saved, but does not count as new content. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. A page is stored as a whole or not at all, because a connector may compare the source with its position and would never correct a page stored in part. A document with more than 500 chunks is refused and loses its older version.
+
+**Embeddings are added after the text is stored**, so a stopped embedding server holds back no new text, removal or access label. The order is:
+
+1. The page is stored in one transaction: full text, access label, chunks and position. Chunks of new or changed text have no embedding yet, and the old chunks are gone. A new title, other splitting rules or another embedding model also remove the old embeddings, once the document is read again. A new access label alone keeps them.
+2. The worker looks in the `documents` table for documents that wait, takes the one that has been due the longest, and makes its embeddings.
+3. Each batch is saved only if the document still has the same title and the same chunks.
+
+What waits is written in the document's own row and not in the job table, so it cannot disagree with the stored text, and it survives a restart. At the start and after a failure, the embedding server first has to embed a full batch of large test texts. While it cannot, no document uses up a try. A document that fails three times while the server works keeps its text, and is not tried again until its title or text changes or a person asks for a reread.
+
+The searches over documents are not built yet. When they are, a search by meaning will leave out chunks without an embedding, and keyword search will still find them. The embedding of an older text is never kept.
 
 ## How a question is answered
 

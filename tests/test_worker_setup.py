@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 from wazuh_samples import RUNBOOK_DOCUMENTS, read_assets
 
+from knowledge_platform.embedding.settings import MAX_TIMEOUT_SECONDS
 from knowledge_platform.ingestion import split_text
+from knowledge_platform.ingestion.missing_embeddings import EXTRA_SECONDS
 from knowledge_platform.packs.wazuh import PACK
 
 ROOT = Path(__file__).parents[1]
@@ -36,6 +38,17 @@ def worker_service() -> str:
 )
 def test_the_worker_is_optional_limited_and_cannot_change_the_samples(setting: str) -> None:
     assert setting in worker_service()
+
+
+def test_a_stop_leaves_time_for_the_longest_call_to_the_embedding_server() -> None:
+    found = re.search(
+        r"^stop_grace_period: (?:(\d+)m)?(?:(\d+)s)?$", worker_service(), re.MULTILINE
+    )
+    assert found is not None
+    seconds = 60 * int(found[1] or 0) + int(found[2] or 0)
+
+    # And ten seconds to save the answer.
+    assert seconds >= MAX_TIMEOUT_SECONDS + EXTRA_SECONDS + 10
 
 
 def test_the_worker_gets_only_its_own_password() -> None:
@@ -88,7 +101,7 @@ def test_the_guide_and_the_check_name_the_numbers_of_the_samples() -> None:
 
     assert f"110 alerts, {assets} assets and {runbooks} runbooks" in guide
     assert f"The answer is 110, {assets}, {runbooks}, {chunks} and {chunks}." in guide
-    assert f'EXPECTED="110 alerts, {assets} assets"' in check
+    assert f'EXPECTED="110 alerts, {assets} assets, {runbooks} runbooks"' in check
 
 
 def run_check(tmp_path: Path, *arguments: str, rows: str = "0") -> tuple[int, str, str]:

@@ -1,4 +1,4 @@
-"""Reads every source at its own interval, through the job table."""
+"""Reads every source at its own interval, through the job table, and adds missing embeddings."""
 
 import asyncio
 import logging
@@ -14,8 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from knowledge_platform.connectors import ReadResult, read_source
 from knowledge_platform.core import ConnectorError, PositionMovedError, TemporaryConnectorError
-from knowledge_platform.embedding import Embedder, EmbeddingError, TemporaryEmbeddingError
-from knowledge_platform.ingestion import DatabasePageStore
+from knowledge_platform.embedding import Embedder
+from knowledge_platform.ingestion import DatabasePageStore, EmbeddingMaker
 from knowledge_platform.storage import (
     ClaimedJob,
     ClaimLostError,
@@ -40,8 +40,7 @@ from knowledge_platform.worker.jobs import (
 from knowledge_platform.worker.settings import KEEP_FAILED_DAYS, KEEP_FINISHED_DAYS
 from knowledge_platform.worker.sources import ReadableSource
 
-# Longer than one fetch and one call to the embedder can take. Every call and every stored page
-# starts it again.
+# Longer than one fetch can take. Every stored page starts it again.
 CLAIM_TIME = timedelta(minutes=5)
 FETCH_LIMIT_SECONDS = 120
 # A source that asks for no wait still gets one, or its tries are used up at once.
@@ -101,15 +100,19 @@ class Worker:
         self._clock = clock
         self._poll_seconds = poll_seconds
         self._stopping = asyncio.Event()
+        self._embedding_maker = EmbeddingMaker(
+            engine, embedder, clock=clock, should_stop=self._stopping.is_set
+        )
 
     def stop(self) -> None:
-        """Let every reader finish its page, then end `run`."""
+        """Let every reader finish its page, and the current call to the embedder, then end."""
         self._stopping.set()
 
     async def run(self) -> None:
         async with asyncio.TaskGroup() as group:
             group.create_task(self._repeat("adding jobs", self.add_due_jobs))
             group.create_task(self._repeat("removing old jobs", self.remove_old_jobs))
+            group.create_task(self._repeat("adding embeddings", self.embed_next_document))
             for _ in range(self._concurrency):
                 group.create_task(self._repeat("running jobs", self.run_next_job))
         for state in self._states.values():
@@ -196,6 +199,10 @@ class Worker:
             self._next_removal = now + REMOVE_INTERVAL_SECONDS
         return may_have_more
 
+    async def embed_next_document(self) -> bool:
+        """Make the missing embeddings of one document. Returns False when none could be made."""
+        return await self._embedding_maker.embed_next_document()
+
     async def run_next_job(self) -> bool:
         """Run one job. Returns False when none was due."""
         async with self._engine.begin() as connection:
@@ -228,9 +235,7 @@ class Worker:
             await self._end_after_other_reader(job, state)
         except TemporaryConnectorError as error:
             await self._retry(job, state, error, wait=error.retry_after)
-        except TemporaryEmbeddingError as error:
-            await self._retry(job, state, error, wait=None)
-        except (ConnectorError, EmbeddingError) as error:
+        except ConnectorError as error:
             await self._stop_source(job, state, error)
         except ClaimLostError:
             raise
@@ -250,9 +255,10 @@ class Worker:
             state.readable.source,
             DatabasePageStore(
                 self._engine,
-                self._embedder,
+                embedding_model=self._embedder.model_version,
                 keep_claim=keep_claim,
-                should_stop=self._stopping.is_set,
+                # Only a person asks for a reread.
+                retry_failed_embeddings=from_start,
             ),
             from_start=from_start,
             remove_missing=from_start and payload.remove_missing,
@@ -356,9 +362,7 @@ class Worker:
         note = "Later ones with this error are only counted, until the source can be read again"
         _log_failed_job(job.job_id, job.kind, f"{detail}. {note}")
 
-    async def _stop_source(
-        self, job: ClaimedJob, state: _State, error: ConnectorError | EmbeddingError
-    ) -> None:
+    async def _stop_source(self, job: ClaimedJob, state: _State, error: ConnectorError) -> None:
         state.stopped = True
         source, instance = state.readable.key
         stopped = f"{source} {instance}: stopped until the worker restarts"
@@ -380,15 +384,15 @@ def _log_failed_job(job_id: int, kind: str, error: str) -> None:
 
 
 def _error_name(error: Exception) -> str:
-    known = isinstance(error, ConnectorError | EmbeddingError | SQLAlchemyError)
+    known = isinstance(error, ConnectorError | SQLAlchemyError)
     return type(error).__name__ if known else "UnexpectedError"
 
 
 def _describe(error: Exception) -> str:
-    """Say what went wrong. Only the messages of a connector and the embedder are safe to show."""
+    """Say what went wrong. Only the messages of a connector are safe to show."""
     if isinstance(error, SQLAlchemyError):
         return describe_database_error(error)
-    if isinstance(error, ConnectorError | EmbeddingError):
+    if isinstance(error, ConnectorError):
         # Quoted, because a file name in it could hold a line break and fake a log line.
         return f"{type(error).__name__}: {str(error)[:MAX_MESSAGE_LENGTH]!r}"
     frames = extract_tb(error.__traceback__)

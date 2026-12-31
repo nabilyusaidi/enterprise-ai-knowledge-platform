@@ -4,7 +4,8 @@ from types import MappingProxyType
 
 import psycopg
 from sqlalchemy import URL, Engine, ExceptionContext, event
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from knowledge_platform.storage.settings import DatabaseSettings
@@ -12,6 +13,8 @@ from knowledge_platform.storage.settings import DatabaseSettings
 MILLISECONDS = 1000
 # The SQLSTATE class of values the server cannot read. Its main message quotes the value.
 _BAD_VALUE_CLASS = "22"
+# No connection, no room (disk, memory or connections), and a server that is stopping.
+_OUTAGE_CLASSES = ("08", "53", "57P")
 # The server cannot report anything when the network to it is gone. These give up after about
 # 25 seconds without a sign of life, also while a query is running.
 _NETWORK_CHECKS = MappingProxyType(
@@ -88,6 +91,24 @@ def describe_database_error(error: SQLAlchemyError) -> str:
     sqlstate = getattr(getattr(error, "orig", None), "sqlstate", None)
     name = type(error).__name__
     return name if sqlstate is None else f"{name} (SQLSTATE {sqlstate})"
+
+
+def is_database_outage(error: Exception) -> bool:
+    """Say whether the database could not be used at all, whatever was asked of it.
+
+    A statement that took too long is not an outage: it can fail the same way every time.
+    """
+    if isinstance(error, PoolTimeoutError):
+        return True
+    if not isinstance(error, DBAPIError):
+        return False
+    sqlstate = getattr(error.orig, "sqlstate", None)
+    if sqlstate is None:
+        # The driver noticed it by itself, for example a connection that was refused or lost.
+        return error.connection_invalidated or isinstance(
+            error.orig, psycopg.OperationalError | psycopg.InterfaceError
+        )
+    return error.connection_invalidated or sqlstate.startswith(_OUTAGE_CLASSES)
 
 
 def _shorten_message(context: ExceptionContext) -> None:

@@ -4,18 +4,18 @@ The file connector compares the source with its saved position. What a failed pa
 would never be corrected, because the position does not know about it.
 """
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import pytest
-from fake_embedder import FakeEmbedder
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from knowledge_platform.connectors import read_source
 from knowledge_platform.core import Document, PackSource, RawItem
-from knowledge_platform.embedding import TemporaryEmbeddingError
 from knowledge_platform.ingestion import DatabasePageStore, page_store
 from knowledge_platform.packs.wazuh.file_connector import FileConnector, FileItem
+from knowledge_platform.storage import ChunkedDocument, store_documents
 from knowledge_platform.storage.documents import documents
 
 pytestmark = pytest.mark.anyio
@@ -51,15 +51,16 @@ class Folder:
         ]
 
 
-class FailingEmbedder(FakeEmbedder):
-    """The server goes down when it gets to the text "unlucky"."""
+class FailingWrite:
+    """The database goes away when it gets to the text "unlucky"."""
 
     down = True
 
-    async def embed_documents(self, texts: list[str]) -> tuple[tuple[float, ...], ...]:
-        if self.down and any("unlucky" in text for text in texts):
-            raise TemporaryEmbeddingError("down")
-        return await super().embed_documents(texts)
+    async def __call__(self, connection: AsyncConnection, items: Iterable[ChunkedDocument]) -> int:
+        items = list(items)
+        if self.down and any("unlucky" in item.document.text for item in items):
+            raise ConnectionError
+        return await store_documents(connection, items)
 
 
 async def _stored(engine: AsyncEngine) -> dict[str, Item]:
@@ -86,17 +87,18 @@ async def test_a_change_that_is_taken_back_after_a_failed_page_leaves_nothing(
     # Every document in a statement of its own.
     monkeypatch.setattr(page_store, "CHUNKS_PER_GROUP", 1)
     before = {"a.md": ("soc", "First version."), "k.md": ("soc", "Always here.")}
-    folder, embedder = Folder(before), FailingEmbedder()
-    store = DatabasePageStore(app_engine, embedder)
+    folder, write = Folder(before), FailingWrite()
+    monkeypatch.setattr(page_store, "store_documents", write)
+    store = DatabasePageStore(app_engine, embedding_model="fake-model@1")
     await read_source(folder.connector, SOURCE, store)
     changed = {**before, **during, "z.md": ("soc", "An unlucky text.")}
     folder.items = {name: item for name, item in changed.items() if item is not None}
-    with pytest.raises(TemporaryEmbeddingError):
+    with pytest.raises(ConnectionError):
         await read_source(folder.connector, SOURCE, store)
     assert await _stored(app_engine) == before
 
     folder.items = before | {"z.md": ("soc", "An unlucky text.")}
-    embedder.down = False
+    write.down = False
     result = await read_source(folder.connector, SOURCE, store)
 
     assert await _stored(app_engine) == folder.items
@@ -109,8 +111,9 @@ async def test_the_counts_after_a_failed_page_cover_the_whole_page(
     monkeypatch.setattr(page_store, "CHUNKS_PER_GROUP", 1)
     text = "First version."
     folder = Folder(dict.fromkeys(("a.md", "b.md", "c.md", "d.md"), ("soc", text)))
-    embedder = FailingEmbedder()
-    store = DatabasePageStore(app_engine, embedder)
+    write = FailingWrite()
+    monkeypatch.setattr(page_store, "store_documents", write)
+    store = DatabasePageStore(app_engine, embedding_model="fake-model@1")
     await read_source(folder.connector, SOURCE, store)
     folder.items = {
         "a.md": ("soc", "Second version."),
@@ -118,10 +121,10 @@ async def test_the_counts_after_a_failed_page_cover_the_whole_page(
         "c.md": ("soc", "#\n" * (page_store.MAX_CHUNKS_PER_DOCUMENT + 1)),
         "z.md": ("soc", "An unlucky text."),
     }
-    with pytest.raises(TemporaryEmbeddingError):
+    with pytest.raises(ConnectionError):
         await read_source(folder.connector, SOURCE, store)
 
-    embedder.down = False
+    write.down = False
     result = await read_source(folder.connector, SOURCE, store)
 
     # Changed text, changed label, refused with an older version, new and removed.

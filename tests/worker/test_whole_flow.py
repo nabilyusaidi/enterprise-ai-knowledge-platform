@@ -6,7 +6,7 @@ import os
 import shutil
 import signal
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -129,14 +129,27 @@ async def _read_everything(worker: Worker) -> None:
     await worker.add_due_jobs()
     while await worker.run_next_job():
         pass
+    while await worker.embed_next_document():
+        pass
 
 
-async def _make_open_jobs_due(engine: AsyncEngine) -> None:
-    """Skip the wait before the next try, and the time that a dead worker still holds a job."""
+async def _make_open_work_due(engine: AsyncEngine) -> None:
+    """Skip the wait before the next try, and the time that a dead worker still holds its work."""
     async with engine.begin() as connection:
         await connection.execute(
             text("UPDATE jobs SET claimable_at = now() WHERE ended_at IS NULL")
         )
+        await connection.execute(
+            text(
+                "UPDATE documents SET embedding_due_at = now() WHERE embedding_due_at IS NOT NULL"
+            )
+        )
+
+
+async def _waiting_documents(engine: AsyncEngine) -> int:
+    query = text("SELECT count(*) FROM documents WHERE embedding_due_at IS NOT NULL")
+    async with engine.connect() as connection:
+        return await connection.scalar(query) or 0
 
 
 async def _finished_jobs(engine: AsyncEngine) -> int:
@@ -160,7 +173,10 @@ async def _run_program(
     *,
     limit_seconds: float = RUN_LIMIT_SECONDS,
 ) -> None:
-    """Run what `python -m knowledge_platform.worker` runs, until every source is read once."""
+    """Run what `python -m knowledge_platform.worker` runs, until all of its work is done once.
+
+    That is when every source is read and no document waits for an embedding.
+    """
     # The program goes by the real time, so no source should be due again during the test.
     environment = _environment(folder) | {"WORKER_INTERVAL_SECONDS": ONE_DAY}
     program = asyncio.create_task(
@@ -170,7 +186,7 @@ async def _run_program(
     )
     try:
         async with asyncio.timeout(limit_seconds):
-            while await _sources_read(engine) < SOURCES:
+            while await _sources_read(engine) < SOURCES or await _waiting_documents(engine):
                 # Awaited when it ended early, so the test shows its error.
                 if program.done():
                     await program
@@ -261,8 +277,8 @@ class InterruptedEmbedder(FakeEmbedder):
         self._call = call
         self._interrupt = interrupt
 
-    async def embed_documents(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
-        embeddings = await super().embed_documents(texts)
+    async def _answer(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
+        embeddings = await super()._answer(texts)
         if len(self.document_calls) == self._call:
             self._interrupt()
             await asyncio.sleep(0)
@@ -406,16 +422,23 @@ async def test_a_run_that_was_cut_off_ends_like_a_clean_run(
 
     cut_off = await _read_rows(app_engine, CONTENT)
     positions = {row[0] for row in cut_off["positions"]}
-    if interruption.source == "runbooks":
+    if interruption.table is None:
+        # The text is stored before the first call to the embedder.
+        assert cut_off["documents"] == clean["documents"]
+        assert "runbooks" in positions
+        embeddings = [row[4] for row in cut_off["chunks"]]
+        assert None in embeddings
+        assert any(embeddings)
+    elif interruption.source == "runbooks":
         assert (cut_off["documents"], cut_off["chunks"]) == ([], [])
         assert "runbooks" not in positions
     else:
         assert 0 < _counts(cut_off)[0] < ALERTS
         assert "wazuh" in positions
-    if interruption.how == "stopped":
+    if interruption.how == "stopped" and interruption.table is not None:
         assert await _open_job(app_engine, interruption.source) == ("waiting", "WorkerStopping")
 
-    await _make_open_jobs_due(app_engine)
+    await _make_open_work_due(app_engine)
     await _read_everything(_worker(app_engine, sources, FakeEmbedder(), minutes_later=1))
 
     assert await _read_rows(app_engine, CONTENT) == clean
@@ -431,31 +454,36 @@ async def _open_job(engine: AsyncEngine, source: str) -> tuple[str, str | None]:
     return status, error
 
 
-async def test_runbooks_changed_back_after_a_failed_read_keep_their_old_text(
+async def test_runbooks_change_while_the_embedding_server_is_down(
     app_engine: AsyncEngine, samples: Path
 ) -> None:
-    """The next read finds no change since the saved position, so nothing would repair them."""
     sources = load_sources(_environment(samples))
     await _read_everything(_worker(app_engine, sources, FakeEmbedder()))
     before = await _read_rows(app_engine, CONTENT)
-    names = ("changed-file.md", "new-account.md")
-    for name in names:
-        file = samples / "runbooks" / name
-        file.write_text(file.read_text(encoding="utf-8") + "\nA mistake.\n", encoding="utf-8")
-    # The first runbook gets its embeddings, and the second does not.
-    embedder = InterruptedEmbedder(call=len(names), interrupt=_server_is_down)
+    changed, gone = (samples / "runbooks" / name for name in ("changed-file.md", "new-account.md"))
+    changed.write_text(changed.read_text(encoding="utf-8") + "\nA mistake.\n", encoding="utf-8")
+    gone.unlink()
+    down = FakeEmbedder(error=TemporaryEmbeddingError("no answer"))
 
-    await _read_everything(_worker(app_engine, sources, embedder, minutes_later=1))
+    await _read_everything(_worker(app_engine, sources, down, minutes_later=1))
 
-    assert len(embedder.document_calls) == len(names)
-    assert await _read_rows(app_engine, CONTENT) == before
-    for name in names:
-        shutil.copy2(SAMPLES_FOLDER / "runbooks" / name, samples / "runbooks" / name)
-    await _make_open_jobs_due(app_engine)
+    during = await _read_rows(app_engine, CONTENT)
+    assert _counts(during) == (ALERTS, ASSETS, RUNBOOKS - 1)
+    assert during["positions"] != before["positions"]
+    chunks = _of_document(during["chunks"], changed.name)
+    assert "A mistake." in str(chunks[-1][3])
+    assert {row[4] for row in chunks} == {None}
+    assert [row for row in during["chunks"] if row[0] != changed.name] == [
+        row for row in before["chunks"] if row[0] not in {changed.name, gone.name}
+    ]
 
+    for file in (changed, gone):
+        shutil.copy2(SAMPLES_FOLDER / "runbooks" / file.name, file)
     await _read_everything(_worker(app_engine, sources, FakeEmbedder(), minutes_later=2))
 
-    assert await _read_rows(app_engine, CONTENT) == before
+    after = await _read_rows(app_engine, CONTENT)
+    # The position lists the file that came back last.
+    assert {**after, "positions": None} == {**before, "positions": None}
 
 
 async def test_a_changed_runbook_gets_new_chunks_and_the_others_stay(

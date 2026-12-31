@@ -6,19 +6,23 @@ from collections.abc import Sequence
 from hashlib import sha256
 
 from knowledge_platform.embedding import EmbeddingError
+from knowledge_platform.ingestion.embedding_text import CHECK_START
 
 
 class FakeEmbedder:
     """Gives the same text the same embedding every time, and remembers what it was asked.
 
     It refuses the same texts as the real client, except those that are too long. With `error`
-    set, every other call raises it, as when the server is down.
+    set, every other call raises it, as when the server is down. The batch that only checks the
+    server is counted in `checks`. A subclass changes `_answer`, which gets all other batches.
     """
 
     def __init__(self, *, dimensions: int = 1024, error: EmbeddingError | None = None) -> None:
         self.model_version = "fake-model@1"
         self.dimensions = dimensions
         self.batch_size = 32
+        self.timeout_seconds = 30
+        self.checks = 0
         self.error = error
         self.document_calls: list[tuple[str, ...]] = []
         self.queries: list[str] = []
@@ -27,7 +31,16 @@ class FakeEmbedder:
         if isinstance(texts, str):
             raise TypeError("texts must be a list of texts, not one text")
         texts = tuple(texts)
+        if texts and texts[0].startswith(CHECK_START):
+            self.checks += 1
+            return self._embed_all(texts)
+        return await self._answer(texts)
+
+    async def _answer(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
         self.document_calls.append(texts)
+        return self._embed_all(texts)
+
+    def _embed_all(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
         for text in texts:
             _check(text)
         return tuple(map(self._embed, texts))

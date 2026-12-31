@@ -9,6 +9,10 @@ from pydantic import BeforeValidator, Field, ValidationError
 
 from knowledge_platform.core import ReadOnlyModel
 
+# The worker checks the server and then makes embeddings, so two requests must fit in the five
+# minutes that it holds a document.
+MAX_TIMEOUT_SECONDS = 120
+
 _ADDRESS = re.compile(r"(https?://(?:[\w.-]+|\[[0-9a-f:]+\])(?::(\d{1,5}))?)/?", re.ASCII)
 
 
@@ -83,7 +87,7 @@ class EmbeddingSettings(ReadOnlyModel):
     # The server refuses more than 32 texts in one request, its default limit.
     batch_size: _WholeNumber = Field(default=32, ge=1, le=32)
     # For one request, so for one batch of documents.
-    timeout_seconds: _WholeNumber = Field(default=30, ge=1, le=300)
+    timeout_seconds: _WholeNumber = Field(default=30, ge=1, le=MAX_TIMEOUT_SECONDS)
 
 
 def load_embedding_settings(environment: Mapping[str, str]) -> EmbeddingSettings:

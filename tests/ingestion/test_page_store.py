@@ -3,7 +3,6 @@ from collections.abc import Iterable
 from typing import Any
 
 import pytest
-from fake_embedder import FakeEmbedder
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from wazuh_samples import ALERT_RECORDS, RUNBOOK_DOCUMENTS
@@ -38,7 +37,7 @@ def make_document_page(*items: Document, **changes: Any) -> MappedPage:  # noqa:
 
 
 def make_store(engine: AsyncEngine, **options: Any) -> DatabasePageStore:  # noqa: ANN401
-    return DatabasePageStore(engine, FakeEmbedder(), **options)
+    return DatabasePageStore(engine, embedding_model="fake-model@1", **options)
 
 
 async def lose_claim(_connection: AsyncConnection) -> None:

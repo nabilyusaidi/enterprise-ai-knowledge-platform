@@ -100,6 +100,10 @@ class EmbeddingClient:
     def batch_size(self) -> int:
         return self._settings.batch_size
 
+    @property
+    def timeout_seconds(self) -> int:
+        return self._settings.timeout_seconds
+
     async def embed_documents(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """One embedding for each text, in the same order. When one text fails, the call fails.
 

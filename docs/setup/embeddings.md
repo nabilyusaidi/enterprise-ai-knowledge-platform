@@ -56,7 +56,7 @@ The API and the worker read these variables. All of them are optional.
 | `EMBEDDINGS_URL` | `http://127.0.0.1:8090` | Address of the server. Change it together with `EMBEDDINGS_PORT`. A container of this Compose project uses `http://embeddings`. A server on another machine must use `https`: with `http`, anyone on the network between can read the documents and questions. The platform does not check this. |
 | `EMBEDDINGS_MODEL` | `Qwen/Qwen3-Embedding-0.6B` | Name of the model. It must be one that the code knows, because the prefix for questions and the size of an embedding belong to it. |
 | `EMBEDDINGS_BATCH_SIZE` | `32` | Documents in one request, from 1 to 32 |
-| `EMBEDDINGS_TIMEOUT_SECONDS` | `30` | Time limit for one request, from 1 to 300. The worker waits at most 120 seconds, also when this is higher |
+| `EMBEDDINGS_TIMEOUT_SECONDS` | `30` | Time limit for one request, from 1 to 120 |
 
 ## Change the model
 
@@ -66,7 +66,7 @@ The API and the worker read these variables. All of them are optional.
 4. Start the worker.
 5. [Read each source of documents from the start](worker.md#read-a-source-from-the-start).
 
-Until a document is read again, it keeps the embeddings of the old model.
+Until a document is read again, it keeps the embeddings of the old model. When it is read again, they are removed at once, and the worker then adds the new ones.
 
 ## Test against the real model
 

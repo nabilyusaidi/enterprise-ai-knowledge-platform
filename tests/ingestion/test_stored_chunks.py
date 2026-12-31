@@ -1,7 +1,6 @@
 """How the page store turns documents into chunks with embeddings."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,14 +10,18 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from wazuh_samples import ALERT_RECORDS, RUNBOOK_DOCUMENTS
 
-from knowledge_platform.connectors import MappedPage, ReadStoppedError, StoredPage
-from knowledge_platform.core import Document, PositionMovedError, Record, SourceRef
+from knowledge_platform.connectors import MappedPage, StoredPage
+from knowledge_platform.core import Document, Record, SourceRef
 from knowledge_platform.embedding import (
-    EmbeddingError,
     TemporaryEmbeddingError,
-    TextTooLongError,
 )
-from knowledge_platform.ingestion import DatabasePageStore, page_store, split_text
+from knowledge_platform.ingestion import (
+    DatabasePageStore,
+    EmbeddingMaker,
+    embedding_text,
+    page_store,
+    split_text,
+)
 from knowledge_platform.storage import (
     Chunk,
     ChunkedDocument,
@@ -64,26 +67,29 @@ async def stored(engine: AsyncEngine, *items: Document) -> list[ChunkedDocument 
     return [found.get(item.ref) for item in items]
 
 
-class PickyEmbedder(FakeEmbedder):
-    """Refuses a whole call when one text holds the word "long", as the real server does."""
+class Ingestion:
+    """Stores pages as the worker does, and makes the missing embeddings after each of them."""
 
-    async def embed_documents(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
-        embeddings = await super().embed_documents(texts)
-        if any("long" in text for text in texts):
-            raise TextTooLongError("texts 1 to 2 of 2")
-        return embeddings
+    def __init__(self, engine: AsyncEngine, embedder: FakeEmbedder, **options: Any) -> None:  # noqa: ANN401
+        self._engine = engine
+        self._embedder = embedder
+        self._options = options
 
+    async def store_page(self, page: MappedPage) -> StoredPage:
+        # A new one each time, because the model of an embedder changes in some tests.
+        store = DatabasePageStore(
+            self._engine, embedding_model=self._embedder.model_version, **self._options
+        )
+        result = await store.store_page(page)
+        maker = EmbeddingMaker(self._engine, self._embedder)
+        while await maker.embed_next_document():
+            pass
+        return result
 
-class HookedEmbedder(FakeEmbedder):
-    """Runs a step of the test while the page store waits for embeddings."""
-
-    def __init__(self, step: Callable[[], Awaitable[None]]) -> None:
-        super().__init__()
-        self._step = step
-
-    async def embed_documents(self, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
-        await self._step()
-        return await super().embed_documents(texts)
+    async def load_position(self, source: str, instance: str) -> str | None:
+        return await DatabasePageStore(self._engine, embedding_model="").load_position(
+            source, instance
+        )
 
 
 async def test_every_passage_is_stored_with_its_section_and_embedding(
@@ -92,7 +98,7 @@ async def test_every_passage_is_stored_with_its_section_and_embedding(
     embedder = FakeEmbedder()
     document = make_document()
 
-    result = await DatabasePageStore(app_engine, embedder).store_page(make_page(document))
+    result = await Ingestion(app_engine, embedder).store_page(make_page(document))
 
     (found,) = await stored(app_engine, document)
     assert result == StoredPage(changed=1)
@@ -128,7 +134,7 @@ async def test_the_title_is_embedded_once(
 ) -> None:
     embedder = FakeEmbedder()
 
-    await DatabasePageStore(app_engine, embedder).store_page(
+    await Ingestion(app_engine, embedder).store_page(
         make_page(make_document(title=title, text=text))
     )
 
@@ -138,7 +144,7 @@ async def test_the_title_is_embedded_once(
 
 async def test_every_runbook_is_stored_and_a_rerun_embeds_nothing(app_engine: AsyncEngine) -> None:
     embedder = FakeEmbedder()
-    store = DatabasePageStore(app_engine, embedder)
+    store = Ingestion(app_engine, embedder)
     page = make_page(*RUNBOOK_DOCUMENTS)
 
     first = await store.store_page(page)
@@ -169,7 +175,7 @@ async def test_other_details_are_saved_without_new_embeddings(
     app_engine: AsyncEngine, changes: dict[str, Any]
 ) -> None:
     embedder = FakeEmbedder()
-    store = DatabasePageStore(app_engine, embedder)
+    store = Ingestion(app_engine, embedder)
     await store.store_page(make_page(make_document()))
     (before,) = await stored(app_engine, make_document())
     changed = make_document(**changes)
@@ -189,7 +195,7 @@ async def test_a_change_that_counts_replaces_every_chunk(
 ) -> None:
     other = make_document("other.md")
     embedder = FakeEmbedder()
-    store = DatabasePageStore(app_engine, embedder)
+    store = Ingestion(app_engine, embedder)
     await store.store_page(make_page(make_document(), other))
     embedder.document_calls.clear()
     document = make_document()
@@ -221,7 +227,7 @@ async def test_a_document_stored_whole_gets_chunks_and_embeddings(app_engine: As
     async with app_engine.begin() as connection:
         await store_documents(connection, [ChunkedDocument(document=document, chunks=(whole,))])
 
-    await DatabasePageStore(app_engine, FakeEmbedder()).store_page(make_page(document))
+    await Ingestion(app_engine, FakeEmbedder()).store_page(make_page(document))
 
     (found,) = await stored(app_engine, document)
     assert len(found.chunks) == 3
@@ -232,61 +238,10 @@ async def test_records_make_no_embedding_call(app_engine: AsyncEngine) -> None:
     embedder = FakeEmbedder(error=TemporaryEmbeddingError("down"))
     page = make_page(*ALERT_RECORDS[:3], source="wazuh", instance="lab", item_type=Record)
 
-    result = await DatabasePageStore(app_engine, embedder).store_page(page)
+    result = await Ingestion(app_engine, embedder).store_page(page)
 
     assert result.changed == 3
     assert embedder.document_calls == []
-
-
-@pytest.mark.parametrize("error", [TemporaryEmbeddingError("down"), EmbeddingError("wrong model")])
-async def test_a_failure_of_the_server_stores_nothing_and_keeps_the_position(
-    app_engine: AsyncEngine, error: EmbeddingError
-) -> None:
-    embedder = FakeEmbedder()
-    store = DatabasePageStore(app_engine, embedder)
-    old, new = make_document("old.md"), make_document("new.md")
-    await store.store_page(make_page(old, cursor="1"))
-    embedder.error = error
-
-    with pytest.raises(type(error)):
-        await store.store_page(
-            make_page(new, make_document("old.md", title="b"), expected="1", cursor="2")
-        )
-
-    assert [found and found.document for found in await stored(app_engine, old, new)] == [
-        old,
-        None,
-    ]
-    assert await store.load_position("runbooks", "samples") == "1"
-
-
-async def test_a_model_with_another_size_is_refused_before_any_call(
-    app_engine: AsyncEngine,
-) -> None:
-    embedder = FakeEmbedder(dimensions=8)
-
-    with pytest.raises(EmbeddingError, match="8 numbers"):
-        await DatabasePageStore(app_engine, embedder).store_page(make_page(make_document()))
-
-    assert embedder.document_calls == []
-
-
-async def test_a_text_that_is_too_long_holds_up_no_other_document(app_engine: AsyncEngine) -> None:
-    before, after = make_document("a.md"), make_document("c.md")
-    refused = make_document("b.md", text="A long story.")
-    store = DatabasePageStore(app_engine, PickyEmbedder())
-
-    result = await store.store_page(make_page(before, refused, after, cursor="1"))
-
-    assert result.changed == 2
-    assert [error.ref for error in result.refused] == [refused.ref]
-    assert "long story" not in str(result.refused[0])
-    assert [item is not None for item in await stored(app_engine, before, refused, after)] == [
-        True,
-        False,
-        True,
-    ]
-    assert await store.load_position("runbooks", "samples") == "1"
 
 
 async def test_a_document_with_too_many_chunks_is_refused_before_any_call(
@@ -297,67 +252,25 @@ async def test_a_document_with_too_many_chunks_is_refused_before_any_call(
     fits = make_document("a.md", text="#\n" * limit)
     refused = make_document("b.md", text="#\n" * (limit + 1))
 
-    result = await DatabasePageStore(app_engine, embedder).store_page(make_page(refused, fits))
+    result = await Ingestion(app_engine, embedder).store_page(make_page(refused, fits))
 
     assert (result.changed, [error.ref for error in result.refused]) == (1, [refused.ref])
     assert f"more than {limit} chunks" in str(result.refused[0])
     assert sum(map(len, embedder.document_calls)) == limit
 
 
-async def test_each_call_fits_one_request_and_renews_the_claim(app_engine: AsyncEngine) -> None:
-    steps = []
-
-    async def renew(_connection: AsyncConnection) -> None:
-        steps.append("renewed")
-
-    async def note() -> None:
-        steps.append("called")
-
-    embedder = HookedEmbedder(note)
-    embedder.batch_size = 2
-    document = make_document()
-
-    await DatabasePageStore(app_engine, embedder, keep_claim=renew).store_page(make_page(document))
-
-    assert [len(call) for call in embedder.document_calls] == [2, 1]
-    assert len((await stored(app_engine, document))[0].chunks) == 3
-    # The last one is in the transaction that stores the page.
-    assert steps == [*["called", "renewed"] * 2, "renewed"]
-
-
-async def test_a_refused_call_renews_the_claim_too(app_engine: AsyncEngine) -> None:
-    renewals = 0
-
-    async def renew(_connection: AsyncConnection) -> None:
-        nonlocal renewals
-        renewals += 1
-
-    embedder = PickyEmbedder()
-    items = [make_document(f"{number}.md", text="A long story.") for number in range(3)]
-
-    await DatabasePageStore(app_engine, embedder, keep_claim=renew).store_page(make_page(*items))
-
-    assert renewals == len(items) + 1
-
-
-@pytest.mark.parametrize("renewals", [1, 2], ids=["while embedding", "at the end"])
 async def test_a_lost_claim_keeps_nothing_of_the_page(
-    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, renewals: int
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
     kept, refused, gone = (make_document(name) for name in ("a.md", "b.md", "c.md"))
-    await DatabasePageStore(app_engine, FakeEmbedder()).store_page(
+    await Ingestion(app_engine, FakeEmbedder()).store_page(
         make_page(kept, refused, gone, cursor="1")
     )
-    embedder = FakeEmbedder()
-    left = renewals
 
     async def lose(_connection: AsyncConnection) -> None:
-        nonlocal left
-        left -= 1
-        if left == 0:
-            raise ClaimLostError
+        raise ClaimLostError
 
-    store = DatabasePageStore(app_engine, embedder, keep_claim=lose)
+    store = Ingestion(app_engine, FakeEmbedder(), keep_claim=lose)
     many = "#\n" * (page_store.MAX_CHUNKS_PER_DOCUMENT + 1)
     page = make_page(
         make_document("a.md", access_label="admins"),
@@ -370,92 +283,10 @@ async def test_a_lost_claim_keeps_nothing_of_the_page(
     with pytest.raises(ClaimLostError):
         await store.store_page(page)
 
-    assert len(embedder.document_calls) == 1
     found = await stored(app_engine, kept, refused, gone, make_document("new.md"))
     assert [item and item.document for item in found] == [kept, refused, gone, None]
     assert await store.load_position("runbooks", "samples") == "1"
     assert caplog.messages == []
-
-
-async def test_a_slow_server_counts_as_a_temporary_failure(
-    app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(page_store, "CALL_LIMIT_SECONDS", 0.05)
-
-    async def hang() -> None:
-        await asyncio.sleep(30)
-
-    store = DatabasePageStore(app_engine, HookedEmbedder(hang))
-    with pytest.raises(TemporaryEmbeddingError, match="too long to answer"):
-        await store.store_page(make_page(make_document()))
-
-
-async def test_no_connection_is_held_while_waiting_for_embeddings(app_engine: AsyncEngine) -> None:
-    in_use = []
-
-    async def look() -> None:
-        in_use.append(app_engine.pool.checkedout())
-
-    await DatabasePageStore(app_engine, HookedEmbedder(look)).store_page(
-        make_page(make_document())
-    )
-
-    assert in_use == [0]
-
-
-@pytest.mark.parametrize("position", [None, "1"])
-@pytest.mark.parametrize(
-    "newer",
-    [
-        {"access_label": "admins"},
-        {"metadata": {"rules": ("5710",)}},
-        {"updated_at": datetime(2026, 12, 28, tzinfo=UTC)},
-        {"text": "Newer."},
-        None,
-    ],
-    ids=["label", "metadata", "date", "text", "removed"],
-)
-@pytest.mark.parametrize("refused", [False, True], ids=["kept", "refused"])
-async def test_an_older_page_never_replaces_what_another_reader_stored_since(
-    app_engine: AsyncEngine, position: str | None, newer: dict[str, Any] | None, *, refused: bool
-) -> None:
-    first = make_document()
-    plain = DatabasePageStore(app_engine, FakeEmbedder())
-    await plain.store_page(make_page(first, cursor=position))
-    after = None if newer is None else make_document(**newer)
-
-    async def interfere() -> None:
-        # Without a new position, which would be noticed anyway.
-        changes = {"deleted": (first.ref,)} if after is None else {}
-        items = () if after is None else (after,)
-        await plain.store_page(make_page(*items, expected=position, **changes))
-
-    many = "#\n" * (page_store.MAX_CHUNKS_PER_DOCUMENT + 1)
-    older = make_document(text=many) if refused else make_document(kind="article")
-    page = make_page(older, make_document("new.md"), expected=position, cursor="2")
-    with pytest.raises(PositionMovedError):
-        await DatabasePageStore(app_engine, HookedEmbedder(interfere)).store_page(page)
-
-    found = await stored(app_engine, first, make_document("new.md"))
-    assert [item and item.document for item in found] == [after, None]
-    assert await plain.load_position("runbooks", "samples") == position
-
-
-async def test_a_reader_whose_position_was_moved_writes_nothing_more(
-    app_engine: AsyncEngine,
-) -> None:
-    plain = DatabasePageStore(app_engine, FakeEmbedder())
-    newer = make_document(text="Newer.")
-
-    async def interfere() -> None:
-        await plain.store_page(make_page(newer, cursor="2"))
-
-    with pytest.raises(PositionMovedError):
-        await DatabasePageStore(app_engine, HookedEmbedder(interfere)).store_page(
-            make_page(make_document(text="Older."), cursor="1")
-        )
-
-    assert (await stored(app_engine, newer))[0].document == newer
 
 
 async def test_two_readers_of_one_page_do_not_block_each_other_for_ever(
@@ -464,7 +295,7 @@ async def test_two_readers_of_one_page_do_not_block_each_other_for_ever(
     monkeypatch.setattr(page_store, "CHUNKS_PER_GROUP", 3)
     items = [make_document(f"{number}.md") for number in range(6)]
     pages = make_page(*items, cursor="1"), make_page(*reversed(items), cursor="1")
-    stores = [DatabasePageStore(app_engine, FakeEmbedder()) for _ in pages]
+    stores = [DatabasePageStore(app_engine, embedding_model="fake-model@1") for _ in pages]
 
     async with asyncio.timeout(20):
         results = await asyncio.gather(
@@ -491,7 +322,7 @@ async def test_a_large_page_is_written_in_several_statements_of_one_transaction(
     event.listen(app_engine.sync_engine, "before_cursor_execute", note)
     event.listen(app_engine.sync_engine, "commit", lambda _connection: steps.append("commit"))
 
-    result = await DatabasePageStore(app_engine, FakeEmbedder()).store_page(
+    result = await DatabasePageStore(app_engine, embedding_model="fake-model@1").store_page(
         make_page(*items, cursor="1")
     )
 
@@ -504,15 +335,11 @@ def test_the_largest_document_fits_in_one_group() -> None:
     assert page_store.CHUNKS_PER_GROUP >= page_store.MAX_CHUNKS_PER_DOCUMENT
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["A long story.", "#\n" * (page_store.MAX_CHUNKS_PER_DOCUMENT + 1)],
-    ids=["long text", "many chunks"],
-)
 async def test_a_refused_document_loses_its_older_version(
-    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, text: str
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = DatabasePageStore(app_engine, PickyEmbedder())
+    store = Ingestion(app_engine, FakeEmbedder())
+    text = "#\n" * (page_store.MAX_CHUNKS_PER_DOCUMENT + 1)
     old = make_document(access_label="everyone")
     await store.store_page(make_page(old))
 
@@ -528,59 +355,8 @@ async def test_a_refused_document_loses_its_older_version(
     assert "'runbooks' 'samples' 'a.md'" in line
 
 
-async def test_a_page_that_fails_at_its_last_call_changes_nothing(
-    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
-) -> None:
-    embedder = PickyEmbedder()
-    store = DatabasePageStore(app_engine, embedder)
-    names = ("a.md", "b.md", "c.md", "d.md")
-    old = [make_document(name) for name in names]
-    await store.store_page(make_page(*old, cursor="1"))
-    page = make_page(
-        make_document("a.md", access_label="admins"),
-        make_document("b.md", text="A long story."),
-        make_document("c.md", text="Changed."),
-        make_document("last.md"),
-        deleted=(old[3].ref,),
-        expected="1",
-        cursor="2",
-    )
-    embedder.document_calls.clear()
-    embed = embedder.embed_documents
-
-    async def fail_at_the_last(texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
-        if len(embedder.document_calls) == 2:
-            raise TemporaryEmbeddingError("down")
-        return await embed(texts)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(embedder, "embed_documents", fail_at_the_last)
-        with pytest.raises(TemporaryEmbeddingError):
-            await store.store_page(page)
-
-    found = await stored(app_engine, *old, page.items[3])
-    assert [item and item.document for item in found] == [*old, None]
-    assert await store.load_position("runbooks", "samples") == "1"
-    assert caplog.messages == []
-
-    result = await store.store_page(page)
-
-    found = await stored(app_engine, *page.items, old[3])
-    assert [item and item.document for item in found] == [
-        page.items[0],
-        None,
-        page.items[2],
-        page.items[3],
-        None,
-    ]
-    assert (result.changed, len(result.refused)) == (5, 1)
-    assert await store.load_position("runbooks", "samples") == "2"
-    (line,) = caplog.messages
-    assert "The older version was removed" in line
-
-
 async def test_the_check_for_changes_reads_no_embedding(app_engine: AsyncEngine) -> None:
-    store = DatabasePageStore(app_engine, FakeEmbedder())
+    store = Ingestion(app_engine, FakeEmbedder())
     await store.store_page(make_page(make_document()))
     statements = []
     event.listen(
@@ -594,45 +370,6 @@ async def test_the_check_for_changes_reads_no_embedding(app_engine: AsyncEngine)
     assert not [statement for statement in statements if "chunks.embedding " in statement]
     assert not [statement for statement in statements if "chunks.embedding AS" in statement]
     assert not [statement for statement in statements if "INTO chunks" in statement]
-
-
-async def test_a_stop_between_two_calls_keeps_nothing_of_the_page(
-    app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(page_store, "CHUNKS_PER_GROUP", 3)
-    embedder = FakeEmbedder()
-    embedder.batch_size = 2
-    store = DatabasePageStore(
-        app_engine, embedder, should_stop=lambda: len(embedder.document_calls) >= 3
-    )
-    first, second = make_document("a.md"), make_document("b.md")
-
-    with pytest.raises(ReadStoppedError):
-        await store.store_page(make_page(first, second, cursor="1"))
-
-    assert len(embedder.document_calls) == 3
-    assert await stored(app_engine, first, second) == [None, None]
-    assert await store.load_position("runbooks", "samples") is None
-
-
-async def test_a_cancelled_page_leaves_nothing_half_done(app_engine: AsyncEngine) -> None:
-    waiting = asyncio.Event()
-
-    async def hang() -> None:
-        waiting.set()
-        await asyncio.sleep(30)
-
-    store = DatabasePageStore(app_engine, HookedEmbedder(hang))
-    document = make_document()
-    running = asyncio.create_task(store.store_page(make_page(document, cursor="1")))
-    await waiting.wait()
-    running.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await running
-
-    assert await stored(app_engine, document) == [None]
-    assert await store.load_position("runbooks", "samples") is None
-    assert app_engine.pool.checkedout() == 0
 
 
 async def test_a_title_is_embedded_on_one_line_without_hidden_text(
@@ -649,7 +386,7 @@ async def test_a_title_is_embedded_on_one_line_without_hidden_text(
         make_document("d.md", title="\u202e", text="x"),
     ]
 
-    await DatabasePageStore(app_engine, embedder).store_page(make_page(*items))
+    await Ingestion(app_engine, embedder).store_page(make_page(*items))
 
     first, second, third, fourth = (call[0] for call in embedder.document_calls)
     assert first.startswith("Reset \u203a now > Do it\n\n")
@@ -668,18 +405,18 @@ async def test_a_very_long_title_is_cut_and_cleaned_once(
     app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cleaned = []
-    clean = page_store.clean_title
+    clean = embedding_text.clean_title
 
     def note(title: str) -> str:
         cleaned.append(len(title))
         return clean(title)
 
-    monkeypatch.setattr(page_store, "clean_title", note)
+    monkeypatch.setattr(embedding_text, "clean_title", note)
     document = make_document(title="word " * 120_000)
 
-    await DatabasePageStore(app_engine, FakeEmbedder()).store_page(make_page(document))
+    await Ingestion(app_engine, FakeEmbedder()).store_page(make_page(document))
 
-    assert cleaned == [page_store.LONGEST_TITLE_READ]
+    assert cleaned == [embedding_text.LONGEST_TITLE_READ]
     assert (await stored(app_engine, document))[0].document == document
 
 
@@ -687,9 +424,7 @@ async def test_only_the_last_copy_in_a_page_is_embedded(app_engine: AsyncEngine)
     embedder = FakeEmbedder()
     last = make_document(title="last")
 
-    await DatabasePageStore(app_engine, embedder).store_page(
-        make_page(make_document(title="first"), last)
-    )
+    await Ingestion(app_engine, embedder).store_page(make_page(make_document(title="first"), last))
 
     assert len(embedder.document_calls) == 1
     assert (await stored(app_engine, last))[0].document == last
