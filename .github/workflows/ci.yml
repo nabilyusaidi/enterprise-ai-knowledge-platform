@@ -57,7 +57,7 @@ jobs:
 
       - name: Run tests
         if: steps.change.outputs.documents_only != 'true'
-        run: uv run --env-file deploy/platform/.env pytest
+        run: uv run --env-file deploy/platform/.env pytest -m "not wazuh_indexer"
 
       # Finds the test files that name a document in their code. No match is an error.
       - name: Run the tests that read documents
@@ -65,11 +65,54 @@ jobs:
         run: |
           files=$(grep --recursive --files-with-matches --include='test_*.py' \
             --extended-regexp '"docs["/]|"\.github["/]|"(\*|README|CHANGELOG)\.md"' tests)
-          xargs uv run pytest <<<"$files"
+          xargs uv run pytest -m "not wazuh_indexer" <<<"$files"
 
       - name: Show the database log
         if: failure() && steps.database.outcome != 'skipped'
         run: docker compose --file deploy/platform/compose.yaml logs --tail 50
+
+  wazuh-search:
+    name: Search a real Wazuh indexer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its parents, to see what the pull request changes.
+          fetch-depth: 2
+
+      - name: Find out whether only documents changed
+        id: change
+        run: |
+          documents_only=$(.github/scripts/documents-only.sh)
+          echo "documents_only=$documents_only" | tee --append "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.change.outputs.documents_only != 'true'
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        if: steps.change.outputs.documents_only != 'true'
+        run: uv sync --locked
+
+      # The passwords are made for this run only. The script prints the log when the start fails.
+      - name: Start the indexer
+        id: indexer
+        if: steps.change.outputs.documents_only != 'true'
+        run: deploy/wazuh/test-indexer/start.sh "$RUNNER_TEMP/indexer"
+
+      - name: Run the tests that search it
+        if: steps.change.outputs.documents_only != 'true'
+        env:
+          WAZUH_TEST_INDEXER: ${{ runner.temp }}/indexer/connection.json
+        run: uv run pytest -m wazuh_indexer
+
+      # The last test may have stopped the container. Its log can still be read.
+      - name: Show the indexer log
+        if: failure() && steps.indexer.outcome == 'success'
+        run: docker logs --tail 50 "$(cat "$RUNNER_TEMP/indexer/container")"
 
   build-image:
     name: Build image

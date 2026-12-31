@@ -134,14 +134,15 @@ Records are found by exact filters only. Documents are found by keyword and by m
 
 Rules:
 
-- **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted.
+- **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted. In a live search, Wazuh decides as well: see [Live alerts from Wazuh](#live-alerts-from-wazuh).
 - **Every result has a `citation`**: the `ref` of the record, or the `ref` of the document and the number of the passage.
 - **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
-- **A search has a maximum size:** 20 filters, 50 kinds, 100 values in one `any_of` and 1,000 characters in a filter text, a kind or a source. A larger one is refused before it reaches the database. In PostgreSQL a search also stops at the time limit in the settings, and after about 70 seconds at the latest.
-- **A failed search raises `RetrievalError`.** An empty result always means that nothing was found. The message never contains search text or database details.
+- **A search has a maximum size:** 20 filters, 50 kinds, 100 values in one `any_of` and 1,000 characters in a filter text, a kind or a source. A larger one is refused before it reaches the database. In our own database a search also stops at the time limit in the settings, and after about 70 seconds at the latest.
+- **A failed search raises `RetrievalError`.** It is a `TemporaryRetrievalError` when trying again later can help, for example after a timeout. Only the live search makes that difference. The message never contains search text or details from the source.
+- **`unreadable` is the number of matching items that could not be read**, within the limit. They are not in `evidence`. An empty result means that nothing was found only when `unreadable` is 0. `count_records` includes such items and does not say how many there are. Our own database never has any, because an item is checked before it is stored: a damaged row fails the search.
 - **The time range includes `occurred_from` and stops before `occurred_before`**, so two ranges side by side never count an item twice.
 - **A record without a time never matches a time range.** In a search without a range it comes last, whether the order is newest or oldest first. PostgreSQL puts empty times first in a newest-first search, so the query has to ask for them last.
-- **Records with the same time have a fixed order.** The one stored first counts as the oldest. The same goes for records without a time.
+- **Records with the same time have a fixed order.** In our own database, the one stored first counts as the oldest, also among records without a time. In a live search, the lower alert id does.
 - **`kinds` narrows the search** to any of the kinds listed, for example `runbook`. Left empty, it means all kinds.
 - **A record must match every filter.** A record without the field does not match.
 - **`score` only compares results of the same search.** It is not a percentage.
@@ -164,7 +165,57 @@ A `Filter` has a field, an operator and a value. `check_filters` compares filter
 - **Text compares exactly**, with capitals and spaces. No character has a special meaning.
 - **A stored value of the wrong type does not match**, the same as a missing field. The check of the field list keeps such values out when a source is mapped.
 
-In PostgreSQL, `search_records` and `count_records` of `knowledge_platform.storage` follow these rules. They take the engine, the query and the field list of its source.
+Two searches follow these rules:
+
+- **Our own database:** `search_records` and `count_records` of `knowledge_platform.storage`. They take the engine, the query and the field list of its source. They stay until #126 removes our copy of the alerts.
+- **Live alerts:** `AlertSearch` of `knowledge_platform.packs.wazuh`.
+
+### Live alerts from Wazuh
+
+`AlertSearch` asks the Wazuh indexer, which stores the alerts, with the login of one person. Nothing in the API or the worker uses it yet. The setup is in [live-search.md](setup/live-search.md).
+
+```python
+async with Indexer(settings, WazuhLogin(name=name, password=password)) as indexer:
+    results = await AlertSearch(indexer).search_records(query)
+```
+
+| `IndexerSettings` | Meaning |
+| --- | --- |
+| `url` | Address of the indexer, `https` only, without a path or a login |
+| `instance` | Name of this Wazuh server in every citation |
+| `certificate_authority` | File with the authority that signed the indexer's certificate |
+| `server_name` | The name in the certificate, when it is not the host of `url` |
+| `timeout_seconds` | Limit for one whole request, 1 to 60, 10 by default |
+
+Who sees what:
+
+- **Wazuh decides which alerts a person sees.** An `Indexer` belongs to one person and is never shared. It keeps the login in memory until it is dropped, and sends it with every request.
+- **Every alert has the label `soc`.** It no longer separates people. It only keeps the contract the same for every source: without `soc` in `access_labels`, the answer is empty and Wazuh is not asked.
+- **Hidden alerts leave no trace.** The result cannot say that Wazuh left out alerts that this person may not see.
+
+What is sent:
+
+- **One fixed kind of request**, a search over `wazuh-alerts-*`. A count is the same request without alerts, because the indexer's own count does not say when it ran out of time.
+- **Only alerts can be searched.** Another source and `search_documents` raise `RetrievalError`.
+
+Differences from an exact search over mapped alerts:
+
+- **Times count in whole milliseconds**, as Wazuh stores them. A limit with a smaller part is rounded up.
+- **An IPv6 address is found in its shortest and its full spelling**, in lower or upper case. Wazuh keeps the spelling of the machine, so any other one is missed.
+- **A text with a NUL character or half of a surrogate pair is not found** by its cleaned form.
+
+| What went wrong | Error |
+| --- | --- |
+| Wazuh refused the login (401), or the login may not read the alerts (403) | `RetrievalError` |
+| There is no alert index, or one of them is closed | `RetrievalError` |
+| The certificate is not the expected one, or its authority file cannot be read | `RetrievalError` |
+| The answer is unreadable, compressed, larger than 16 MB or made of too many small parts | `RetrievalError` |
+| No connection, no answer in time, or only part of the alerts was searched | `TemporaryRetrievalError` |
+| Status 408, 429, or 500 and higher | `TemporaryRetrievalError` |
+| Any other status | `RetrievalError` |
+
+- **One closed index stops every search**, also one for other days. Leaving it out would give a count that is too low without a word.
+- **An alert that cannot be read** is written to the log with its index and document id only.
 
 ## Tools and actions
 

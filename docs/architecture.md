@@ -76,9 +76,18 @@ The mapping belongs to the pack because it is specific to a source. The connecto
 
 **How long jobs are kept:** the worker removes finished jobs after 7 days and failed jobs after 30 days by default, counted from the end of the job. Waiting and running jobs are never removed. Only kinds that are safe to repeat are removed, because the key of a removed job can be used again.
 
-**Build order:** the engine is built first, with the pack contract designed in Phase 0. It is tested against real Wazuh alerts and runbooks saved in Phase 1. The live Wazuh connector comes after the engine (decision record [0003](decisions/0003-engine-and-packs.md)).
+**Build order:** the engine is built first, with the pack contract designed in Phase 0. It is tested against real Wazuh alerts and runbooks saved in Phase 1. Live alerts came after that (decision record [0003](decisions/0003-engine-and-packs.md)), as a search and not as a connector: see [Live alerts](#live-alerts).
 
 **The test of this split:** adding a use case means writing a new pack. If the engine has to change, it has learned something specific to one source, and that is a design fault.
+
+### Live alerts
+
+The Wazuh pack can also search alerts directly in Wazuh ([0009](decisions/0009-ask-wazuh-directly.md)). This is layer 5 for one source. It lives in the pack, because it has to turn our field names, such as `activity`, back into Wazuh's own rules.
+
+- **Each search uses the login of the person who asked.** Wazuh decides which alerts that person sees. There is no shared account that sees everything.
+- **It follows the same contract as the search in our database**, so a checklist works with either. The differences are in [interfaces.md](interfaces.md#live-alerts-from-wazuh).
+- **A search that Wazuh refuses, cuts short or does not answer is an error**, never an empty result.
+- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Where a login is kept between requests is decided with the login screen.
 
 ## Records and documents
 
@@ -98,7 +107,7 @@ Every source fits one or both of two shapes:
 - **Documents** are split into chunks: at the headings first, and a section of more than 1,500 characters at its paragraphs, with a short overlap. Each chunk keeps its number, its section and the name of the splitting rules that made it. Its embedding and the name of the embedding model are added later. The title and the section are embedded together with the text. It belongs to one stored document, which holds the source id, the access label and the metadata, so a citation can point back to the exact passage.
 - **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
 
-Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Retrieval will filter on it. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search. A chunk always has the label of its document.
+Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Every search filters on it. For live alerts it separates nobody, because Wazuh limits what each person sees. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search. A chunk always has the label of its document.
 
 Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. A changed document gets all its new chunks, and the old ones are removed. A new date on a document is saved, but does not count as new content. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. A page is stored as a whole or not at all, because a connector may compare the source with its position and would never correct a page stored in part. A document with more than 500 chunks is refused and loses its older version.
 
