@@ -1,8 +1,8 @@
 name: CI
 
+# Nothing runs again after a merge: main accepts only a branch that has the latest main and
+# passed these checks, so the same files were already tested.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 
@@ -11,8 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # Runs on main always finish, so every merge gets a result.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 jobs:
   lint-and-test:
@@ -23,6 +22,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its parents, to see what the pull request changes.
+          fetch-depth: 2
+
+      - name: Find out whether only documents changed
+        id: change
+        run: |
+          documents_only=$(.github/scripts/documents-only.sh)
+          echo "documents_only=$documents_only" | tee --append "$GITHUB_OUTPUT"
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -43,12 +50,22 @@ jobs:
       # The passwords are made for this run only. The machine is thrown away afterwards.
       - name: Start the database
         id: database
+        if: steps.change.outputs.documents_only != 'true'
         run: |
           deploy/platform/setup.sh
           docker compose --file deploy/platform/compose.yaml up --detach --wait --wait-timeout 90
 
       - name: Run tests
+        if: steps.change.outputs.documents_only != 'true'
         run: uv run --env-file deploy/platform/.env pytest
+
+      # Finds the test files that name a document in their code. No match is an error.
+      - name: Run the tests that read documents
+        if: steps.change.outputs.documents_only == 'true'
+        run: |
+          files=$(grep --recursive --files-with-matches --include='test_*.py' \
+            --extended-regexp '"docs["/]|"\.github["/]|"(\*|README|CHANGELOG)\.md"' tests)
+          xargs uv run pytest <<<"$files"
 
       - name: Show the database log
         if: failure() && steps.database.outcome != 'skipped'
@@ -62,26 +79,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its parents, to see what the pull request changes.
+          fetch-depth: 2
+
+      - name: Find out whether only documents changed
+        id: change
+        run: |
+          documents_only=$(.github/scripts/documents-only.sh)
+          echo "documents_only=$documents_only" | tee --append "$GITHUB_OUTPUT"
 
       - name: Build the image
+        if: steps.change.outputs.documents_only != 'true'
         run: docker build --tag knowledge-platform:ci .
 
       # It prints the container's log when a check fails.
       - name: Start the image and check it
+        if: steps.change.outputs.documents_only != 'true'
         run: deploy/platform/check-image.sh knowledge-platform:ci
 
       - name: Start the database
         id: database
+        if: steps.change.outputs.documents_only != 'true'
         run: |
           deploy/platform/setup.sh
           docker compose --file deploy/platform/compose.yaml up --detach --wait --wait-timeout 90
 
       - name: Run the migrations from the image
+        if: steps.change.outputs.documents_only != 'true'
         env:
           PLATFORM_IMAGE: knowledge-platform:ci
         run: deploy/platform/check-migrations.sh
 
       - name: Read the samples with the worker from the image
+        if: steps.change.outputs.documents_only != 'true'
         env:
           PLATFORM_IMAGE: knowledge-platform:ci
         run: deploy/platform/check-worker.sh
