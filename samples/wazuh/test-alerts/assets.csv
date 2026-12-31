@@ -1,0 +1,19 @@
+type,name,address,importance,description
+machine,mail-01,10.20.30.11,high,"Mail server. Updates its software by itself every day at 06:00, and installs what the updates need"
+machine,files-02,10.20.30.12,high,File server with customer documents
+machine,build-01,10.20.30.13,medium,Builds and tests our own software
+machine,backup-01,10.20.30.20,high,Copies files-02 and mail-01 every night from 02:00 with the account svc-backup
+machine,scan-01,10.20.30.25,medium,Looks for weak settings every Monday from 05:00 to 06:00. Tries account names that do not exist
+machine,ws-tomas,10.20.30.51,medium,Workstation of tomas
+machine,ws-ines,10.20.30.52,medium,"Laptop of ines, also used at home through the company network"
+machine,ws-priya,10.20.30.53,medium,Workstation of priya
+machine,ws-kofi,10.20.30.54,medium,Workstation of kofi
+machine,meeting-pc,10.20.30.70,low,Shared computer in the meeting room
+machine,wazuh.manager,,high,Receives the events of all machines and raises the alerts
+account,root,,high,Full administrator on every machine. Nobody signs in with it directly
+account,tomas,,high,"Administrator of all machines, works from 07:00 to 18:00"
+account,ines,,high,"Administrator of all machines, also on call at night"
+account,priya,,medium,Ordinary user of files-02 without administrator rights
+account,kofi,,medium,Developer. May run commands as administrator on build-01 only
+account,svc-probe,,low,"Tests our alerts. Every Thursday at 05:30 scan-01 tries ten wrong passwords with it on mail-01, and then the right one. Has no administrator rights"
+account,svc-backup,,high,Makes the nightly copies. Signs in from backup-01 only and has no administrator rights

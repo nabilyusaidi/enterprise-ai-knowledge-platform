@@ -68,6 +68,20 @@ def test_runbook_steps_name_both_rules_for_administrator_commands(runbook: Path)
     assert one_rule_only == []
 
 
+@pytest.mark.parametrize("runbook", RUNBOOKS, ids=lambda path: path.stem)
+def test_runbook_steps_about_software_name_their_rules(runbook: Path) -> None:
+    check = runbook.read_text(encoding="utf-8").split("## Check")[1].split("## Decide")[0]
+    unnamed = [
+        line
+        for line in check.splitlines()
+        if re.search(r"software (installed|update)", line)
+        # A removal gives 2902 as well, so 2902 alone does not show an installation.
+        if not ("2902" in line and "2903" in line)
+    ]
+
+    assert unnamed == []
+
+
 def test_readme_lists_the_rules_of_every_runbook() -> None:
     readme = (SAMPLES_FOLDER / "README.md").read_text(encoding="utf-8")
 

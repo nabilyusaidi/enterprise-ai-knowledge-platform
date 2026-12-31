@@ -1,0 +1,66 @@
+{
+  "b01": {
+    "kind": "failed-logins",
+    "start_alert_id": "1791176645.11532"
+  },
+  "b02": {
+    "kind": "changed-file",
+    "start_alert_id": "1791287400.7705"
+  },
+  "b03": {
+    "kind": "normal-activity",
+    "start_alert_id": "1791409561.30396"
+  },
+  "b04": {
+    "kind": "new-user",
+    "start_alert_id": "1791453639.25927"
+  },
+  "b05": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1791515275.24210"
+  },
+  "b06": {
+    "kind": "new-service",
+    "start_alert_id": "1791810650.8721"
+  },
+  "b07": {
+    "kind": "failed-logins",
+    "start_alert_id": "1792104427.17042"
+  },
+  "b08": {
+    "kind": "changed-file",
+    "start_alert_id": "1791965830.9683"
+  },
+  "b09": {
+    "kind": "normal-activity",
+    "start_alert_id": "1792496426.11356"
+  },
+  "b10": {
+    "kind": "failed-logins",
+    "start_alert_id": "1792580706.8511"
+  },
+  "b11": {
+    "kind": "new-user",
+    "start_alert_id": "1792702500.19170"
+  },
+  "b12": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1792798372.20429"
+  },
+  "b13": {
+    "kind": "changed-file",
+    "start_alert_id": "1793037120.9492"
+  },
+  "b14": {
+    "kind": "new-service",
+    "start_alert_id": "1793091651.10129"
+  },
+  "b15": {
+    "kind": "normal-activity",
+    "start_alert_id": "1793197246.8716"
+  },
+  "b16": {
+    "kind": "failed-then-success",
+    "start_alert_id": "1793251823.21713"
+  }
+}

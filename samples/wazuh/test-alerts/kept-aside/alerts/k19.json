@@ -1,0 +1,325 @@
+[
+  {
+    "@timestamp": "2026-11-27T11:48:01.088Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "priya",
+      "srcip": "10.20.30.53",
+      "srcport": "56582"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-11-27T11:48:00.000000+00:00 files-02 sshd[25683]: Accepted password for priya from 10.20.30.53 port 56582 ssh2",
+    "id": "1795780081.7521",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-27T11:48:00.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-27T11:48:01.088+0000"
+  },
+  {
+    "@timestamp": "2026-11-27T11:48:01.088Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "priya",
+      "srcuser": "priya",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-11-27T11:48:00.002000+00:00 files-02 sshd[25683]: pam_unix(sshd:session): session opened for user priya(uid=1003) by priya(uid=0)",
+    "id": "1795780081.7984",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-27T11:48:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-27T11:48:01.088+0000"
+  },
+  {
+    "@timestamp": "2026-11-27T11:49:40.013Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/ssh/sshd_config' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '773' to '772'\nOld modification time was: '1795001246', now it is '1795780180'\nOld inode was: '33826037', now it is '33832965'\nOld md5sum was: '49afc7cc48e860408027b0754300c5ec'\nNew md5sum is : 'b6654e688c9081f00c8ae9cbd6dffa0a'\nOld sha1sum was: 'bc9aae08fc8a915ab6156a196a488c936e58438e'\nNew sha1sum is : '5e188a895dc17f3ffa7f5057abdcac93b9e9f63b'\nOld sha256sum was: 'f393f5910c147605624813a2a806e01d3683f4f59775ba594bd9227ab276c781'\nNew sha256sum is : 'c3e6489feae6dd913196f4d1bd4f5877136c908af51ac52e29e53118c71445a1'\n",
+    "id": "1795780180.8433",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "inode",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "35c35\n< X11Forwarding yes\n---\n> X11Forwarding no\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 33832965,
+      "inode_before": 33826037,
+      "md5_after": "b6654e688c9081f00c8ae9cbd6dffa0a",
+      "md5_before": "49afc7cc48e860408027b0754300c5ec",
+      "mode": "realtime",
+      "mtime_after": "2026-11-27T11:49:40",
+      "mtime_before": "2026-11-18T11:27:26",
+      "path": "/etc/ssh/sshd_config",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "5e188a895dc17f3ffa7f5057abdcac93b9e9f63b",
+      "sha1_before": "bc9aae08fc8a915ab6156a196a488c936e58438e",
+      "sha256_after": "c3e6489feae6dd913196f4d1bd4f5877136c908af51ac52e29e53118c71445a1",
+      "sha256_before": "f393f5910c147605624813a2a806e01d3683f4f59775ba594bd9227ab276c781",
+      "size_after": "772",
+      "size_before": "773",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-11-27T11:49:40.013+0000"
+  },
+  {
+    "@timestamp": "2026-11-27T11:51:20.088Z",
+    "agent": {
+      "id": "002",
+      "ip": "10.20.30.12",
+      "name": "files-02"
+    },
+    "data": {
+      "dstuser": "priya"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-11-27T11:51:20.002000+00:00 files-02 sshd[25683]: pam_unix(sshd:session): session closed for user priya",
+    "id": "1795780280.10466",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-11-27T11:51:20.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-11-27T11:51:20.088+0000"
+  }
+]

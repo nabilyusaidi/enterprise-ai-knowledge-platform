@@ -224,6 +224,21 @@ def test_file_alerts_name_no_person_or_address(alerts: list[Record], rule: str) 
         assert alert.fields["file_path"]
 
 
+@pytest.mark.parametrize("rule", ["2901", "2902", "2903", "2904", "2932", "2933", "2934"])
+def test_one_search_finds_every_software_alert(alerts: list[Record], rule: str) -> None:
+    raw = read_alerts("changed-file")[0]
+    line = "2026-12-31 13:44:12 status installed nginx:amd64 1.0"
+    software = {name: value for name, value in raw.items() if name != "syscheck"} | {
+        "id": "software",
+        "rule": raw["rule"] | {"id": rule, "groups": ["syslog", "dpkg"]},
+        "full_log": line,
+    }
+
+    found = search(ALERTS, [*alerts, map_alert(software)], activity="software_changed")
+
+    assert [(item.fields["rule_id"], item.fields["log"]) for item in found] == [(rule, line)]
+
+
 def test_an_alert_with_an_unknown_rule_has_no_activity() -> None:
     raw = read_alerts("changed-file")[0]
 

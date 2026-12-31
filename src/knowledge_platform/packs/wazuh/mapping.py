@@ -42,6 +42,14 @@ _ACTIVITIES = MappingProxyType(
         "550": "file_changed",
         "553": "file_deleted",
         "554": "file_added",
+        # One name, because dpkg reports 2902 and 2904 for a removal too.
+        "2901": "software_changed",
+        "2902": "software_changed",
+        "2903": "software_changed",
+        "2904": "software_changed",
+        "2932": "software_changed",
+        "2933": "software_changed",
+        "2934": "software_changed",
     }
 )
 # In these rules data.srcuser is the account that was tried. Elsewhere it is who acted.

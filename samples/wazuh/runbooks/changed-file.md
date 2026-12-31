@@ -19,7 +19,7 @@ For a new file in a `systemd` folder, follow [new service](new-service.md).
 3. **Change:** read `syscheck.diff`. In the SSH settings, look for `PermitRootLogin yes`, `PasswordAuthentication yes` or a new key location.
 4. **Rights:** did the owner or the permissions change (`syscheck.changed_attributes`)?
 5. **Who did it:** the alert does not name the person. Look for administrator commands (5402, 5403) and sign-ins (5715, 40112) just before.
-6. **Reason:** is there an approved change or a software update at that time?
+6. **Reason:** is there an approved change or a software update at that time (2902)? A first installation also gives 2901. A removal gives 2902 too, but together with 2903.
 
 ## Decide
 

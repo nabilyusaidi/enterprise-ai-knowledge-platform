@@ -21,6 +21,8 @@ All files come from one run on one day, in the order of the table. So a search a
 
 **All six situations happened within about 91 seconds.** A search around the time of one alert also finds alerts of other situations, even when they have nothing to do with it. Check the machine, account and source address before you link two alerts, and do not use these files to test how well a time range separates events.
 
+These alerts were used while building. To measure verdicts, use the [test alerts](test-alerts/README.md), which are stored apart.
+
 ## Runbooks
 
 Each file in `runbooks/` covers one kind of alert: what it means, what to check, how to decide and what to do. The verdicts are the ones from the [architecture](../../docs/architecture.md): real, noise, or needs a person. The actions are proposals for a person to approve.
