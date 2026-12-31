@@ -11,7 +11,7 @@
 | Question | Answer | Evidence |
 | --- | --- | --- |
 | Is investigating an alert slow? | It costs time, but the limit for "a real problem" is not met. Harmless alerts and missing context are the stronger complaints | Medium |
-| Do our eight checks match? | Three pass the limit, five need a review, and one step is missing | Medium for logins, weak for other alerts |
+| Do our eight checks match? | Three pass the limit, one is borderline and four need a review. One step is missing | Medium for logins, weak for other alerts |
 | Do the five situations happen? | Three are confirmed, two are not | Mixed |
 | What must an AI report show? | Evidence a person can check, before any verdict | Good |
 
@@ -32,7 +32,7 @@
 
 | Finding | Source | Checked twice |
 | --- | --- | --- |
-| Three analysts estimate 8 to 30 minutes for a ticket by hand. With an AI assistant the median was 11.5 minutes | [Study, 2026](https://arxiv.org/pdf/2609.06250): one university, 6 analysts, 108 tickets | The median |
+| Three analysts estimate 8 to 30 minutes for a ticket by hand, and up to an hour for a new kind. With an AI assistant the median was 11.5 minutes, breaks included, so the two cannot be compared directly | [Study, 2026](https://arxiv.org/pdf/2609.06250): one university, 6 analysts, 108 tickets | The median |
 | Median of 10 minutes for an alert, while thinking aloud. The authors expect real work to be faster | Study with 4 analysts, quoted in a [2026 study](https://arxiv.org/pdf/2604.22001) | Yes |
 | "We know 99% of the alarms we generate are false positives, but we still have to look at them" (one person's estimate) | [Study, 2022](https://www.usenix.org/system/files/sec22-alahmadi.pdf): 21 interviews | Yes |
 | Fifteen people said false positives are not a major issue. Low visibility was the most common one | [Study, 2019](https://adamdoupe.com/publications/matched-and-mismatched-socs-ccs2019.md): 18 interviews | Yes |
@@ -47,28 +47,29 @@ The sources disagree on two points. Small studies find much shorter times than v
 
 ## 2. Do our eight checks match?
 
-**Limit:** a check stays without review when at least half of the guides and studies include it, so 6 of 12. The counts are one reader's judgement and were not repeated.
+**Limit:** a check stays without review when at least half of the guides and studies include it, so 6 of 12. Two readers counted separately. The second could not open the CISA guide, so that count is of 11. Where the two disagree about the limit, the result is **borderline**.
 
-| # | Check | Sources of 12 | Result |
-| --- | --- | --- | --- |
-| 1 | Source IP | 6 | Keep, for alerts that have an address |
-| 2 | Rule | 5 | Review. Suggested: keep, because it is read from the alert and costs no search |
-| 3 | Usual or unusual | 0, and 3 in part | Review. People mostly do this from memory |
-| 4 | Target | 7, one in part | Keep |
-| 5 | Did it work | 5 | Review. Suggested: keep and move to the top for logins. One guide calls it the most critical check |
-| 6 | What happened next | 8 | Keep, and also look back |
-| 7 | Seen before | 0, and 1 in part | Review. People mostly do this from memory |
-| 8 | What to do | 0 as a check | Review. Suggested: show it as the conclusion |
+| # | Check | First count, of 12 | Second count, of 11 | Result |
+| --- | --- | --- | --- | --- |
+| 1 | Source IP | 6 | 6 | Keep, for alerts that have an address. Just enough |
+| 2 | Rule | 5 | 6 | Borderline. Suggested: keep, because it is read from the alert and costs no search |
+| 3 | Usual or unusual | 0 | 1 | Review. Many sources have it in part |
+| 4 | Target | 7 | 8 | Keep |
+| 5 | Did it work | 5 | 5 | Review. Suggested: keep and move to the top for logins. One guide calls it the most critical check |
+| 6 | What happened next | 8 | 8 | Keep, and also look back |
+| 7 | Seen before | 0 | 0 | Review. A few sources have it in part |
+| 8 | What to do | 0 | 2 | Review. Suggested: show it as the conclusion |
 
 **Missing steps**
 
-| Step | Sources of 12 | Result |
-| --- | --- | --- |
-| Is the address or file known to be bad? | 7, one only for some alerts | Suggested by the limit. It needs an outside service, so first decide which data may leave our network |
-| What happened before the alert? | 5 | Just under the limit. Suggested as a change to check 6. Three guides look back 48 hours |
-| Who or what made the change? | 3 | Under the limit, but all three are guides for new accounts, new services and changed files |
-| Was it planned work? | 3 | Under the limit. Consider it for the same alerts |
+| Step | First count, of 12 | Second count, of 11 | Result |
+| --- | --- | --- | --- |
+| Is the address or file known to be bad? | 7 | 6 | Suggested by the limit. It needs an outside service, so first decide which data may leave our network |
+| What happened before the alert? | 5 | 6 | Borderline. Suggested as a change to check 6. Three guides look back 48 hours |
+| Who or what made the change? | 3 | 3 | Under the limit, but important in the guides for new accounts, new services and changed files |
+| Was it planned work? | 3 | 4 | Under the limit. Consider it for the same alerts |
 
+- **How often a rule fires:** in the closest study, only one of the five analysts searched for it. Related alerts were looked up or remembered.
 - **Checks 3 and 7** could fill a real gap or be of little use. The sources do not say which.
 - **Windows of time:** no source supports our 30 days or 60 minutes.
 - **Order:** no single order is used. In the closest study, analysts took a median of 4 actions for each alert, and the order differed between people.
@@ -108,7 +109,7 @@ The line counts are the estimates from the [report for #109](2026-12-31-own-copy
 
 Ranked by how many of the studies we read support it:
 
-1. **The reason and evidence a person can check** (5 studies). Analysts at the university did not trust correct text until the tool showed screenshots of its results.
+1. **The reason and evidence a person can check** (5 studies). Analysts at the university did not trust correct text until the tool showed screenshots of its results. Only 3 tickets came before that change, so this is a sign and not proof.
 2. **Local knowledge** (4 studies): which machine, which user and what is normal there.
 3. **The main point first, in few words** (1 study, some support in a second).
 4. **Honest doubt** (1 study, some support in a second). Certain wording makes people follow the AI, also when it is wrong.
@@ -125,9 +126,15 @@ This is open, and #107 should decide it. What speaks against a suggested verdict
 - **People stop checking.** One person in the 25 interviews said that staff skip the review "because it's easier".
 - **Local knowledge is missing.** Another said that the AI kept reporting their nightly backups as suspicious.
 
-What speaks for it: at the university, analysts kept the suggested verdict in 67% of tickets and said that the tool saved them time.
+What speaks for it: at the university, analysts kept the suggested verdict in 67% of tickets, and three said that the tool saved them time. The people who built the tool wrote that study, and analysts chose which tickets to use it on.
 
 **Suggested:** show the evidence, its sources and what could not be checked first. The analyst then records a verdict, and only after that sees the one the tool suggests. No study we read tested this order.
+
+**Three more points for the design**
+
+- **Ask for a reason.** The analyst writes or confirms a specific reason, and does not only choose a verdict. In a [test with 12 staff](https://arxiv.org/pdf/2604.22001), 83% of 72 decisions were right, but only 31% were right with a correct explanation. Some only repeated the name of the alert.
+- **Say what is missing** when the tool is uncertain. At the university, analysts closed 26 of 40 uncertain tickets as harmless.
+- **Watch for what nobody thinks of.** In the same study, no analyst added an action that the tool had not suggested. The tool also once invented a web address, which an analyst found only by asking where it came from.
 
 ### Numbers that can guide the limits in #107
 
@@ -135,8 +142,8 @@ No source states an acceptable value. These are the closest figures:
 
 | Limit | Published figure | Suggestion |
 | --- | --- | --- |
-| Least time saved | 30% to 50%, against the analysts' own estimates. No significant saving in the Microsoft trial | 30%, measured against the same kind of alert done by hand. Never time one person twice on one alert |
-| Drafts approved without a change | The verdict was kept in 67% of tickets (72 of 108) | Count verdict, text and action separately. A very high share can mean that nobody checks |
+| Least time saved | 30% to 50% for the three people who used the tool most, against their own estimates. No significant saving in the Microsoft trial | 30%, measured against the same kind of alert done by hand. Never time one person twice on one alert |
+| Drafts approved without a change | The text was used word for word in 32% of tickets (35 of 108), and the verdict was kept in 67% | Count verdict, text and action separately. A very high share can mean that nobody checks |
 | Wrong verdicts | The AI was stricter than the analyst in all 7 tickets with opposite verdicts | At least 24 of 30 right and no real attack called noise, as in the [verdicts plan](../plans/2026-12-31-verdicts-and-decisions.md) |
 
 Add drafts that are wrong on purpose, to see whether people notice.
@@ -156,6 +163,6 @@ People who post online are often unhappy or have something to sell, so posts are
 
 1. **Design:** simplify, as described at the top. #107 makes the final choice.
 2. **Before removing anything:** build the smallest version and count its lines, because the total is an estimate and close to the limit.
-3. **Checks:** keep 1, 4 and 6. Review 2, 3, 5, 7 and 8. Let check 6 also look back, and decide on a check for known bad addresses. Vary the checks by kind of alert.
-4. **Report:** show the evidence first and the suggested verdict last, say what could not be checked, and never close an alert without a person.
+3. **Checks:** keep 1, 4 and 6. Keep 2 and 5 after a review, and review 3, 7 and 8. Let check 6 also look back, and decide on a check for known bad addresses. Vary the checks by kind of alert.
+4. **Report:** show the evidence first and the suggested verdict last, ask the analyst for a reason, say what could not be checked, and never close an alert without a person.
 5. **Interviews:** still useful. The best first question is: "Of your last five alerts, how long did each take, and how much of it was finding facts?"
