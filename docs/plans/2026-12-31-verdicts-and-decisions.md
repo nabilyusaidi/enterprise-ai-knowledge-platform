@@ -46,5 +46,5 @@
 **Your decisions**
 
 1. **Pass limit:** at least 24 of 30 right, and no real attack called noise. Suggested: yes.
-2. **Who checks the test verdicts and approves the "noise" patterns?** Suggested: the project owner, and an analyst from #107 if one agrees.
+2. **Who checks the test verdicts and approves the "noise" patterns?** Suggested: the project owner, and an analyst if one agrees to take part.
 3. **How long is evidence kept?** Suggested: 12 months. After that the evidence is deleted, and the verdict and reason stay.

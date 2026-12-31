@@ -1,6 +1,6 @@
 # Should the platform keep its own copy of the data, or ask Wazuh directly?
 
-- **Status:** Finished. The final choice is made in #107, after the sessions with analysts
+- **Status:** Finished. The final choice is made in #107. On 2026-12-31 the project owner replaced the sessions with analysts by [public sources](2026-12-31-how-analysts-investigate.md) (#108). Where this report says that analysts confirm a need, those sources now do
 - **Date:** 2026-12-31
 - **Issue:** #109
 
