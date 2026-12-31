@@ -6,6 +6,8 @@
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
+What can go wrong on purpose, and what protects against it, is in the [threat model](threat-model.md).
+
 ## What the platform does
 
 **Input:** records and documents from outside systems. The first source is Wazuh, a security monitoring system that produces alerts as JSON. The second is an IT service management (ITSM) system, with tickets and knowledge articles.
@@ -186,6 +188,79 @@ Checked against the saved alerts from Wazuh 4.14.12 in `samples/wazuh/`. A field
 - Installing, updating or removing software gives several alerts (2901 to 2904 on Debian and Ubuntu, 2932 to 2934 with `yum`), and a removal also raises the "installed" alert (2902). They share the name `software_changed`; the rule and the log line show what happened.
 
 Rules 5503 and 5551 name no account when the account does not exist. The 5710 alerts for the same attempts do. One failed attempt can therefore raise several alerts, so a count of `login_failed` alerts is not a count of attempts.
+
+## Reports a person can trust
+
+The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). Nothing here is built yet. The other sections still describe approved reports as documents that are searched by meaning. That goes away with record [0009](decisions/0009-ask-wazuh-directly.md).
+
+### Age of the data
+
+- **What is shown:** the time of the newest alert this person may see, for all machines and for the machine of the investigated alert. Both are read before the checks run and saved with the report. The time is the one Wazuh gave the alert when it arrived.
+- **What a recent time proves:** data arrived from some machine at that moment. It does not prove that every machine was sending.
+- **What an old time proves:** nothing on its own. The machines may have been quiet, data may have stopped, or new alerts may be hidden from this person because they have no group label. The report names these three reasons and never says that Wazuh is up to date or has stopped.
+- **Every result says up to what time it is known.** This is also true for a count and for found alerts. For a check on one machine, it is known only up to the newest alert of that machine. For other checks, it is known up to the newest alert the person may see. For the time after that, the report says "not known". It also says so when the time range of a check is not over yet.
+- **Too long ago:** more than 60 minutes before the investigation started (decided on 2027-01-01). The report then starts with a warning, which says whether this is true for this machine or for all machines.
+- **No "noise" on old data** (decided on 2027-01-01): the tool does not suggest "noise" when a check it needs has a "not known" part.
+- **How large that part may be** (decided on 2027-01-01): a gap of less than 60 minutes between the newest alert and the end of the range is shown, but does not stop "noise". A time range that is not over yet always stops "noise". Without this rule, a check that runs up to now could never support "noise", because the newest alert is always a little older.
+  - **Busy machine:** its newest alert is a minute old. "Noise" is possible once the 60 minutes after the alert are over.
+  - **Quiet machine:** it has sent nothing since the alert, four hours ago. "Noise" is not suggested, because a stopped agent looks the same.
+- **Hidden alerts:** every report says that it covers only alerts that Wazuh lets this person see. It cannot say how many are hidden.
+
+### Failed and incomplete searches
+
+- **A search that failed is shown as failed, with the reason:** Wazuh refused it, did not answer in time, or gave an incomplete answer. It is never shown as "nothing found".
+- **Alerts that could not be read are shown with their number**, next to the check. When a search returns only such alerts, the check failed. When it also returns readable ones, they are shown and the check is marked incomplete.
+- **A cut list says so and is incomplete**, because an important alert can be in the part that was left out. The number of unreadable alerts covers only the part that was returned.
+- **A failed or incomplete check cannot support "noise"** (decided on 2027-01-01). An alert that proves "real" still counts.
+
+### Citations
+
+Code checks every claim before a person sees the report:
+
+1. The cited alert, passage or check is part of this investigation.
+2. Every address, account, machine, rule number, time and count in the claim is in the cited evidence.
+3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording.
+
+- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one.
+- **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
+- **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
+- **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text.
+
+### Evidence that changes
+
+- **The report keeps a copy of the evidence as it was shown**, with two hashes: one of the copy, and one of the item as its source sent it.
+- **When a report is opened,** the platform asks Wazuh for the alerts again, as the person who is looking. For each one the report says "the same", "changed since", or "could not be checked". The last one covers a deleted alert, a removed right and a Wazuh that does not answer, and the copy is then hidden.
+- **A changed alert does not change the decision.** The person sees the saved copy and the notice.
+- **A copy that no longer fits its own hash is not shown.** The report says that the saved evidence is damaged, and the log names it. Someone who can change the database as its owner can change the hash too, so this finds mistakes and not every attack.
+- **An action can be approved only while all its evidence can be read** (decided on 2027-01-01). When Wazuh is stopped, nothing can be approved.
+- **Saved actions keep a copy and both hashes too**, so that the person sees what has changed before approving. An action with changed evidence can be approved after that (decided on 2027-01-01).
+
+### Withdrawing a report
+
+- **Anyone who may approve reports can withdraw one** (decided on 2027-01-01), with a reason. They do not need to be able to read the evidence, because a wrong report must be removable when Wazuh is stopped or the alerts are gone.
+- **A withdrawn report stays withdrawn** (decided on 2027-01-01). A new investigation replaces it.
+- **It stops being a past case at once.** A report that used it and is not decided yet cannot be approved until its checks run again.
+- **Decided reports that used it are marked**, and the person who withdraws gets the list. It shows only the number, the date and who decided, because that person may not be allowed to see more. Their verdicts do not change by themselves. Withdrawing one of them marks the reports that used that one.
+- **Actions from the report that have not run are stopped.** They become `rejected`, by the person who withdraws. The worker checks again just before it runs an action, in case the report was withdrawn in the meantime.
+- **Actions that already ran are listed**, also those waiting for review, so that a person can act on them. An action waiting for review can be corrected, and that correction may still run. A finished action cannot be corrected: undoing it needs a new action.
+- **The log keeps** the report, every verdict and reason, and who withdrew it, when and why. Withdrawing does not delete anything sooner.
+
+### Model and instructions
+
+Each text and each proposed action stores which model wrote it, the exact version of the model and its settings, and the version of the instructions. When no model was used, it says so. The version of the rules is stored with the suggested verdict.
+
+### How each rule is proved
+
+| Rule | Test | Issue |
+| --- | --- | --- |
+| Age of the data | Newest alert is recent, 61 minutes old, in the future, missing, and not readable by this person | #113 |
+| Every result has an end time | A machine is silent since before the end of the range, while another still sends. The gap is 59 and 60 minutes. The range is not over yet | #113 |
+| Failed and incomplete searches | Each kind of failure, only unreadable alerts, a mix of both, a cut list, and a check that crashes | #113 |
+| Citations | An invented id, a real alert that was not part of the investigation, a wrong address, and "nothing found" on a failed check | #115 |
+| Changed evidence | An alert is changed, deleted and restricted after the decision, and a saved copy is changed | #114 |
+| Changed evidence of actions | An action is approved while its evidence is changed, deleted, and while Wazuh is stopped | #117 |
+| Withdrawing | A report is withdrawn while a later one is waiting, after a later one is decided, with an action ready to run, between the approval of an action and its run, and while Wazuh is stopped | #114 |
+| Model and instructions | Changing one word of the instructions gives a new version. A report without a model says so | #115 |
 
 ## Approvals
 

@@ -329,3 +329,67 @@ A `Check` has a question and a planner: a function that takes the record and the
 - **A check cannot widen access.** `check.plan(record, access_labels)` raises `AccessLabelError` when the record or a search has a label that was not given.
 - **A check that fails raises `CheckError`** with the name of the check. The report says so, and the other checks still run.
 - **Facts are data, never instructions**, because they can quote the source.
+
+## Reports
+
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Not built yet: the names of the types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+
+### Data age
+
+| Value | Meaning |
+| --- | --- |
+| `checked_at` | When the platform asked, before the first check |
+| `newest_visible` | `occurred_at` of the newest alert this person may see, or none |
+| `newest_on_machine` | The same, for the machine of the investigated alert |
+
+- **Both come from `search_records`** with a limit of 1, newest first. The age is "not known" when there is no such alert, it cannot be read, or the search fails.
+- **A time more than 5 minutes after `checked_at` is "not known"** (decided on 2027-01-01), because one of the clocks is wrong.
+- **"Not known" counts as too long ago**, and no part of a result is then known.
+- **The limit is a setting**, 60 minutes by default (decided on 2027-01-01).
+
+### Result of a check
+
+The first row that fits is the result:
+
+| Result | When |
+| --- | --- |
+| Did not apply | The alert lacks the fields the check needs |
+| Failed | A search raised `RetrievalError`, the check crashed or returned the wrong type, or only unreadable alerts came back |
+| Found | Readable evidence or a count above 0 was returned, or the check reads only the alert itself |
+| Nothing found | Every search ran in full, and nothing matched |
+
+- **A failed check still shows the evidence it has**, and that can prove "real".
+- **Each result holds its searches**: the filters, the time range, the count, whether the list was cut, and the number of unreadable alerts. A cut list or a number above 0 marks a found result as incomplete.
+- **A count includes unreadable alerts** and does not say how many there are. When a verdict depends on a count, the check also runs a search, which shows unreadable alerts.
+- **Each result holds the time it is known up to**: the end of the range or the newest alert, whichever is earlier. For a check on one machine, it is the newest alert of that machine.
+
+### Claims
+
+- **A claim has a text and at least one source**: a `Citation`, or the name of a check of this report.
+- **A claim whose only source is a check** needs one with the result "found" or "nothing found" that is not incomplete.
+- **Values are compared in their mapped form.** An address or a time in another spelling fails the check.
+
+### Saved evidence
+
+| Value | Meaning |
+| --- | --- |
+| `ref` | Source, instance and id of the item |
+| Copy | The record or passage as the person saw it |
+| Hash of the copy | SHA-256 of the copy as JSON with sorted keys |
+| Hash of the source | SHA-256 of the item as the source sent it, before mapping, written the same way |
+| `read_at` | When it was read |
+
+- **Two hashes, because our mapping can change.** A new mapping changes the copy we would make today, but not the alert in Wazuh. Only the hash of the source decides whether an alert "changed since".
+- **The search has to supply the hash of the source.** Today it returns mapped records only. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
+- **The search has to fetch alerts by their ids**, many in one request. Today it cannot. #114 adds it, and #117 uses it too.
+- **An id that returns more than one alert** counts as the same when one of them fits the hash.
+- **Runbooks and assets are saved the same way.** Their file is read again to compare.
+
+### Withdrawal
+
+- **It is a new step in the log of the report**, with the person, the time and a reason. An empty reason is refused.
+- **Deciding on a report checks its past cases in the same transaction.** When one was withdrawn in the meantime, the decision is refused, the same way as for an outdated case.
+
+### Origin of a text or an action
+
+The model's name and exact version, its settings, and a SHA-256 of the full instructions without the evidence. When no model was used, all of them are empty.
