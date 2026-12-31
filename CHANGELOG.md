@@ -23,7 +23,7 @@ A worker that reads every source on a schedule and stores alerts, assets and run
 - A connector's position is saved only if it is still the one the page was read from.
 - The worker needs the embedding server to store documents. While that server is down, a page with new or changed documents waits as a whole, including its removals and new access labels.
 - A document with more than 500 chunks is refused, and its older version is deleted.
-- An install with documents from before embeddings needs a backup, a migration and a reread of its documents. The steps are in the [worker guide](docs/setup/worker.md#upgrade-from-a-version-without-embeddings).
+- An install with documents from before embeddings needs a backup, a migration and a reread of its documents. The steps are in the [worker guide](docs/setup/worker.md#upgrade).
 
 ### Fixed
 

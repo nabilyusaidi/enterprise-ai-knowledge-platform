@@ -13,7 +13,7 @@ Wazuh has no alert that says "new service". It shows only as a new file (554) wi
    - `ExecStart`: which program runs? Be careful with programs in `/tmp`, `/dev/shm` or a home folder, and with commands that download something.
    - `User`: does it run as `root`?
 3. **Running:** has the service been started, and does it start with the machine? Use `systemctl status` and `systemctl is-enabled`.
-4. **Who did it:** look for administrator commands (5402) and sign-ins (5715, 40112) on the same machine just before.
+4. **Who did it:** look for administrator commands (5402, 5403) and sign-ins (5715, 40112) on the same machine just before.
 5. **Reason:** was software installed at that time, or is there an approved change?
 
 ## Decide
