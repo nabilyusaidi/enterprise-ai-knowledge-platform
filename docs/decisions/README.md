@@ -15,10 +15,11 @@ A record is not edited after it is accepted. To change a decision, write a new r
 | Number | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-language-and-tooling.md) | Language and tooling | Accepted; Python version replaced by 0004 |
-| [0002](0002-modular-monolith.md) | Modular monolith with a separate worker process | Accepted |
-| [0003](0003-engine-and-packs.md) | One engine with use-case packs, and a person approves AI work | Accepted |
+| [0002](0002-modular-monolith.md) | Modular monolith with a separate worker process | Accepted; the worker's reading and embedding replaced by 0009 |
+| [0003](0003-engine-and-packs.md) | One engine with use-case packs, and a person approves AI work | Accepted; testing on stored alerts replaced by 0009 |
 | [0004](0004-python-3-14.md) | Python 3.14 | Accepted |
 | [0005](0005-wazuh-4-14.md) | Wazuh 4.14.12 | Accepted |
 | [0006](0006-public-datasets.md) | No public security datasets for now | Accepted |
-| [0007](0007-database-access.md) | PostgreSQL 18 with SQLAlchemy Core, Alembic and one shared index for pack fields | Accepted |
-| [0008](0008-embedding-model.md) | Qwen3-Embedding-0.6B on Text Embeddings Inference | Accepted |
+| [0007](0007-database-access.md) | PostgreSQL 18 with SQLAlchemy Core, Alembic and one shared index for pack fields | Accepted; indexes for alerts and embeddings replaced by 0009 |
+| [0008](0008-embedding-model.md) | Qwen3-Embedding-0.6B on Text Embeddings Inference | Replaced by 0009 |
+| [0009](0009-ask-wazuh-directly.md) | Ask Wazuh directly, and show the tool's verdict last | Accepted |

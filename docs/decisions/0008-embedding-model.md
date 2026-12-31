@@ -1,6 +1,6 @@
 # 0008: Qwen3-Embedding-0.6B on Text Embeddings Inference
 
-- **Status:** Accepted
+- **Status:** Replaced by [0009](0009-ask-wazuh-directly.md)
 - **Date:** 2026-12-29
 
 ## Context

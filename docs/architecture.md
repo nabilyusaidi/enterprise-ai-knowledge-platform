@@ -1,7 +1,8 @@
 # Architecture
 
 - **Status:** Accepted
-- **Last updated:** 2026-12-29
+- **Last updated:** 2027-01-01
+- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
