@@ -43,4 +43,4 @@ deploy/platform/check-image.sh knowledge-platform
 
 This starts the image with a read-only file system and no extra rights. It checks that `/health` answers, that Docker reports the container as healthy, that the process is not root, and that no development packages are inside.
 
-CI runs this script on every pull request, in the job "Build image". The job then runs `deploy/platform/check-migrations.sh`, which updates an empty database twice with the image. The second run must change nothing.
+CI runs this script on every pull request that changes more than documents, in the job "Build image". The job then runs `deploy/platform/check-migrations.sh`, which updates an empty database twice with the image. The second run must change nothing.
