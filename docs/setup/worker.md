@@ -91,19 +91,21 @@ The source cannot say what was removed before a new start, so old items stay sto
 
 ## Upgrade
 
-An older worker cannot run beside a newer one. Do these steps in this order:
+An older worker cannot run beside a newer one. Do these steps in this order. With the Docker image, the `docker compose` commands replace the `uv` ones, and run from `deploy/platform`.
 
 1. [Make a backup](backups.md#make-a-backup).
-2. Stop the worker. An old worker that still runs would do the reread of the last step in the old way and report success.
-3. Update the code, and run `uv sync`. `EMBEDDINGS_TIMEOUT_SECONDS` can now be 120 at most. With a higher value the worker does not start, and names the setting.
+2. Stop the worker, in Docker with `docker compose stop worker`. An old worker that still runs would do the reread of the last step in the old way and report success.
+3. Update the code. Then run `uv sync`, or [build the Docker image](image.md#build) again: the code and the migrations are inside it. `EMBEDDINGS_TIMEOUT_SECONDS` can now be 120 at most. With a higher value the worker does not start, and names the setting.
 4. Update the tables, from the root of the repository:
 
    ```bash
    uv run --env-file deploy/platform/.env python -m knowledge_platform.storage.migrate
    ```
 
+   In Docker: `docker compose run --rm migrate`.
+
 5. [Start the embedding server](embeddings.md#start).
-6. Start the worker.
-7. Only when the documents were stored by a version without embeddings: read each source of documents from the start, as described above. That version stored each document as one chunk. The worker tries to give those chunks embeddings too, but only the reread splits them. A large document can be too long as one chunk. The log then says that its embeddings failed for good, and the reread corrects that.
+6. Start the worker, in Docker with `docker compose up --detach worker`. `docker compose restart worker` would start the old image again.
+7. Only when the documents were stored by a version without embeddings: read each source of documents from the start, as described above. In Docker, for the runbooks: `docker compose exec worker python -m knowledge_platform.worker.reread runbooks repository`. That version stored each document as one chunk. The worker tries to give those chunks embeddings too, but only the reread splits them. A large document can be too long as one chunk. The log then says that its embeddings failed for good, and the reread corrects that.
 
 Documents that already have embeddings keep them. The log line of a reread shows how many documents were stored and skipped.

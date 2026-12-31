@@ -12,7 +12,7 @@ On its own this is normal. It matters when it is unusual, or when it is part of 
 2. **Source:** is it inside our network or outside?
 3. **Time:** does the account normally work at this hour?
 4. **Before:** were there failed logins from the same source?
-5. **After:** did the session run administrator commands (5402), add accounts (5902) or change files (550, 554)?
+5. **After:** did the session run administrator commands (5402, 5403), add accounts (5902) or change files (550, 554)?
 
 ## Decide
 

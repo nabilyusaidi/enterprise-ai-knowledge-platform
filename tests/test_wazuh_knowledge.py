@@ -56,6 +56,18 @@ def test_runbook_links_lead_to_other_runbooks(runbook: Path) -> None:
     assert set(links) <= {path.name for path in RUNBOOKS} - {runbook.name}
 
 
+@pytest.mark.parametrize("runbook", RUNBOOKS, ids=lambda path: path.stem)
+def test_runbook_steps_name_both_rules_for_administrator_commands(runbook: Path) -> None:
+    # Wazuh gives 5403 to the first such command of an account, and 5402 to every later one.
+    one_rule_only = [
+        line
+        for line in runbook.read_text(encoding="utf-8").splitlines()
+        if ("5402" in line) != ("5403" in line)
+    ]
+
+    assert one_rule_only == []
+
+
 def test_readme_lists_the_rules_of_every_runbook() -> None:
     readme = (SAMPLES_FOLDER / "README.md").read_text(encoding="utf-8")
 
