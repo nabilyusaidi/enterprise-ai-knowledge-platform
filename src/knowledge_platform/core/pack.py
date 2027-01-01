@@ -113,19 +113,24 @@ class Pack(ReadOnlyModel):
 
         `settings` holds this pack's own settings only.
         """
-        try:
-            created = tuple(self.connect(settings))
-        except KeyError as error:
-            raise PackSettingsError(f"{self.name}: missing setting {error}") from None
-        except Exception as error:  # noqa: BLE001
-            # The original message can hold a password, for example from int(settings["port"]).
-            raise PackSettingsError(f"{self.name}: {describe_crash(error)}") from None
+        created = self._create_connectors(settings)
         declared = {source.source for source in self.sources}
         unknown = sorted({connector.source for connector in created} - declared)
         if unknown:
             raise ValueError(f"connector for a source the pack does not have: {unknown}")
         reject_repeated("connector", ((item.source, item.instance) for item in created))
         return created
+
+    def _create_connectors(self, settings: Mapping[str, str]) -> tuple[Connector, ...]:
+        try:
+            return tuple(self.connect(settings))
+        except KeyError as error:
+            problem = f"missing setting {error}"
+        except Exception as error:  # noqa: BLE001
+            # The original message can hold a password, for example from int(settings["port"]).
+            problem = describe_crash(error)
+        # Raised out here, because an error raised above would carry the first one with its values.
+        raise PackSettingsError(f"{self.name}: {problem}")
 
 
 class PackRegistry(ReadOnlyModel):
