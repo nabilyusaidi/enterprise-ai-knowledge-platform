@@ -88,8 +88,8 @@ def shorten(text: str, max_length: int) -> str:
 _MAX_REF_LENGTHS = {
     name: max_length
     for name, field in SourceRef.model_fields.items()
-    for limit in field.metadata
-    if (max_length := getattr(limit, "max_length", None)) is not None
+    for constraint in field.metadata
+    if (max_length := getattr(constraint, "max_length", None)) is not None
 }
 
 
@@ -98,7 +98,8 @@ def _shorten_ref(value: object) -> object:
         return value
     return {
         name: shorten(part, _MAX_REF_LENGTHS[name])
-        if isinstance(part, str) and name in _MAX_REF_LENGTHS
+        # A blank id stays as it is, because the note would make it look like a real one.
+        if isinstance(part, str) and part.strip() and name in _MAX_REF_LENGTHS
         else part
         for name, part in value.items()
     }

@@ -660,6 +660,12 @@ def test_the_bytes_of_a_person_are_counted() -> None:
         _approve(person="é" * (MAX_PERSON_BYTES // 2 + 1))
 
 
+def test_arguments_are_counted_as_the_json_that_is_stored() -> None:
+    # JSON writes this letter with six bytes.
+    with pytest.raises(InputError, match="arguments"):
+        _propose(arguments={"subject": "é" * (MAX_ARGUMENTS_BYTES // 6 + 1)})
+
+
 HIDDEN = "secret text "
 
 

@@ -319,10 +319,10 @@ The limits are constants in `core/actions.py`.
 | --- | --- | --- |
 | Case id | 200 bytes | Refused |
 | Source, instance | 63 bytes each | Refused |
-| Action | 63 characters | Refused when the pack is loaded |
+| Action | 63 characters | Refused when the action is defined |
 | Reason | 4,000 characters | Refused |
 | Citations | 200 | Refused |
-| Access labels | 50, each at most 63 characters | Refused |
+| Access labels | 50, each at most 63 characters | Refused. A longer label is refused when the evidence is made |
 | Arguments | 100,000 bytes of JSON | Refused |
 | Person | 300 bytes | Refused |
 | Comment of a decision | 4,000 characters | Refused |
@@ -330,13 +330,14 @@ The limits are constants in `core/actions.py`.
 | Old values in a receipt (`previous`) | 500,000 bytes of JSON | Left out |
 | Item in a receipt (`ref`) | 63 characters for the source and for the instance, 512 for the id | Shortened |
 
-- **Ids are counted in bytes**, because the case id is part of a database index, and that has a limit in bytes. JSON is counted as it is stored: a letter outside ASCII, such as é, takes 6 bytes, and an emoji takes 12.
-- **Too large raises `InputError`** when an action is proposed or a person decides. It names each part and its limit, and never repeats the text. Nothing is logged.
+- **The case id, source, instance and person are counted in bytes**, because the case id is part of a database index, and that has a limit in bytes. An item id in a receipt or citation is in no index of these tables and keeps the limit of `SourceRef`, in characters. JSON is counted as it is stored: a letter outside ASCII, such as é, takes 6 bytes, and an emoji takes 12.
+- **A part over its limit raises `InputError`** when an action is proposed or a person decides. It names each part and its limit, and never repeats the text. Nothing is logged.
 - **A result is never refused for its size**, because the action already ran or was already tried. A shortened text keeps its start and ends with `[shortened, sha256 ...]`.
-- **`previous_left_out` in the receipt shows that the old values were left out.** It holds their size and their SHA-256. `previous` is then empty, so a person cannot use the receipt to undo the action. Without `previous_left_out`, an empty `previous` means that the connector gave no old values.
+- **`previous_left_out` in the receipt shows that the old values were left out.** It holds their size and their SHA-256. `previous` is then `None`, so a person cannot use the receipt to undo the action. Without `previous_left_out`, a `previous` of `None` means that the connector gave no old values.
+- **Old values over 100,000 bytes are kept, but cannot be put back with a correction**, because they are over the limit for arguments. A person restores them in the source.
 - **The same result is always made smaller in the same way**, so it is still recognised when it is delivered again, and saving it twice still counts as saved. The hash keeps two large results apart.
 - **A stored case over a limit still loads** and can get new steps. Only the new step is checked.
-- **The number of steps has no limit**, so neither has the size of a case.
+- **The number of steps has no limit**, so a case can keep growing.
 
 ### Storing cases
 

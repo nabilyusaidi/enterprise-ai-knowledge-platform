@@ -246,7 +246,7 @@ def test_a_receipt_shortens_an_id_that_is_too_long() -> None:
     assert ActionReceipt.model_validate_json(long.model_dump_json()) == long
 
 
-@pytest.mark.parametrize("wrong", [" ", 7, None])
+@pytest.mark.parametrize("wrong", [" ", " " * 600, 7, None])
 def test_a_receipt_still_needs_a_real_id(wrong: object) -> None:
     with pytest.raises(ValidationError, match="source_id"):
         ActionReceipt.model_validate(
