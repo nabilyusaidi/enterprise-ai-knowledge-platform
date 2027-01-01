@@ -371,11 +371,11 @@ These three checks and the count of removed claims are built. No model is connec
 
 Check 7 stays (decided on 2027-01-02) and is built after #114, in its own issue. Nothing of it is built yet. The reasons and the remaining risks are in [the report](research/2027-01-02-what-check-seven-needs.md).
 
-- **What it finds:** approved decisions on the same rule and the same machine of the same Wazuh server, by exact match and not by meaning. Rejected and withdrawn reports are left out. Of a corrected decision, the newest version counts.
+- **What it finds:** approved decisions on the same rule and the same machine of the same Wazuh server, by exact match and not by meaning. Rejected and withdrawn reports are left out. Of a corrected decision, the newest version counts. Proposed: at most 12 months back, and at most 5 shown, with the newest "real" one always among them.
 - **It is evidence only** (decided on 2027-01-02). It runs after the verdict is suggested, outside the checks that the rules read, because the rules look at every alert that a check finds. A failed check 7 changes nothing else in the result.
 - **What a person sees:** the verdict, the reason, who decided and when, and the earlier alert next to the new one, because the same rule on the same machine can be another event. It never says "usually harmless".
 - **When the earlier verdicts appear** (proposed): after the person has saved their own first verdict. Before that, only how many there are.
-- **Without access to the evidence:** when Wazuh does not confirm that the person may read the earlier alert, its copy is hidden. The verdict, the reason, who and when stay, as for every saved report.
+- **Without access to the evidence:** when Wazuh does not confirm that the person may read the earlier alert, its copy is hidden. The verdict, the reason, who and when stay (proposed), as for a saved report.
 - **How many are needed:** it shows them from the first decision on. How many make it useful is not known, because none is saved yet.
 - **What it needs from a saved report** (proposed for #114): the instance, rule and machine as fields outside the copy of the evidence, and the list of earlier decisions that the report showed. The pack names the fields.
 

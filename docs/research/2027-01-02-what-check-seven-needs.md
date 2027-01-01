@@ -37,11 +37,13 @@ An earlier decision is shown when all of these are true:
 1. Its alert has the same Wazuh server (`instance`), the same `rule_id` and the same `machine` as the investigated alert.
 2. Its report was approved by a person, and was not rejected or withdrawn.
 3. It was decided before the person opened this report. When it is a decision on this same alert, the check says so.
-4. Its evidence is not older than the 12 months for which evidence is kept (proposed). After that nobody can check it.
+4. It is at most 12 months old (proposed). Evidence is kept for 12 months (decided on 2027-01-01), and after that nobody can check the decision. Its verdict and reason are still saved, but check 7 no longer shows them.
+
+**Access does not filter this search.** A decision whose evidence the person may not read is counted, and shown without that evidence: see [below](#what-a-person-sees-without-access-to-the-evidence).
 
 When a decision was corrected, the newest version counts, and the check says that it was corrected.
 
-**The same rule and machine do not mean the same event.** Rule 5402 covers every administrator command on a machine, and rule 550 every changed file. So the check puts the two alerts side by side: account, source address, command and file path. A person compares them. A narrower match, for example the same account too, would hide decisions without saying so. Whether it would be better is not known.
+**The same rule and machine do not mean the same event.** Rule 5402 covers every administrator command on a machine, and rule 550 every changed file that Wazuh watches. So the check puts the two alerts side by side: account, source address, command and file path. A person compares them. A narrower match, for example the same account too, would hide decisions without saying so. Whether it would be better is not known.
 
 ### What #114 plans to save
 
@@ -66,10 +68,10 @@ These fields hold a machine name and a rule number for longer than 12 months. Th
 
 **It cannot be a check like 1 to 6.** Two parts of the code would let it change the verdict:
 
-- `CaseFile.records` gives every alert that any check found to all the rules. The [report on check 3](2027-01-01-does-check-three-help.md) showed with invented alerts that a found command from a few hours before can turn "needs a person" into "noise". Earlier alerts from check 7 would take the same path.
+- `CaseFile.records` gives every alert that any check found to all the rules. The [report on check 3](2027-01-01-does-check-three-help.md) showed with invented alerts that a found command from one to three hours before can turn "needs a person" into "noise". Earlier alerts from check 7 would take the same path.
 - When no pattern fits, a failed check is added to what was missing for the verdict.
 
-So check 7 runs after the verdict is made, as the runbooks of check 8 do: the code says of that conclusion that "no check, rule or claim uses it". It has its own time limit. The text of earlier reasons is not given to the language model (proposed), because it can hold text that an attacker wrote.
+So check 7 runs after the verdict is made, as the runbooks of check 8 do: the code says of that conclusion that "no check, rule or claim uses it". It should have its own time limit (proposed), so that it takes no time from the other checks. The text of earlier reasons is not given to the language model (proposed), because it can hold text that an attacker wrote.
 
 **It searches our own database, not Wazuh.** Wazuh is asked only whether the person may read the earlier alerts, in one request.
 
@@ -113,13 +115,13 @@ The same verdict twice does not prove that it was right.
 | Protection | Where |
 | --- | --- |
 | The verdict rules never get the result of the check | New issue, with a test that compares the verdict with and without it |
-| A withdrawn report is left out at once. Reports that showed it are marked, and an undecided one cannot be approved until its checks run again | #111, #114 |
+| A withdrawn report is left out at once. Reports that used it are marked, and an undecided one cannot be approved until its checks run again. A report "used" a decision when check 7 showed it (proposed) | #111, #114 |
 | The person sees who decided, when and why | New issue |
 | The reason is always required | #114 |
 | The differences between the two alerts are shown | New issue |
 | Earlier verdicts are shown only after the person has saved their own first verdict (proposed) | New issue, needs #132 |
 
-**Why the last one is proposed:** [decision 0009](../decisions/0009-ask-wazuh-directly.md) shows the tool's verdict last, so that it cannot influence the person's first one. An earlier verdict by a colleague could do the same. In one trial, people missed 46% of the attacks that an AI had wrongly called safe, and 17% without the AI. That trial tested an AI and not a colleague's decision, so the comparison is a guess. Before the first verdict, the check says only how many earlier decisions there are. After it, the person sees everything and can still correct their verdict. This also keeps the count of "same verdict as the tool" clean. The tool's verdict in an earlier report is never shown before that moment either.
+**Why the last one is proposed:** [decision 0009](../decisions/0009-ask-wazuh-directly.md) shows the tool's verdict last, so that it cannot influence the person's first one. An earlier verdict by a colleague could do the same. In one trial by a vendor, with suspicious emails, analysts missed 46% of the attacks that an AI had wrongly called safe, and 17% without the AI. That trial tested an AI and not a colleague's decision, so the comparison is a guess. Before the first verdict, the check says only how many earlier decisions there are. After it, the person sees everything and can still correct their verdict. This also keeps the count of "same verdict as the tool" clean. The tool's verdict in an earlier report is never shown before that moment either.
 
 ### Which risk is left
 
@@ -132,17 +134,18 @@ The same verdict twice does not prove that it was right.
 
 ## What a person sees without access to the evidence
 
-The rules of #114 already decide this, and check 7 follows them:
+For a saved report, #114 decides that the evidence is hidden when Wazuh cannot confirm the access, and that the verdict and reason stay. **Check 7 follows the same rule (proposed).** It goes one step further than opening a report, because it shows decisions that the person did not ask for. A stricter rule exists too: the list of reports that used a withdrawn one shows only the number, the date and who decided. We do not take it here, because without the verdict and reason the check says almost nothing.
 
 | Situation | What check 7 shows |
 | --- | --- |
 | Wazuh confirms that the person may read the earlier alert | Verdict, reason, who, when, and the saved copy next to the new alert |
+| The alert changed after the decision | As for a saved report: when Wazuh still confirms the access, the saved copy and the notice "changed since". Otherwise the next row |
 | Wazuh does not confirm it: no right, the alert is deleted, or Wazuh does not answer | Verdict, reason, who and when. "The evidence cannot be shown" in place of the copy. It does not claim to know why |
 | The saved copy is damaged | The same, and that the copy is damaged |
 | The report was withdrawn | Nothing |
 | Our database does not answer | "Failed", never "nothing found" |
 
-- **The check runs only for an alert the person may read now.** So they already know the rule and the machine, and the check adds only that an earlier alert of this kind existed.
+- **The check runs only for an alert the person may read now.** So they already know the rule and the machine. New to them is that an earlier alert of this kind existed, and the verdict, reason, person and time of its decision.
 - **The number of decisions includes those without readable evidence.** Leaving them out would hide them without a word.
 - **What can still leak: the reason.** It is free text, and a person can write an address or a command into it. The decision of 2027-01-01 says that the reason stays visible, so this report does not change it. #117 has the same open question for the text of an action.
 - **Alerts that Wazuh no longer keeps** have hidden evidence for everyone. Wazuh must therefore keep alerts as long as decisions should be checkable.
@@ -150,5 +153,5 @@ The rules of #114 already decide this, and check 7 follows them:
 ## Still open
 
 1. Whether earlier verdicts wait until the person has saved their own. Proposed: yes.
-2. Whether the reason stays visible in check 7 when the evidence is hidden. Today's rule says yes.
-3. The guesses: 5 decisions shown, 12 months back, the first look after 100 decisions, and 1 in 5 reports.
+2. Whether check 7 shows the verdict and reason when the evidence is hidden. Proposed: yes, as for a saved report.
+3. The guesses: 5 decisions shown, the limit of 12 months for the search, the first look after 100 decisions, and 1 in 5 reports.
