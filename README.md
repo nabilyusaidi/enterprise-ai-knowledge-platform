@@ -5,7 +5,7 @@ Retrieval-augmented generation (RAG) is one capability of the platform, not the 
 
 ## Architecture
 
-The platform has seven layers:
+The design has seven layers. Not all of them are built, and some parts will be removed. See [Status](#status).
 
 1. **Data sources**: the systems that hold the data, such as a SIEM or an ITSM tool.
 2. **Connectors**: read data from each source in a common way.
@@ -19,12 +19,26 @@ The full design is in [docs/architecture.md](docs/architecture.md).
 
 ## First use case: security operations
 
-Wazuh alerts come in, the agent investigates them, and it writes a report that cites its sources.
-A second use case (IT service management) will run on the same building blocks.
+The goal: a person picks a Wazuh alert, and the agent investigates it and writes a report that cites its sources.
+A second use case (IT service management) is planned on the same building blocks.
 
 ## Status
 
-Phase 4: retrieval. Finished phases are listed in the [changelog](CHANGELOG.md).
+Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.md).
+
+**Works now**
+
+- A worker reads the saved Wazuh alerts and the asset list, and stores them in the database.
+- Code can search the stored alerts by exact filters, or ask Wazuh directly with the login of the person who asks.
+- Code can run a checklist on one alert and suggest a verdict by fixed rules: real, noise, or needs a person. No language model is used.
+
+**Not built yet**
+
+- A screen, a sign-in and API routes. By default the API answers only `/health`, so the searches and the checklist run from code and tests only.
+- Written reports, and a language model that explains the result.
+- Runbooks in the checklist. It does not use them, or earlier investigations, yet.
+
+Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The same record plans to remove the stored copy of the alerts and the embeddings. The worker no longer makes embeddings, but the code for both is still there.
 
 ## Tech stack
 
@@ -43,15 +57,28 @@ uv run ruff check . && uv run ruff format --check .  # lint and format check
 
 The storage tests need a running database. They are skipped when its settings are missing, and fail when the settings are there but the database is not running: see [Set up the database](docs/setup/database.md).
 
-To run the API in a container: see [Build and run the image](docs/setup/image.md).
-
-To read the sources into the database: see [Run the worker](docs/setup/worker.md).
-
-To see it work with the saved alerts and runbooks: see [Load the samples](docs/setup/samples.md).
-
-To turn text into embeddings on an NVIDIA GPU: see [Run the embedding server](docs/setup/embeddings.md).
+The tests that search a real Wazuh indexer are skipped too, unless you start one and tell the tests where it is: see [Test against a temporary Wazuh indexer](docs/setup/test-indexer.md).
 
 Commit and pull request rules are in [CONTRIBUTING.md](.github/CONTRIBUTING.md).
+
+## Setup guides
+
+The platform:
+
+- [Set up the database](docs/setup/database.md)
+- [Build and run the image](docs/setup/image.md), which starts the API in a container
+- [Run the worker](docs/setup/worker.md), which reads the sources into the database
+- [Load the samples](docs/setup/samples.md), to see it work with the saved alerts and asset list
+- [Run the embedding server](docs/setup/embeddings.md), which needs an NVIDIA GPU. The platform does not use it now
+- [Back up and restore the database](docs/setup/backups.md)
+
+The Wazuh lab:
+
+- [Run Wazuh in the lab](docs/setup/wazuh.md)
+- [Create alerts with the lab machines](docs/setup/lab-machines.md)
+- [Let a person see only the alerts of their team](docs/setup/live-search.md)
+- [Keep alerts with odd values](docs/setup/keep-odd-alerts.md)
+- [Test against a temporary Wazuh indexer](docs/setup/test-indexer.md)
 
 ## Project tracking
 

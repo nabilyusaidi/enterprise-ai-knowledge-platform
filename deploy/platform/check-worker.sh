@@ -2,12 +2,12 @@
 # Lets the worker of an image read the samples into the running database, and checks the result.
 # Usage, with an empty but migrated database running, because the samples stay in it:
 #   PLATFORM_IMAGE=<image> deploy/platform/check-worker.sh --store-samples
-# CI may leave out the flag. No embedding server is needed: the runbooks wait for their embeddings.
+# CI may leave out the flag. The worker must not store documents, so those are counted too.
 set -euo pipefail
 
 START_LIMIT_SECONDS=90
 DOCKER_LIMIT_SECONDS=90
-EXPECTED="110 alerts, 7 assets, 8 runbooks"
+EXPECTED="110 alerts, 7 assets, 0 documents"
 FLAG="--store-samples"
 
 fail() {
@@ -45,6 +45,12 @@ query() {
     fail "the database gives no answer. Is it running, with its tables?"
 }
 
+count_stored() {
+  query "SELECT count(*) FILTER (WHERE source = 'wazuh') || ' alerts, '
+    || count(*) FILTER (WHERE source = 'assets') || ' assets, '
+    || (SELECT count(*) FROM documents) || ' documents' FROM records"
+}
+
 rows=$(query "SELECT (SELECT count(*) FROM records) + (SELECT count(*) FROM documents)
   + (SELECT count(*) FROM connector_positions)")
 [[ "$rows" == 0 ]] || fail "the database is not empty, so nothing was started."
@@ -54,9 +60,7 @@ docker compose --profile worker run --detach --no-deps -T --name "$container" wo
 
 deadline=$((SECONDS + START_LIMIT_SECONDS))
 while true; do
-  found=$(query "SELECT count(*) FILTER (WHERE source = 'wazuh') || ' alerts, '
-    || count(*) FILTER (WHERE source = 'assets') || ' assets, '
-    || (SELECT count(*) FROM documents) || ' runbooks' FROM records")
+  found=$(count_stored)
   [[ "$found" != "$EXPECTED" ]] || break
   state=$(docker inspect --format '{{.State.Status}}, {{.RestartCount}} restarts' "$container") ||
     fail "the worker is gone."
@@ -83,5 +87,7 @@ raise SystemExit(1)
 docker stop --time 60 "$container" >/dev/null || fail "the worker did not stop."
 status=$(docker inspect --format '{{.State.ExitCode}}' "$container") || fail "the worker is gone."
 [[ "$status" == 0 ]] || fail "the worker ended with $status when it was asked to stop."
+found=$(count_stored)
+[[ "$found" == "$EXPECTED" ]] || fail "after the stop there are $found, not $EXPECTED."
 
 echo "The worker of the image works: it stored $EXPECTED from read-only samples and stopped cleanly."

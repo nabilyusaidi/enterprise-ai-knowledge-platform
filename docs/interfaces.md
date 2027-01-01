@@ -217,6 +217,31 @@ Differences from an exact search over mapped alerts:
 - **One closed index stops every search**, also one for other days. Leaving it out would give a count that is too low without a word.
 - **An alert that cannot be read** is written to the log with its index and document id only.
 
+## Sessions
+
+`SessionStore` in `knowledge_platform.api.sessions` keeps the login of each signed-in person in memory. No route uses it yet. The reasons are in [0010](decisions/0010-sessions-in-memory.md).
+
+```python
+store = SessionStore[WazuhLogin](settings)
+session_id = store.start(login)  # after Wazuh accepted the login
+login = store.find(session_id)  # at each request
+store.end(session_id)  # sign-out, or when Wazuh refuses the login
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `API_SESSION_IDLE_MINUTES` | A session ends after this time without use. 1 to 30, 30 by default |
+| `API_SESSION_TOTAL_HOURS` | A session ends after this time in total. 1 to 8, 8 by default |
+| `API_SESSION_LIMIT` | Sessions at the same time. 1 to 1,000, 100 by default |
+
+- **The store does not check the login.** Call `start` only after Wazuh has accepted it.
+- **`find` counts as use.** It raises `NoSessionError` for a session that has ended and for one that never existed, without saying which.
+- **`start` raises `TooManySessionsError` when no place is free.** Nobody else is signed out.
+- **`end` accepts a session that has already ended**, so signing out twice is no error.
+- **Ids are `SecretStr`.** A log line shows asterisks. Only the code that writes the cookie reads the value.
+- **Call `remove_ended` on a timer.** The other methods also remove ended sessions, but they do not run while nobody uses the API.
+- **One store for the whole API process.** It is safe to use from several threads. A second process does not know its sessions.
+
 ## Tools and actions
 
 The model can use two things. A **tool** only reads, so it runs straight away. An **action** changes something outside the platform, so a person is always involved.
@@ -304,6 +329,7 @@ A pack can have several sources. A security pack, for example, has alerts, runbo
 - The entry points (API and worker) read the names of the enabled packs from configuration, import them, and build one `PackRegistry`. The engine gets the registry and looks parts up in it: `source(name)`, `action(name)` and `checklist(record)`. A part that no enabled pack has raises `UnknownPartError`.
 - **Packs may not clash.** Two enabled packs cannot share a pack name, a source, a tool name or an action name, and a tool and an action cannot have the same name. The registry rejects them at startup. It also needs at least one pack.
 - **Only the worker calls `pack.connectors(settings)`**, so the API process never holds the login details of a source. The worker passes each pack its own settings only. A missing or wrong setting raises `PackSettingsError`, which leaves out the values.
+- **The worker reads records only.** A connector for a source of documents stops it at startup, with the name of the source. A pack may still declare such a source without a connector, as the Wazuh pack does for its runbooks.
 
 ### Mapping
 
@@ -366,9 +392,24 @@ result = await investigate(record, checklist, retriever, access_labels, checked_
 - **Failures are part of the result.** It raises an error only when the person may not see the record (`AccessLabelError`), or when the checklist or the given age does not fit (`ValueError`).
 - **All searches of one investigation share 60 seconds** (`TIME_LIMIT`, or the argument `time_limit`). A search that has no time left is a failed one. Without this limit, a Wazuh that does not answer would be waited for at every search.
 
+### Runbooks by rule number
+
+The Wazuh pack finds the runbooks for an alert by its rule number. No investigation shows them yet.
+
+```python
+runbooks = read_runbooks_by_rule(runbooks_folder)
+runbooks.find("554")  # changed-file.md and new-service.md
+runbooks.find("2902")  # (): no runbook lists this rule
+```
+
+- **Each file has one marked list**, a line such as `**Rules:** 550, 553, 554`. Only that line counts, because the text also names rules of other runbooks.
+- **Two runbooks can list the same rule.** Both are returned, in the order of their file names.
+- **A file that cannot be used is a `ConnectorError`** that names the file, and no lookup is possible until it is corrected. This covers a file that cannot be read, a missing title, a missing or second list, a list over two lines, a rule that is listed twice, and a rule in a wrong form. Without that file, "none" could be wrong.
+- **A rule number is a whole number from 1 to 999999**, without zeros in front. Asking for anything else is a `ValueError`.
+
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age and the results of checks are built, with the types `DataAge`, `AgeLimits`, `CheckResult` and `SearchOutcome`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -406,6 +447,20 @@ The first row that fits is the result:
 - **A claim has a text and at least one source**: a `Citation`, or the name of a check of this report.
 - **A claim whose only source is a check** needs one with the result "found" or "nothing found" that is not incomplete.
 - **Values are compared in their mapped form.** An address or a time in another spelling fails the check.
+
+```python
+checked = remove_unsupported_claims(explanation, investigation)
+checked.claims, checked.removed
+```
+
+- **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (the `Claim`s of a model) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
+- **An answer of another shape is refused as a whole** (`ValidationError`): an unknown field, more than 50 claims, more than 1,000 characters in a claim, or more than 20 citations or 20 checks in a claim.
+- **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A common number word ("six", "fourth", "first", "threefold") fails the check, unless the evidence holds that word. So does a number after a dash or a minus sign, unless the evidence holds the two together with an ordinary hyphen, as in `-5`.
+- **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
+- **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
+- **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
+- **For a passage of a document, each word of it counts.**
+- **A check that did not run in full lends no values** to a claim that also cites an alert.
 
 ### Saved evidence
 

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Last updated:** 2027-01-01
-- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step
+- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step. The worker already reads no documents and makes no embeddings. The code and the tables for them still exist, but nothing runs them
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -74,7 +74,7 @@ The mapping belongs to the pack because it is specific to a source. The connecto
 
 **How the runner records where a connector stopped:** `connectors` may not import `storage` (they sit on the same row of the [import rules](#code-layout-and-import-rules)). The runner therefore uses a small store interface of its own, and the worker hands it a storage-backed one from `ingestion`. A page and the position after it are saved in one transaction. The position is saved only when it is still the one the page was read from, so when two readers get the same page, only one stores it.
 
-**How sources are checked:** the worker adds a job for each source at its own interval, every 60 seconds by default. A source with an open job gets no second one. A failed read is tried three times, and the next interval starts again, so reading goes on by itself when a source comes back. A `ConnectorError` stops that source until the worker restarts.
+**How sources are checked:** the worker adds a job for each source at its own interval, every 60 seconds by default. A source with an open job gets no second one. It reads records only: when a pack gives it a connector for documents, it does not start. A failed read is tried three times, and the next interval starts again, so reading goes on by itself when a source comes back. A `ConnectorError` stops that source until the worker restarts.
 
 **How long jobs are kept:** the worker removes finished jobs after 7 days and failed jobs after 30 days by default, counted from the end of the job. Waiting and running jobs are never removed. Only kinds that are safe to repeat are removed, because the key of a removed job can be used again.
 
@@ -89,7 +89,7 @@ The Wazuh pack can also search alerts directly in Wazuh ([0009](decisions/0009-a
 - **Each search uses the login of the person who asked.** Wazuh decides which alerts that person sees. There is no shared account that sees everything.
 - **It follows the same contract as the search in our database**, so a checklist works with either. The differences are in [interfaces.md](interfaces.md#live-alerts-from-wazuh).
 - **A search that Wazuh refuses, cuts short or does not answer is an error**, never an empty result.
-- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Where a login is kept between requests is decided with the login screen.
+- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Between two requests, a login is kept [in the memory of the API](#sessions).
 
 ## Records and documents
 
@@ -113,10 +113,12 @@ Every record and document also carries an access label from the start (proposed)
 
 Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. A changed document gets all its new chunks, and the old ones are removed. A new date on a document is saved, but does not count as new content. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. A page is stored as a whole or not at all, because a connector may compare the source with its position and would never correct a page stored in part. A document with more than 500 chunks is refused and loses its older version.
 
+The rest of this section describes code that nothing runs since the worker stopped reading documents (#125). Documents and embeddings that an older version stored stay as they are until their tables are removed.
+
 **Embeddings are added after the text is stored**, so a stopped embedding server holds back no new text, removal or access label. The order is:
 
 1. The page is stored in one transaction: full text, access label, chunks and position. Chunks of new or changed text have no embedding yet, and the old chunks are gone. A new title, other splitting rules or another embedding model also remove the old embeddings, once the document is read again. A new access label alone keeps them.
-2. The worker looks in the `documents` table for documents that wait, takes the one that has been due the longest, and makes its embeddings.
+2. `EmbeddingMaker` looks in the `documents` table for documents that wait, takes the one that has been due the longest, and makes its embeddings.
 3. Each batch is saved only if the document still has the same title and the same chunks.
 
 What waits is written in the document's own row and not in the job table, so it cannot disagree with the stored text, and it survives a restart. At the start and after a failure, the embedding server first has to embed a full batch of large test texts. While it cannot, no document uses up a try. A document that fails three times while the server works keeps its text, and is not tried again until its title or text changes or a person asks for a reread.
@@ -158,9 +160,9 @@ The Wazuh checklist:
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
 | 7 | Seen before | Have we investigated something like this, and what was the verdict? | Approved reports | No |
-| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files | No |
+| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning | Only the lookup |
 
-Eight more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last three look for reasons against "noise":
+Nine more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last four look for reasons against "noise":
 
 | Check | Question | How it is answered |
 | --- | --- | --- |
@@ -170,6 +172,7 @@ Eight more checks run after check 6. Some alerts do not name who acted, the firs
 | `attempts` | Did the sign-ins nearby follow failures? | On all machines: failures of the alert's source and of every source that signed in nearby, from 3 hours before to 60 minutes after. For sources that only failed, from 2 hours before |
 | `accounts` | Were the accounts involved used from elsewhere? | 30 days: failures on and sign-ins of the person who acted. When the alert names nobody, of the administrators who were at work near it. Also their commands on all machines, 60 minutes before and after |
 | `serious_alerts` | Were there serious alerts nearby that we have no rule for? | Counts of alerts of level 8 or higher, 60 minutes before and after, on the machine, on our machine it came from, and from the same source. First the rules that the pack knows, then all rules. A difference means an unknown one |
+| `agent_stopped` | Did the Wazuh agent of the machine stop? | Alerts of rules 504 (connection lost) and 506 (stopped) on the machine, 60 minutes before and after |
 | `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
 | `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
 
@@ -179,7 +182,7 @@ Eight more checks run after check 6. Some alerts do not name who acted, the firs
 
 The result is a suggested verdict with the alerts that prove it, or what was missing: see [How the verdict is suggested](#how-the-verdict-is-suggested). Follow-up searches by the AI agent are proposed. The checklist itself always runs in full.
 
-Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, loaded as documents, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
+Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which nothing loads yet, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
 
@@ -226,6 +229,7 @@ Planned work does not count as failures or sign-ins. Two log lines for one attem
 - **`unusual_use_of_account`:** in 30 days, the account was used or tried from an unusual source, or had more than 3 failures.
 - **`harmful_on_source`:** in the 3 hours before, or 4 for a sign-in, something on our machine that the activity came from meets a rule for "real".
 - **`unknown_serious_alert`:** an alert of level 8 or higher nearby has a rule that the pack does not know.
+- **`stopped_agent`:** the Wazuh agent of the machine stopped (rule 506) or lost its connection (rule 504) within 60 minutes before or after. What happens while it is silent raises no alert. These alerts are only level 3, so `unknown_serious_alert` does not see them.
 - **`unexplained_activity`:** a command, new account, new service, changed file or removed software nearby is not explained by the pattern or by one of its own. Changes of the account files are explained by newly installed software only when permissions and owner stayed the same. A command that only reads or installs is explained when an administrator who signed in from a usual source ran it. Planned work is explained too.
 - **A check that the pattern or a block needs** failed, is incomplete, or is not known up to its end.
 - **A rule that crashed**, because it could have been the one that mattered.
@@ -243,7 +247,10 @@ Planned work does not count as failures or sign-ins. Two log lines for one attem
 - When our machine that the activity came from stopped sending alerts, "nothing found" there still counts as known. A quiet workstation is normal, so refusing "noise" would stop most ordinary sign-ins.
 - Commands run from inside an editor such as `vim` raise no alert.
 - A planned update explains every package that is installed in its hours, also an unwanted one.
-- Alerts below level 8 of a rule that the pack does not know do not block "noise". Examples are a stopped agent (506) and a refused `sudo` (5405).
+- Alerts below level 8 of a rule that the pack does not know do not block "noise", except a stopped agent (504 and 506). An example is a refused `sudo` (5405).
+- An agent that stopped on our machine that the activity came from does not block "noise". Only the machine of the alert is searched.
+- When a machine is cut off without a clean stop, rule 504 comes only after the waiting time set in Wazuh, for example 15 minutes. A cut shortly before the end of the 60 minutes can therefore be missed.
+- A restart of the agent or the machine raises 506 too, so a harmless restart nearby also sends an alert to a person, also during planned work.
 - Sign-ins to many machines in a short time are not noticed when the account uses all of them.
 - The rules are strict. A harmless command such as restarting the Wazuh agent is called "real", and ordinary administrator work often goes to a person.
 
@@ -301,13 +308,19 @@ The rules for a report on one alert. The exact values are in [interfaces.md](int
 Code checks every claim before a person sees the report:
 
 1. The cited alert, passage or check is part of this investigation.
-2. Every address, account, machine, rule number, time and count in the claim is in the cited evidence.
-3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording.
+2. Every address, name, number and time that code recognises in the claim is somewhere in the cited evidence. Code does not know what a value stands for: see "What code cannot check".
+3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording. When it names several checks, all of them ran in full.
+
+These three checks and the count of removed claims are built. No model is connected to them yet, and no report shows the count (#115).
 
 - **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one.
 - **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
 - **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
-- **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text.
+- **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text. Two more examples:
+  - **What a number counts.** An alert of level 5 makes "5 failures" pass, also when there was one failure.
+  - **What kind of value it is.** Whoever signs in chooses the username. The username `198.51.100.7` makes that address pass, also when nothing came from it.
+- **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user". The instructions for the model must ask for the quotes.
+- **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does.
 
 ### Evidence that changes
 
@@ -370,13 +383,17 @@ The code runs as two processes from one codebase (decision record [0002](decisio
 | Process | Runs | Why separate |
 | --- | --- | --- |
 | API | Layers 5, 6 and 7 for requests a person is waiting for: questions, approvals | Must answer in seconds |
-| Worker | Layers 2 and 3: pulling from sources, splitting, embedding. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as embedding many documents |
+| Worker | Layers 2 and 3: pulling records from sources. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as the first read of a source |
 
-The embedding model runs in a server of its own, on the GPU, and both processes call it ([0008](decisions/0008-embedding-model.md)). The API embeds one short search text per question; the worker embeds documents in batches.
+The embedding model runs in a server of its own, on the GPU ([0008](decisions/0008-embedding-model.md)). Neither process calls it, and #125 removes it.
 
 Both share PostgreSQL (layer 4), which also holds the job table. The API hands work to the worker by adding a job; no message broker is used. Job claiming must be safe when more than one worker runs.
 
 An approved or automatic action that calls an outside system (for example creating an ITSM ticket) is added as a job and carried out by the worker through the pack's connector (proposed). A failed call can then be retried without a person approving it again. Each action carries a unique key, and the connector checks for it before acting, so a retry never creates the same ticket twice.
+
+### Sessions
+
+The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process. The store is built (`api/sessions.py`), but no route uses it yet (#135).
 
 ## Code layout and import rules
 
@@ -449,4 +466,4 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
-| How logins work | During app and API work |
+| How a person signs in: the route, the cookie and the limits on attempts. Where the login is kept is decided in [0010](decisions/0010-sessions-in-memory.md) | #135 |

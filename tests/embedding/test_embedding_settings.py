@@ -28,19 +28,6 @@ def test_the_defaults_fit_the_server_in_compose() -> None:
     assert settings.model.version == f"{model[1]}@{revision[1]}"
 
 
-def test_the_example_file_shows_the_defaults() -> None:
-    example = (PLATFORM / ".env.example").read_text(encoding="utf-8")
-    shown = dict(re.findall(r"^# (EMBEDDINGS_(?!PORT)\w+)=(.*)$", example, re.MULTILINE))
-
-    assert set(shown) == {
-        "EMBEDDINGS_URL",
-        "EMBEDDINGS_MODEL",
-        "EMBEDDINGS_BATCH_SIZE",
-        "EMBEDDINGS_TIMEOUT_SECONDS",
-    }
-    assert load_embedding_settings(shown) == load_embedding_settings({})
-
-
 def test_an_empty_variable_counts_as_missing() -> None:
     assert load_embedding_settings({"EMBEDDINGS_URL": ""}) == load_embedding_settings({})
 

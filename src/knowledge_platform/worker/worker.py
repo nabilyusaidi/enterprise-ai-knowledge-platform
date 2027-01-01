@@ -1,4 +1,4 @@
-"""Reads every source at its own interval, through the job table, and adds missing embeddings."""
+"""Reads every source at its own interval, through the job table."""
 
 import asyncio
 import logging
@@ -14,8 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from knowledge_platform.connectors import ReadResult, read_source
 from knowledge_platform.core import ConnectorError, PositionMovedError, TemporaryConnectorError
-from knowledge_platform.embedding import Embedder
-from knowledge_platform.ingestion import DatabasePageStore, EmbeddingMaker
+from knowledge_platform.ingestion import DatabasePageStore
 from knowledge_platform.storage import (
     ClaimedJob,
     ClaimLostError,
@@ -80,7 +79,6 @@ class Worker:
         self,
         engine: AsyncEngine,
         sources: Iterable[ReadableSource],
-        embedder: Embedder,
         *,
         concurrency: int = 2,
         keep_finished_days: int = KEEP_FINISHED_DAYS,
@@ -89,7 +87,6 @@ class Worker:
         poll_seconds: float = POLL_SECONDS,
     ) -> None:
         self._engine = engine
-        self._embedder = embedder
         self._states = {readable.key: _State(readable) for readable in sources}
         self._concurrency = concurrency
         self._keep = {
@@ -100,19 +97,15 @@ class Worker:
         self._clock = clock
         self._poll_seconds = poll_seconds
         self._stopping = asyncio.Event()
-        self._embedding_maker = EmbeddingMaker(
-            engine, embedder, clock=clock, should_stop=self._stopping.is_set
-        )
 
     def stop(self) -> None:
-        """Let every reader finish its page, and the current call to the embedder, then end."""
+        """Let every reader finish its page, then end."""
         self._stopping.set()
 
     async def run(self) -> None:
         async with asyncio.TaskGroup() as group:
             group.create_task(self._repeat("adding jobs", self.add_due_jobs))
             group.create_task(self._repeat("removing old jobs", self.remove_old_jobs))
-            group.create_task(self._repeat("adding embeddings", self.embed_next_document))
             for _ in range(self._concurrency):
                 group.create_task(self._repeat("running jobs", self.run_next_job))
         for state in self._states.values():
@@ -199,10 +192,6 @@ class Worker:
             self._next_removal = now + REMOVE_INTERVAL_SECONDS
         return may_have_more
 
-    async def embed_next_document(self) -> bool:
-        """Make the missing embeddings of one document. Returns False when none could be made."""
-        return await self._embedding_maker.embed_next_document()
-
     async def run_next_job(self) -> bool:
         """Run one job. Returns False when none was due."""
         async with self._engine.begin() as connection:
@@ -255,10 +244,9 @@ class Worker:
             state.readable.source,
             DatabasePageStore(
                 self._engine,
-                embedding_model=self._embedder.model_version,
+                # Counts only for documents, and load_sources refuses a source of those.
+                embedding_model="",
                 keep_claim=keep_claim,
-                # Only a person asks for a reread.
-                retry_failed_embeddings=from_start,
             ),
             from_start=from_start,
             remove_missing=from_start and payload.remove_missing,
