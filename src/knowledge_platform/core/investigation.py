@@ -28,9 +28,9 @@ type Count = Annotated[int, Strict(), Field(ge=0)]
 
 
 class CheckError(Exception):
-    """A check could not be planned, or the checks could not be put in order.
+    """A check could not be planned, the checks not put in order, or the conclusion not made.
 
-    The report says so, and the other checks still run.
+    The report says so, and everything else still runs.
     """
 
 
@@ -236,12 +236,40 @@ class VerdictRules(ReadOnlyModel):
     blocks: tuple[Rule, ...] = ()
 
 
+class Guide(ReadOnlyModel):
+    """Written steps for a person, and the file they are in. Nothing carries them out."""
+
+    name: RequiredText
+    steps: RequiredText
+    file_name: RequiredText
+
+
+class Conclusion(ReadOnlyModel):
+    """What a person can do next. It is advice, and no check, rule or claim uses it.
+
+    `text` says in words what was found, also when there is no guide. `problem` is set in its
+    place when that is not known, so that a failure never looks like "no guide".
+    """
+
+    text: RequiredText | None = None
+    guides: tuple[Guide, ...] = ()
+    problem: RequiredText | None = None
+
+    @model_validator(mode="after")
+    def _is_known_or_a_problem(self) -> Self:
+        if (self.text is None) == (self.problem is None):
+            raise ValueError("a conclusion needs either a text or a problem")
+        if self.problem is not None and self.guides:
+            raise ValueError("a conclusion with a problem cannot have guides")
+        return self
+
+
 class Checklist(ReadOnlyModel):
     """How to investigate one kind of record. Every check always runs.
 
     They run as listed, unless `order` gives the names of all checks in another order for a record.
     `place_field` names the field with the machine or other place a record is about. The age of
-    the data is measured for that place too.
+    the data is measured for that place too. `conclude` says what a person can do next.
     """
 
     source: RequiredText
@@ -251,6 +279,7 @@ class Checklist(ReadOnlyModel):
     verdicts: Annotated[tuple[Verdict, ...], Field(min_length=2)]
     rules: VerdictRules | None = None
     place_field: FieldName | None = None
+    conclude: Callable[[Record], Conclusion] | None = None
     instructions: RequiredText
 
     @model_validator(mode="after")
@@ -302,6 +331,26 @@ class Checklist(ReadOnlyModel):
             raise CheckError("the order of the checks is not a tuple that names every check once")
         return tuple(checks[name] for name in names)
 
+    def conclusion_for(self, record: Record) -> Conclusion | None:
+        """What a person can do next, or None when the checklist has no `conclude`.
+
+        Raises CheckError when `conclude` fails or returns something else than a conclusion.
+        """
+        if self.conclude is None:
+            return None
+        crash = None
+        try:
+            conclusion = self.conclude(record)
+        except Exception as error:  # noqa: BLE001
+            # Record content decides what the function meets, and the results must be kept.
+            crash = describe_crash(error)
+        # Raised here, because an error raised above would keep the first one and its text.
+        if crash is not None:
+            raise CheckError(f"the conclusion failed: {crash}")
+        if not isinstance(conclusion, Conclusion):
+            raise CheckError("the function for the conclusion did not return one")
+        return conclusion
+
 
 class RuleProof(ReadOnlyModel):
     """A rule that was met, with its proof."""
@@ -313,7 +362,8 @@ class RuleProof(ReadOnlyModel):
 class Investigation(ReadOnlyModel):
     """The results of one investigation and the verdict that code suggests. A person decides.
 
-    `missing` says why no other verdict could be suggested.
+    `missing` says why no other verdict could be suggested. `conclusion` is None when the checklist
+    gives none.
     """
 
     record: Record
@@ -323,3 +373,4 @@ class Investigation(ReadOnlyModel):
     proofs: tuple[RuleProof, ...] = ()
     missing: tuple[RequiredText, ...] = ()
     warnings: tuple[RequiredText, ...] = ()
+    conclusion: Conclusion | None = None

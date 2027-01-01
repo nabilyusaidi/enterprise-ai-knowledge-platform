@@ -15,6 +15,7 @@ from knowledge_platform.core import (
     CheckResult,
     CheckStatus,
     Citation,
+    Conclusion,
     DataAge,
     DocumentQuery,
     Evidence,
@@ -46,6 +47,10 @@ _TRY_AGAIN = "The search did not finish. Try again later"
 _WRONG_TYPE = "The search returned something unexpected"
 _WRONG_LABEL = "The search returned something this person may not see"
 _ONLY_UNREADABLE = "Only items that cannot be read came back"
+_NO_CONCLUSION = (
+    "The steps for what to do next could not be shown, because of a fault in the platform."
+    " This does not mean that there are none"
+)
 _NO_TEXT = "This result could not be put into words. Look at its searches"
 
 
@@ -63,7 +68,7 @@ async def investigate(
     """Run every check, and suggest a verdict by the rules of the checklist.
 
     The checklist gives the order of the checks. When that fails, they run as listed, with a
-    warning in the result.
+    warning in the result. The conclusion comes last, so it cannot change a check or the verdict.
 
     `data_age` is measured unless it is given, which saved records need. A failed search or check
     is part of the result, and so is a search that `time_limit` left no time for. Raises
@@ -111,6 +116,7 @@ async def investigate(
         proofs=suggestion.proofs,
         missing=suggestion.missing,
         warnings=(*_warnings(age, has_place=place is not None, limits=limits), *order_warnings),
+        conclusion=_conclusion(checklist, record),
     )
 
 
@@ -120,6 +126,21 @@ def _in_order(checklist: Checklist, record: Record) -> tuple[tuple[Check, ...], 
     except CheckError as error:
         logger.warning("Order of the checks failed error=%s", error)
         return checklist.checks, (f"The checks ran in their listed order: {error}",)
+
+
+def _conclusion(checklist: Checklist, record: Record) -> Conclusion | None:
+    """A problem that the checklist returns is not logged here: only the pack knows whether it is
+    new, or one fault that every record meets."""
+    try:
+        return checklist.conclusion_for(record)
+    except CheckError as error:
+        logger.warning(
+            "Conclusion failed instance=%.200r record=%.200r error=%s",
+            record.ref.instance,
+            record.ref.source_id,
+            error,
+        )
+        return Conclusion(problem=_NO_CONCLUSION)
 
 
 class _Runner:

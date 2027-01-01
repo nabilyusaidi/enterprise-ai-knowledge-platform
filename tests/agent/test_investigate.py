@@ -20,6 +20,7 @@ from knowledge_platform.core import (
     CheckResult,
     CheckStatus,
     Citation,
+    Conclusion,
     DataAge,
     DocumentQuery,
     FieldList,
@@ -27,6 +28,7 @@ from knowledge_platform.core import (
     FieldType,
     Filter,
     FilterOperator,
+    Guide,
     Investigation,
     PassageEvidence,
     Proof,
@@ -179,6 +181,7 @@ def run(
     place_field: str | None = "room",
     time_limit: timedelta = TIME_LIMIT,
     order: Callable[[Record], tuple[str, ...]] | None = None,
+    conclude: Callable[[Record], Conclusion] | None = None,
 ) -> Investigation:
     checklist = Checklist(
         source="sensors",
@@ -195,6 +198,7 @@ def run(
         ),
         place_field=place_field,
         order=order,
+        conclude=conclude,
         instructions="Judge the reading.",
     )
     return asyncio.run(
@@ -805,3 +809,79 @@ def test_a_place_without_a_known_age_stops_every_search_that_covers_it() -> None
 
     assert (everywhere.in_time, everywhere.known_until) == (False, None)
     assert other.in_time
+
+
+# The conclusion
+
+
+def test_the_result_carries_the_conclusion_of_the_checklist_and_nothing_else_changes() -> None:
+    guide = Guide(name="Too warm", steps="Open a window.", file_name="warm.md")
+    given: list[Record] = []
+
+    def conclude(record: Record) -> Conclusion:
+        given.append(record)
+        return Conclusion(text="One guide fits", guides=(guide,))
+
+    plain, result = run(), run(conclude=conclude)
+
+    assert plain.conclusion is None
+    assert result.conclusion == Conclusion(text="One guide fits", guides=(guide,))
+    assert result.model_copy(update={"conclusion": None}) == plain
+    assert given == [START]
+
+
+def test_the_conclusion_comes_after_the_checks_and_the_rules() -> None:
+    steps: list[str] = []
+
+    def plan(given: CheckInput) -> CheckPlan:
+        steps.append("check")
+        return CheckPlan(facts=("x",))
+
+    def judge(case: CaseFile) -> None:
+        steps.append("rule")
+
+    def conclude(record: Record) -> Conclusion:
+        steps.append("conclusion")
+        return Conclusion(text="x")
+
+    run(
+        Check(name="nearby", question="?", planner=plan),
+        harmful=(rule("too_hot", judge),),
+        conclude=conclude,
+    )
+
+    assert steps == ["check", "rule", "conclusion"]
+
+
+@pytest.mark.parametrize(
+    ("conclude", "reason"),
+    [
+        (crash, "the conclusion failed: KeyError at test_investigate.py"),
+        (lambda record: None, "did not return one"),
+        (lambda record: "secret-value", "did not return one"),
+    ],
+    ids=["crash", "nothing", "a text"],
+)
+def test_a_conclusion_that_fails_is_a_problem_and_changes_nothing_else(
+    conclude: Callable[[Record], Conclusion], reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    result = run(conclude=conclude)
+
+    assert result.conclusion == Conclusion(
+        problem="The steps for what to do next could not be shown, because of a fault in the"
+        " platform. This does not mean that there are none"
+    )
+    assert result.model_copy(update={"conclusion": None}) == run()
+    (line,) = [item.getMessage() for item in caplog.records if "Conclusion" in item.getMessage()]
+    assert reason in line
+    assert "instance='lab' record='start'" in line
+    assert "secret-value" not in caplog.text + str(result)
+
+
+def test_a_problem_that_the_checklist_returns_is_shown_and_left_for_the_pack_to_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    problem = Conclusion(problem="The manuals cannot be read")
+
+    assert run(conclude=lambda record: problem).conclusion == problem
+    assert "manuals" not in caplog.text

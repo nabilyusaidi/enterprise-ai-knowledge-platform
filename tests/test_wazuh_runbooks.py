@@ -1,17 +1,31 @@
-"""Checks which runbooks belong to a rule number."""
+"""Checks which runbooks belong to a rule number, and that the result of a case ends with them."""
 
 import json
+import logging
 import shutil
 from pathlib import Path
 
 import pytest
+from attached_errors import text_of_error_and_attached
+from wazuh_indexer import load_script
 from wazuh_samples import RUNBOOK_DOCUMENTS, SAMPLES_FOLDER
 
-from knowledge_platform.core import ConnectorError
+from knowledge_platform.agent import Claim, Explanation, remove_unsupported_claims
+from knowledge_platform.core import (
+    Checklist,
+    Citation,
+    Conclusion,
+    ConnectorError,
+    Investigation,
+)
+from knowledge_platform.packs.wazuh import alert_checklist, read_surroundings
 from knowledge_platform.packs.wazuh.runbooks import RunbooksByRule, read_runbooks_by_rule
 
 FOLDER = SAMPLES_FOLDER / "runbooks"
-BUILDING_ALERTS = SAMPLES_FOLDER / "test-alerts" / "building" / "alerts"
+BUILDING = SAMPLES_FOLDER / "test-alerts" / "building"
+BUILDING_ALERTS = BUILDING / "alerts"
+score = load_script(Path(__file__).parents[1] / "deploy/wazuh/test-alerts/score.py")
+CASES = {case.name: case for case in score.read_cases(BUILDING)}
 NONE: tuple[str, ...] = ()
 
 # Every rule in the building cases. The project owner checks this table.
@@ -45,6 +59,27 @@ def names_for(runbooks: RunbooksByRule, rule: str) -> tuple[str, ...]:
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     return Path(shutil.copytree(FOLDER, tmp_path / "runbooks"))
+
+
+def checklist_with(runbooks_folder: Path | None) -> Checklist:
+    place = BUILDING.parent
+    surroundings = read_surroundings(place / "assets.csv", place / "surroundings.toml")
+    return alert_checklist(surroundings, runbooks_folder=runbooks_folder)
+
+
+def investigate(
+    name: str, runbooks_folder: Path | None = FOLDER, *, start_rule: str | None = None
+) -> Investigation:
+    """Investigate a building case, from its own start or from its first alert of `start_rule`."""
+    case = CASES[name]
+    if start_rule is not None:
+        start = next(item for item in case.records if item.fields["rule_id"] == start_rule)
+        case = case._replace(start=start)
+    return score.investigate_case(case, checklist_with(runbooks_folder))
+
+
+def without_conclusion(result: Investigation) -> Investigation:
+    return result.model_copy(update={"conclusion": None})
 
 
 def replace_list(folder: Path, line: str) -> None:
@@ -183,3 +218,167 @@ def test_a_missing_folder_is_an_error_and_not_none(tmp_path: Path) -> None:
 def test_a_text_that_is_not_a_rule_number_is_an_error_and_not_none(rule: str) -> None:
     with pytest.raises(ValueError, match="from 1 to 999999"):
         read_runbooks_by_rule(FOLDER).find(rule)
+
+
+# The steps of a runbook
+
+
+def test_the_steps_are_the_whole_file_without_its_title_and_its_list() -> None:
+    for path in FOLDER.glob("*.md"):
+        title, rules, steps = path.read_text(encoding="utf-8").split("\n\n", 2)
+        runbook = next(
+            item
+            for item in read_runbooks_by_rule(FOLDER).find(rules.split()[1].rstrip(","))
+            if item.file_name == path.name
+        )
+
+        assert runbook.guide.name == title.removeprefix("# ")
+        assert runbook.guide.steps == steps.strip()
+        assert runbook.guide.file_name == path.name
+
+
+def test_steps_before_the_list_are_kept(folder: Path) -> None:
+    (folder / "new-service.md").write_text(
+        "# New service\n\nFirst.\n\n**Rules:** 2902\n\nSecond.\n", encoding="utf-8"
+    )
+
+    (runbook,) = read_runbooks_by_rule(folder).find("2902")
+
+    assert runbook.guide.steps == "First.\n\nSecond."
+
+
+def test_steps_that_start_with_a_block_of_commands_keep_its_spaces(folder: Path) -> None:
+    replace_list(folder, "**Rules:** 2902\n\n    ls -l\n    id")
+
+    (runbook,) = read_runbooks_by_rule(folder).find("2902")
+
+    assert runbook.guide.steps.startswith("    ls -l\n    id\n")
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        ("# New service\n\n**Rules:** 554\n", "steps"),
+        ("#  \n\n**Rules:** 554\n\nRead the file.\n", "name"),
+        ("# New service\n\n**Rules:** 554\n\nsecret-value \x00\n", "steps"),
+    ],
+    ids=["no steps", "blank title", "NUL character"],
+)
+def test_a_runbook_that_cannot_be_shown_is_refused(folder: Path, text: str, wrong: str) -> None:
+    (folder / "new-service.md").write_text(text, encoding="utf-8")
+
+    with pytest.raises(ConnectorError, match=rf"^'new-service\.md': .*wrong: {wrong}\)") as caught:
+        read_runbooks_by_rule(folder)
+    assert "secret-value" not in text_of_error_and_attached(caught.value)
+
+
+# The conclusion of an investigation
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_every_building_case_ends_with_the_runbooks_of_its_rule(name: str) -> None:
+    result = investigate(name)
+    rule = CASES[name].start.fields["rule_id"]
+
+    assert result.conclusion is not None
+    assert result.conclusion.problem is None
+    assert tuple(guide.file_name for guide in result.conclusion.guides) == EXPECTED[rule]
+    assert f"rule {rule}." in str(result.conclusion.text)
+    assert "advice" in str(result.conclusion.text)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_the_runbooks_change_nothing_else_about_a_building_case(name: str) -> None:
+    plain = investigate(name, None)
+
+    assert plain.conclusion is None
+    assert without_conclusion(investigate(name)) == plain
+
+
+def test_a_runbook_supports_no_claim() -> None:
+    result = investigate("b06")
+    source = (Citation(ref=result.record.ref),)
+    supported = Claim(text="The alert has rule '554'.", citations=source)
+    from_runbook = Claim(text="Look for a file with '.timer'.", citations=source)
+    explanation = Explanation(claims=(supported, from_runbook))
+
+    checked = remove_unsupported_claims(explanation, result)
+
+    assert ".timer" in result.conclusion.guides[1].steps
+    assert checked.claims == (supported,)
+    assert checked == remove_unsupported_claims(explanation, without_conclusion(result))
+
+
+def test_an_alert_without_a_runbook_says_so_and_suggests_none() -> None:
+    # No building case starts with such an alert, so this one starts with another alert of a case.
+    result = investigate("b14", start_rule="2902")
+
+    assert result.conclusion == Conclusion(text="No runbook lists rule 2902.")
+    assert without_conclusion(result) == investigate("b14", None, start_rule="2902")
+
+
+@pytest.mark.parametrize("name", ["b06", "b01"], ids=["its own runbook", "another runbook"])
+def test_a_broken_runbook_is_named_and_every_check_and_the_verdict_stay(
+    folder: Path, name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    (folder / "new-service.md").write_bytes(b"secret-value \xff\xfe")
+
+    result = investigate(name, folder)
+
+    assert result.conclusion is not None
+    assert "'new-service.md': is not UTF-8 text" in str(result.conclusion.problem)
+    assert "not known whether a runbook fits" in str(result.conclusion.problem)
+    assert result.conclusion.text is None
+    assert without_conclusion(result) == investigate(name, None)
+    assert "secret-value" not in caplog.text + str(result.conclusion)
+
+
+def test_a_broken_folder_is_logged_once_as_an_error_and_not_for_every_alert(
+    folder: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (folder / "new-service.md").write_bytes(b"\xff\xfe")
+
+    checklist = checklist_with(folder)
+    logged = [(item.levelno, item.getMessage()) for item in caplog.records]
+    results = [score.investigate_case(case, checklist) for case in CASES.values()]
+
+    assert logged == [
+        (logging.ERROR, "Runbooks cannot be used: 'new-service.md': is not UTF-8 text")
+    ]
+    assert len(caplog.records) == 1
+    assert all("new-service.md" in str(result.conclusion.problem) for result in results)
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["good folder", "broken folder"])
+def test_the_folder_is_read_once_and_not_for_every_alert(folder: Path, *, broken: bool) -> None:
+    if broken:
+        (folder / "new-service.md").write_bytes(b"\xff\xfe")
+    checklist = checklist_with(folder)
+    alerts = [case.start for case in CASES.values()]
+    before = [checklist.conclusion_for(alert) for alert in alerts]
+
+    # Any later read of the folder now gives another conclusion.
+    shutil.rmtree(folder)
+
+    assert [checklist.conclusion_for(alert) for alert in alerts] == before
+
+
+def test_a_missing_folder_is_a_problem_in_the_result(tmp_path: Path) -> None:
+    result = investigate("b01", tmp_path / "missing")
+
+    assert result.conclusion is not None
+    assert "'missing': cannot be read" in str(result.conclusion.problem)
+
+
+@pytest.mark.parametrize("fields", [{"rule_id": "secret-value"}, {}], ids=["wrong", "missing"])
+def test_an_alert_without_a_rule_number_is_a_problem_and_not_none(
+    fields: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    alert = CASES["b01"].start.model_copy(update={"fields": fields})
+
+    conclusion = checklist_with(FOLDER).conclusion_for(alert)
+
+    assert conclusion is not None
+    assert "no valid rule number" in str(conclusion.problem)
+    assert f"alert={alert.ref.source_id!r}" in caplog.text
+    assert "secret-value" not in caplog.text + str(conclusion)
