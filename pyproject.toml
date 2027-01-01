@@ -34,6 +34,8 @@ target-version = "py314"
 [tool.ruff.per-file-target-version]
 # Runs inside the Wazuh image, which has Python 3.10.
 "deploy/wazuh/test-alerts/replay.py" = "py310"
+# Runs on the GitHub runner's own Python 3.12.
+".github/scripts/strip_pr_footer.py" = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "ANN", "T20", "BLE", "ASYNC", "C4", "RET", "PT", "DTZ"]
