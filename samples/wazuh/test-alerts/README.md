@@ -14,12 +14,15 @@
 | File | Contents |
 | --- | --- |
 | `assets.csv` | The machines and accounts of all cases, with the columns of the [asset list](../README.md#asset-list). The descriptions count as evidence, for example who may run commands as administrator |
+| `surroundings.toml` | Our address range and the planned work, in the form of the [surroundings](../README.md#surroundings) |
 | `<folder>/cases.toml` | Written by hand: what happens in each case, its verdict, the reason, the evidence that must be found (`must_find`), what a search must not find (`nothing_found`) and wrong reasons that look right (`misleading`). `checked_by` says who checked the verdicts |
 | `<folder>/alerts/<case>.json` | The alerts of one case, oldest first |
 | `<folder>/index.json` | For each case the kind and the alert to start from |
 | `<folder>/evidence.json` | For each case the alert ids behind each label in `cases.toml` |
 
-Whoever or whatever is measured gets the alerts, the asset list, the runbooks and `index.json`. It must not get `cases.toml` or `evidence.json`.
+Whoever or whatever is measured gets the alerts, the asset list, `surroundings.toml`, the runbooks and `index.json`. It must not get `cases.toml` or `evidence.json`.
+
+On 2027-01-01, before the alerts in `kept-aside/` were scored, the facts in the descriptions of the asset list were also put in columns and in `surroundings.toml`. The descriptions did not change. Where a description gives only a start, the end is our reading: 03:00 for `svc-backup`, 05:40 for the test with `svc-probe`, and 07:00 for the updates of `mail-01`.
 
 Each case stands alone. The accounts, machines and addresses come back in other cases, so never search across cases.
 

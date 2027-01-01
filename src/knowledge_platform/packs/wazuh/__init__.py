@@ -6,12 +6,24 @@ from pathlib import Path
 
 from knowledge_platform.core import Connector, Pack
 from knowledge_platform.packs.wazuh.alert_search import AlertSearch
+from knowledge_platform.packs.wazuh.checklist import alert_checklist
 from knowledge_platform.packs.wazuh.file_connector import FileConnector
 from knowledge_platform.packs.wazuh.files import read_alerts, read_assets, read_runbooks
 from knowledge_platform.packs.wazuh.indexer import Indexer, IndexerSettings, WazuhLogin
 from knowledge_platform.packs.wazuh.mapping import ALERTS, ASSETS, RUNBOOKS
+from knowledge_platform.packs.wazuh.surroundings import Surroundings
+from knowledge_platform.packs.wazuh.surroundings_file import read_surroundings
 
-__all__ = ["PACK", "AlertSearch", "Indexer", "IndexerSettings", "WazuhLogin"]
+__all__ = [
+    "PACK",
+    "AlertSearch",
+    "Indexer",
+    "IndexerSettings",
+    "Surroundings",
+    "WazuhLogin",
+    "alert_checklist",
+    "read_surroundings",
+]
 
 
 def _connect(settings: Mapping[str, str]) -> tuple[Connector, ...]:

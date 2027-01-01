@@ -16,6 +16,8 @@ from knowledge_platform.packs.wazuh.file_connector import FileItem
 
 MAX_FILE_BYTES = 20_000_000
 _ASSET_COLUMNS = ("type", "name", "address", "importance", "description")
+# An older list does not have these.
+_FACT_COLUMNS = ("usual_sources", "machines", "administrator_on", "hours")
 
 
 def read_alerts(folder: Path) -> list[FileItem]:
@@ -30,11 +32,15 @@ def read_runbooks(folder: Path) -> list[FileItem]:
 
 def read_assets(path: Path) -> list[FileItem]:
     """Read every row of the CSV file."""
-    text, _ = _read_text(path)
+    text, _ = read_text(path)
     reader = csv.DictReader(io.StringIO(text, newline=""), strict=True)
     try:
-        if tuple(reader.fieldnames or ()) != _ASSET_COLUMNS:
-            raise ConnectorError(f"{path.name!r}: the columns must be {', '.join(_ASSET_COLUMNS)}")
+        allowed = (_ASSET_COLUMNS, _ASSET_COLUMNS + _FACT_COLUMNS)
+        if tuple(reader.fieldnames or ()) not in allowed:
+            raise ConnectorError(
+                f"{path.name!r}: the columns must be {', '.join(_ASSET_COLUMNS)}, and then all or"
+                f" none of {', '.join(_FACT_COLUMNS)}"
+            )
         rows = list(reader)
     except csv.Error:
         raise ConnectorError(f"{path.name!r}: is not valid CSV") from None
@@ -54,7 +60,7 @@ def read_assets(path: Path) -> list[FileItem]:
 
 
 def _alerts_in(path: Path) -> list[FileItem]:
-    text, _ = _read_text(path)
+    text, _ = read_text(path)
     try:
         alerts = json.loads(text, parse_constant=_refuse_constant)
     except ValueError, RecursionError:
@@ -71,7 +77,7 @@ def _alerts_in(path: Path) -> list[FileItem]:
 
 
 def _runbook_in(path: Path) -> FileItem:
-    text, changed_at = _read_text(path)
+    text, changed_at = read_text(path)
     return FileItem(
         source_id=path.name,
         where=path.name,
@@ -98,7 +104,7 @@ def _files_in(folder: Path, suffix: str) -> list[Path]:
     return paths
 
 
-def _read_text(path: Path) -> tuple[str, datetime]:
+def read_text(path: Path) -> tuple[str, datetime]:
     """Return the text of a file and when the file was last changed."""
     try:
         with open(path, "rb", opener=_open_without_waiting) as file:

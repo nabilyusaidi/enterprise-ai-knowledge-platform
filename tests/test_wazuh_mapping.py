@@ -271,11 +271,28 @@ def test_every_asset_maps_without_a_time(assets: list[Record]) -> None:
     for asset, row in zip(assets, read_assets(), strict=True):
         assert asset.occurred_at is None
         assert (asset.kind, asset.title) == (row["type"], row["name"])
+        names = ("usual_sources", "machines", "administrator_on")
+        texts = ("name", "address", "importance", "description", "hours")
         assert asset.fields == {
-            name: row[name]
-            for name in ("name", "address", "importance", "description")
-            if row[name]
+            **{name: row[name] for name in texts if row[name]},
+            **{name: tuple(row[name].split()) for name in names if row[name]},
         }
+
+
+def test_an_asset_keeps_its_facts_and_an_older_list_still_maps() -> None:
+    old = {"type": "account", "name": "a", "address": "", "importance": "low", "description": "b"}
+    facts = {"usual_sources": "x y", "machines": "*", "administrator_on": "", "hours": "1"}
+
+    def fields(row: dict[str, str]) -> dict[str, object]:
+        ref = SourceRef(source="assets", instance="samples", source_id="account:a")
+        return dict(ASSETS.map(RawItem(ref=ref, payload=row)).fields)
+
+    assert fields(old) == {"name": "a", "importance": "low", "description": "b"}
+    assert fields(old | facts) == fields(old) | {
+        "usual_sources": ("x", "y"),
+        "machines": ("*",),
+        "hours": "1",
+    }
 
 
 UNSTORABLE = "\x00\ud83d"

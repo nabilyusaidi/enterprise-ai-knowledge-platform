@@ -9,7 +9,7 @@ from knowledge_platform.core.actions import (
     ActionStatus,
     ApprovalMode,
 )
-from knowledge_platform.core.base import ReadOnlyModel
+from knowledge_platform.core.base import ReadOnlyModel, describe_crash
 from knowledge_platform.core.connector import (
     ActionCommand,
     ActionConnector,
@@ -23,21 +23,42 @@ from knowledge_platform.core.connector import (
     TemporaryConnectorError,
 )
 from knowledge_platform.core.fields import FieldCheckError, FieldList, FieldSpec, FieldType
-from knowledge_platform.core.items import Document, FieldValue, Record, RequiredText, SourceRef
-from knowledge_platform.core.json_data import JsonObject
-from knowledge_platform.core.pack import (
+from knowledge_platform.core.investigation import (
+    AgeLimits,
+    CaseFile,
     Check,
     CheckError,
+    CheckInput,
     Checklist,
     CheckPlan,
+    CheckResult,
+    CheckStatus,
+    DataAge,
+    Investigation,
+    Proof,
+    RecordCount,
+    Rule,
+    RuleProof,
+    SearchOutcome,
+    Verdict,
+    VerdictRules,
+)
+from knowledge_platform.core.items import (
+    Document,
+    FieldValue,
+    Record,
+    RequiredText,
+    SourceRef,
+    UtcDatetime,
+)
+from knowledge_platform.core.json_data import JsonObject
+from knowledge_platform.core.pack import (
     MappingError,
     Pack,
     PackRegistry,
     PackSettingsError,
     PackSource,
-    RecordCount,
     UnknownPartError,
-    Verdict,
 )
 from knowledge_platform.core.retrieval import (
     Citation,
@@ -73,15 +94,21 @@ __all__ = [
     "ActionSpec",
     "ActionStateError",
     "ActionStatus",
+    "AgeLimits",
     "ApprovalMode",
+    "CaseFile",
     "Check",
     "CheckError",
+    "CheckInput",
     "CheckPlan",
+    "CheckResult",
+    "CheckStatus",
     "Checklist",
     "CheckpointStore",
     "Citation",
     "Connector",
     "ConnectorError",
+    "DataAge",
     "Document",
     "DocumentQuery",
     "Evidence",
@@ -94,6 +121,7 @@ __all__ = [
     "Filter",
     "FilterOperator",
     "InputError",
+    "Investigation",
     "JsonObject",
     "MappingError",
     "Pack",
@@ -101,9 +129,10 @@ __all__ = [
     "PackSettingsError",
     "PackSource",
     "PassageEvidence",
+    "PositionMovedError",
+    "Proof",
     "RawItem",
     "ReadOnlyModel",
-    "PositionMovedError",
     "Record",
     "RecordCount",
     "RecordEvidence",
@@ -111,6 +140,9 @@ __all__ = [
     "RequiredText",
     "RetrievalError",
     "Retriever",
+    "Rule",
+    "RuleProof",
+    "SearchOutcome",
     "SearchResults",
     "SourceRef",
     "TemporaryConnectorError",
@@ -119,6 +151,9 @@ __all__ = [
     "ToolContext",
     "ToolResult",
     "UnknownPartError",
+    "UtcDatetime",
     "Verdict",
+    "VerdictRules",
     "check_filters",
+    "describe_crash",
 ]

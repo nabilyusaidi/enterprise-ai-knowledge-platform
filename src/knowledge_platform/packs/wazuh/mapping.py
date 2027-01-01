@@ -95,6 +95,25 @@ ASSET_FIELDS = FieldList(
         _spec("address", "IP address of a machine", field_type=FieldType.IP),
         _spec("importance", "high, medium or low"),
         _spec("description", "What it is", filterable=False),
+        _spec(
+            "usual_sources",
+            "Machines that an account signs in from",
+            field_type=FieldType.TEXT_LIST,
+            filterable=False,
+        ),
+        _spec(
+            "machines",
+            "Machines that an account uses, or * for all",
+            field_type=FieldType.TEXT_LIST,
+            filterable=False,
+        ),
+        _spec(
+            "administrator_on",
+            "Machines where an account is an administrator, or * for all",
+            field_type=FieldType.TEXT_LIST,
+            filterable=False,
+        ),
+        _spec("hours", "When an account is normally used", filterable=False),
     )
 )
 
@@ -177,6 +196,10 @@ def _map_asset(raw: RawItem) -> Record:
                 "address": _address(row["address"] or None),
                 "importance": row["importance"],
                 "description": row["description"],
+                "usual_sources": _names(row.get("usual_sources")),
+                "machines": _names(row.get("machines")),
+                "administrator_on": _names(row.get("administrator_on")),
+                "hours": row.get("hours") or None,
             }
         ),
     )
@@ -198,6 +221,10 @@ def _activity(rule_id: str, file_path: str | None) -> str | None:
 
 def _address(value: str | None) -> str | None:
     return None if value is None else str(ip_address(value))
+
+
+def _names(value: str | None) -> tuple[str, ...] | None:
+    return tuple((value or "").split()) or None
 
 
 def _without_missing(fields: Mapping[str, FieldValue | None]) -> dict[str, FieldValue]:

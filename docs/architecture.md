@@ -145,24 +145,107 @@ The same embedding model is used for chunks at ingestion and for search text at 
 
 ## How an alert is investigated
 
-The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The Wazuh checklist uses the pack's own field names, which the [table below](#wazuh-alert-fields) explains:
+The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The function `investigate` of the `agent` package runs it. No route of the API and no job calls it yet. The [table of fields](#wazuh-alert-fields) explains the names.
 
-| # | Check | Question | Fields used | Kind of search |
+The Wazuh checklist:
+
+| # | Check | Question | How it is answered | Built |
 | --- | --- | --- | --- | --- |
-| 1 | Source IP | Inside or outside our network? Seen before? Which machines did it touch? | `source_ip` | Address range check; exact filter over 30 days |
-| 2 | Rule | What does it mean, how serious is it, which attack stage? | `title`, `rule_id`, `rule_level`, `rule_groups`, `mitre_techniques`, `mitre_tactics` | Read from the alert |
-| 3 | Usual or unusual | Does this rule fire here every day, or rarely? | `rule_id`, `machine` | Count over 30 days |
-| 4 | Target | Which machine and which account, and how important are they? | `machine`, `account` | Exact filter; asset list |
-| 5 | Did it work | After the failures, did the same IP log in successfully? | `source_ip`, `activity`, `occurred_at` | Exact filter on the time after the alert |
-| 6 | What happened next | Other alerts on that machine soon after: new user, changed files, new service? | `machine`, `activity`, `occurred_at` | Exact filter, next 60 minutes |
-| 7 | Seen before | Have we investigated something like this, and what was the verdict? | `title` | Search by meaning over approved reports |
-| 8 | What to do | What does the runbook say for this kind of alert? | `title`, `rule_groups` | Search by meaning over runbooks |
+| 1 | `source_ip` | Inside or outside our network? What else did it do? | Our address ranges. 30 days: failures on real accounts, sign-ins, and a count of all its alerts | Yes |
+| 2 | `rule` | What does it mean, how serious is it, which attack stage? | Read from the alert | Yes |
+| 3 | `usual` | How often did this happen here? | Count of the same rule on the same machine in the 30 days before. For a command, also the earlier commands of that person | Yes |
+| 4 | `target` | Which machine and which account, and how important are they? | The asset list | Yes |
+| 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
+| 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
+| 7 | Seen before | Have we investigated something like this, and what was the verdict? | Approved reports | No |
+| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files | No |
 
-The result is a draft report: a suggested verdict, the reasons, and a citation for each reason. Checks 5 and 6 settle most cases. The AI agent may run follow-up searches after the checklist (proposed); the checklist itself always runs in full.
+Eight more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last three look for reasons against "noise":
+
+| Check | Question | How it is answered |
+| --- | --- | --- |
+| `just_before` | What happened on the machine just before? | The same searches as `what_next`, for the 60 minutes before. Sign-ins go back 2 hours |
+| `unknown_names` | Which names that do not exist did the source try? | 60 minutes before and after. It is a check of its own, because one scan can fill the whole list |
+| `earlier_unknown_names` | Did the usual source of the account try such names? | 30 days. Only when the alert comes from that source |
+| `attempts` | Did the sign-ins nearby follow failures? | On all machines: failures of the alert's source and of every source that signed in nearby, from 3 hours before to 60 minutes after. For sources that only failed, from 2 hours before |
+| `accounts` | Were the accounts involved used from elsewhere? | 30 days: failures on and sign-ins of the person who acted. When the alert names nobody, of the administrators who were at work near it. Also their commands on all machines, 60 minutes before and after |
+| `serious_alerts` | Were there serious alerts nearby that we have no rule for? | Counts of alerts of level 8 or higher, 60 minutes before and after, on the machine, on our machine it came from, and from the same source. First the rules that the pack knows, then all rules. A difference means an unknown one |
+| `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
+| `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
+
+- **The checks run in this order, one after the other.** A later check can use what the earlier ones found.
+- **Before and after are both searched, and both include the moment of the alert**, because a file alert can arrive before the command that caused it.
+- **Each kind of activity has a search of its own**, so that many alerts of one kind do not push out another kind.
+
+The result is a suggested verdict with the alerts that prove it, or what was missing: see [How the verdict is suggested](#how-the-verdict-is-suggested). Follow-up searches by the AI agent are proposed. The checklist itself always runs in full.
 
 Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, loaded as documents, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
+
+### How the verdict is suggested
+
+Rules in code suggest the verdict, without a language model. A person decides. The engine applies the order below and the safety rules. The Wazuh pack supplies the rules and the patterns.
+
+1. One rule for "real" is met: the verdict is "real", also when a check failed.
+2. A pattern for "noise" is met, nothing blocks it, and its checks ran in full: the verdict is "noise".
+3. Otherwise: "needs a person", with what was missing.
+
+**Rules for "real"**
+
+| Rule | Met when |
+| --- | --- |
+| `sign_in_after_failures` | A sign-in within 60 minutes after 8 or more failures, from a source that is not usual for the account |
+| `failures_on_real_account` | 8 or more failures on real accounts from such a source within 60 minutes before or after, also without a sign-in |
+| `many_unknown_names_inside` | 8 or more failures on unknown names from inside our network |
+| `after_guessed_sign_in` | A new account, changed file, service or software within 60 minutes after a sign-in as in the first rule. A command counts only when the same account ran it |
+| `command_without_right` | An administrator command by an account without that right |
+| `hides_activity` | A command that empties logs, stops the monitoring or its audit rules, or removes or moves files of the Wazuh agent |
+| `new_administrator` | A new account with user id or group id 0 or in an administrator group, or a change that gives an account user id 0 |
+| `easier_access` | A change that makes access easier, and no administrator from a usual source was at work on the machine |
+
+Planned work does not count as failures or sign-ins. Two log lines for one attempt count once.
+
+**Patterns for "noise"** (approved by the project owner on 2027-01-01)
+
+| Pattern | Met when |
+| --- | --- |
+| `planned_work` | The source, machine, accounts, day and time fit planned work, and the source did nothing else. A planned sign-in test also has to have its exact number of failures and one sign-in |
+| `outside_scan` | An outside source tried only names that do not exist. A private address never counts as outside, also when it is not in our ranges |
+| `typing_mistake` | At most 3 failures in 30 days, on one account, from its usual source, on a machine the account uses and within its hours. This counts for every one of the failures |
+| `ordinary_sign_in` | The alert of a normal sign-in (rule 5715): the usual source, a machine the account uses, within its hours |
+| `read_only_command` | The whole command is on a fixed list, run by an administrator who signed in from the usual source |
+| `installed_software` | A system account or service with the exact name of software that such an administrator installed. The software alert is at most 60 seconds away, and the command at most 10 minutes |
+| `only_a_comment` | Only comments changed in `/etc/ssh/sshd_config`, such an administrator opened this file alone with `nano`, `vi`, `vim` or `sudoedit`, and its owner and permissions stayed the same |
+| `automatic_update` | Software changed at the planned time, with no sign-in or administrator command nearby |
+
+**What blocks "noise"**
+
+- **`harmful_nearby`:** something on the same machine or by the same person, within 60 minutes, meets a rule for "real" or opens a full administrator shell. Commands inside such a shell raise no alert.
+- **`source_signed_in`:** the alert is a failure, and its source, which is not usual for the account, also signed in on any machine.
+- **`unusual_use_of_account`:** in 30 days, the account was used or tried from an unusual source, or had more than 3 failures.
+- **`harmful_on_source`:** in the 3 hours before, or 4 for a sign-in, something on our machine that the activity came from meets a rule for "real".
+- **`unknown_serious_alert`:** an alert of level 8 or higher nearby has a rule that the pack does not know.
+- **`unexplained_activity`:** a command, new account, new service, changed file or removed software nearby is not explained by the pattern or by one of its own. Changes of the account files are explained by newly installed software only when permissions and owner stayed the same. A command that only reads or installs is explained when an administrator who signed in from a usual source ran it. Planned work is explained too.
+- **A check that the pattern or a block needs** failed, is incomplete, or is not known up to its end.
+- **A rule that crashed**, because it could have been the one that mattered.
+
+**The limits of 8 and 3 failures** were decided on 2027-01-01. Between them a person decides, and also when many failures come from the usual source.
+
+**What the rules know besides the alerts** comes from two files: the asset list (usual sources, machines, hours and administrator rights of an account) and `surroundings.toml` (our address ranges, time zone and planned work). The [samples](../samples/wazuh/README.md) explain both. A missing fact never supports "noise": an account without hours has no ordinary sign-in.
+
+**Gaps that stay**
+
+- Software with a misleading name that an administrator installs looks like any other software.
+- An attacker who changes to another outside address cannot be linked to the first one.
+- A search returns at most 100 alerts. A planned scan with more attempts, or an account with more than 100 sign-ins in 30 days, goes to a person.
+- Harm more than 60 minutes later is outside the searches.
+- When our machine that the activity came from stopped sending alerts, "nothing found" there still counts as known. A quiet workstation is normal, so refusing "noise" would stop most ordinary sign-ins.
+- Commands run from inside an editor such as `vim` raise no alert.
+- A planned update explains every package that is installed in its hours, also an unwanted one.
+- Alerts below level 8 of a rule that the pack does not know do not block "noise". Examples are a stopped agent (506) and a refused `sudo` (5405).
+- Sign-ins to many machines in a short time are not noticed when the account uses all of them.
+- The rules are strict. A harmless command such as restarting the Wazuh agent is called "real", and ordinary administrator work often goes to a person.
 
 ### Wazuh alert fields
 
@@ -191,7 +274,7 @@ Rules 5503 and 5551 name no account when the account does not exist. The 5710 al
 
 ## Reports a person can trust
 
-The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). Nothing here is built yet. The other sections still describe approved reports as documents that are searched by meaning. That goes away with record [0009](decisions/0009-ask-wazuh-directly.md).
+The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). The age of the data, failed and incomplete searches, and the citations of our own rules are built (#113). Saved reports and withdrawing (#114), the model's text (#115) and actions on changed evidence (#117) are not. The other sections still describe approved reports as documents that are searched by meaning. That goes away with record [0009](decisions/0009-ask-wazuh-directly.md).
 
 ### Age of the data
 
@@ -247,7 +330,7 @@ Code checks every claim before a person sees the report:
 
 ### Model and instructions
 
-Each text and each proposed action stores which model wrote it, the exact version of the model and its settings, and the version of the instructions. When no model was used, it says so. The version of the rules is stored with the suggested verdict.
+Each text and each proposed action stores which model wrote it, the exact version of the model and its settings, and the version of the instructions. When no model was used, it says so. The version of the rules is stored with the suggested verdict. Nothing of this is built yet.
 
 ### How each rule is proved
 
@@ -307,7 +390,7 @@ One Python package, `knowledge_platform`. This extends the layout in decision re
 | `storage` | Database access and migrations |
 | `ingestion` | Duplicate checks, splitting, embedding, writing |
 | `retrieval` | Searches, merging, permissions |
-| `agent` | Model calls, tool loop, checklists, approvals |
+| `agent` | Runs checklists and suggests the verdict. Later also model calls, tool loop and approvals |
 | `packs` | One subpackage per use case, for example `packs.wazuh` |
 | `api` | The FastAPI application |
 | `worker` | The worker process |
@@ -346,6 +429,7 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
 - Ingestion in small batches: each source is checked every 60 seconds, which can be changed per source
 - Runbooks as Markdown files and the asset list as a CSV file, until a real deployment needs another source
+- What the rules must know about our network comes from the asset list and `surroundings.toml`. The pack builds its checklist from them with `alert_checklist(surroundings)`
 
 **Proposed:**
 
@@ -365,5 +449,4 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
-| How a check gets settings that are not logins, such as the address ranges of our own network | During the Wazuh pack |
 | How logins work | During app and API work |

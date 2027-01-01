@@ -60,8 +60,34 @@ The questions avoid the words of the runbook titles where they can, because a se
 | `address` | IP address of a machine. Empty for accounts, and for the manager, whose address is not in the alerts |
 | `importance` | `high`, `medium` or `low`: how bad it is when someone else controls it |
 | `description` | What it is |
+| `usual_sources` | For an account: the machines it signs in from |
+| `machines` | For an account: the machines it uses, or `*` for all |
+| `administrator_on` | For an account: the machines where it is an administrator, or `*` for all |
+| `hours` | For an account: when it is used, for example `07:00-18:00`. Both ends count, and it cannot pass midnight |
+
+Names are separated by spaces. An empty value means that the fact is not known, so nothing counts as usual. The last four columns may be left out together. They repeat facts from the description in a form that code can read.
 
 The importance values are invented for the lab. The outsider's address is not in the list, because it is not ours.
+
+## Surroundings
+
+`surroundings.toml` holds what the rules for a verdict must know besides the alerts and the asset list. An unknown key, or a machine or account that is not in the asset list, is refused.
+
+| Key | Contents |
+| --- | --- |
+| `networks` | Our own address ranges. Every address in the asset list must be in one of them |
+| `time_zone` | The time zone of all hours, also those in the asset list |
+| `[[planned]]` | Work that raises alerts on purpose. The lab has none |
+
+Each `[[planned]]` has a `name`, a `kind` and `hours`. It can also have `weekdays` and `machines`. Without them it is for every day, or for every machine.
+
+| `kind` | Meaning | Also needs |
+| --- | --- | --- |
+| `unknown_names` | Tries accounts that do not exist, and never signs in | `source` |
+| `sign_in_test` | Tries a fixed number of wrong passwords, and then the right one | `source`, `account`, `failures` |
+| `software_update` | The machine updates its own software | `machines` |
+
+[The test alerts](test-alerts/surroundings.toml) have one of each.
 
 ## What was replaced
 

@@ -1,0 +1,4 @@
+# What the rules know about the lab besides the alerts and the asset list. README.md explains it.
+
+networks = ["10.77.38.0/24"]
+time_zone = "UTC"

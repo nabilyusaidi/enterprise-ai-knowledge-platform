@@ -1,0 +1,30 @@
+# Our addresses and the planned work of the test alerts. ../README.md explains the keys.
+# The facts come from the descriptions in assets.csv.
+
+networks = ["10.20.30.0/24"]
+time_zone = "UTC"
+
+[[planned]]
+name = "weekly scan"
+kind = "unknown_names"
+source = "scan-01"
+weekdays = ["monday"]
+hours = "05:00-06:00"
+
+[[planned]]
+name = "test of the alerts"
+kind = "sign_in_test"
+source = "scan-01"
+account = "svc-probe"
+machines = ["mail-01"]
+weekdays = ["thursday"]
+# The description gives only the start, 05:30. The end is our reading.
+hours = "05:30-05:40"
+failures = 10
+
+[[planned]]
+name = "daily software update"
+kind = "software_update"
+machines = ["mail-01"]
+# The description gives only the start, 06:00. The end is our reading.
+hours = "06:00-07:00"

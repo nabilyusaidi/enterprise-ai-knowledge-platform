@@ -10,6 +10,7 @@ from knowledge_platform.core import (
     ActionSpec,
     Check,
     CheckError,
+    CheckInput,
     Checklist,
     CheckPlan,
     Connector,
@@ -93,11 +94,16 @@ READINGS = PackSource(
 MANUALS = PackSource(source="manuals", item_type=Document, mapping=to_document)
 
 
-def same_sensor(record: Record, access_labels: frozenset[str]) -> CheckPlan:
+def given_to(record: Record, access_labels: frozenset[str] = LABELS) -> CheckInput:
+    return CheckInput(record=record, checked_at=NOW, access_labels=access_labels)
+
+
+def same_sensor(given: CheckInput) -> CheckPlan:
+    record = given.record
     if "sensor" not in record.fields:
         return CheckPlan()
     query = RecordQuery(
-        access_labels=access_labels,
+        access_labels=given.access_labels,
         source="sensors",
         occurred_from=record.occurred_at - timedelta(days=30),
         filters=(
@@ -108,8 +114,8 @@ def same_sensor(record: Record, access_labels: frozenset[str]) -> CheckPlan:
     return CheckPlan(facts=("The sensor is indoors",), searches=(query, RecordCount(query=query)))
 
 
-def what_to_do(record: Record, access_labels: frozenset[str]) -> CheckPlan:
-    query = DocumentQuery(access_labels=access_labels, text=record.title, limit=3)
+def what_to_do(given: CheckInput) -> CheckPlan:
+    query = DocumentQuery(access_labels=given.access_labels, text=given.record.title, limit=3)
     return CheckPlan(searches=(query,))
 
 
@@ -234,7 +240,7 @@ def test_mapping_refuses_an_item_of_another_source() -> None:
 def test_check_turns_a_record_into_searches() -> None:
     record = to_record(raw_reading({"sensor": "door-1", "value": 7}))
 
-    plan = CHECKLIST.checks[0].plan(record, LABELS)
+    plan = CHECKLIST.checks[0].plan(given_to(record))
 
     assert plan.facts == ("The sensor is indoors",)
     assert [type(search) for search in plan.searches] == [RecordQuery, RecordCount]
@@ -246,20 +252,20 @@ def test_check_without_its_field_does_not_apply() -> None:
         update={"fields": {}}
     )
 
-    assert not CHECKLIST.checks[0].plan(record, LABELS).applies
+    assert not CHECKLIST.checks[0].plan(given_to(record)).applies
 
 
 @pytest.mark.parametrize("planner", [same_sensor, what_to_do])
 def test_check_cannot_search_with_more_labels_than_the_person_has(
-    planner: Callable[[Record, frozenset[str]], CheckPlan],
+    planner: Callable[[CheckInput], CheckPlan],
 ) -> None:
-    def widen(record: Record, access_labels: frozenset[str]) -> CheckPlan:
-        return planner(record, access_labels | {"hr"})
+    def widen(given: CheckInput) -> CheckPlan:
+        return planner(given.model_copy(update={"access_labels": LABELS | {"hr"}}))
 
     record = to_record(raw_reading({"sensor": "door-1", "value": 7}))
 
     with pytest.raises(AccessLabelError):
-        Check(name="widen", question="Too much?", planner=widen).plan(record, LABELS)
+        Check(name="widen", question="Too much?", planner=widen).plan(given_to(record))
 
 
 @pytest.mark.parametrize(
@@ -410,22 +416,32 @@ def test_unknown_key_given_to_an_item_is_not_repeated() -> None:
 
 
 def test_a_crash_in_a_check_names_the_check_only() -> None:
-    def broken(record: Record, access_labels: frozenset[str]) -> CheckPlan:
+    def broken(given: CheckInput) -> CheckPlan:
         raise KeyError("secret-value")
 
     record = to_record(raw_reading({"sensor": "door-1", "value": 7}))
 
     with pytest.raises(CheckError, match=r"broken_check.*KeyError") as caught:
-        Check(name="broken_check", question="Why?", planner=broken).plan(record, LABELS)
+        Check(name="broken_check", question="Why?", planner=broken).plan(given_to(record))
 
     assert "secret-value" not in str(caught.value)
+
+
+@pytest.mark.parametrize("result", [None, {"facts": ("x",)}, "a plan"])
+def test_a_check_must_return_a_plan(result: object) -> None:
+    record = to_record(raw_reading({"sensor": "door-1", "value": 7}))
+
+    with pytest.raises(CheckError, match="broken_check"):
+        Check(name="broken_check", question="Why?", planner=lambda given: result).plan(
+            given_to(record)
+        )
 
 
 def test_check_refuses_a_record_the_person_may_not_see() -> None:
     record = to_record(raw_reading({"sensor": "door-1", "value": 7}))
 
     with pytest.raises(AccessLabelError):
-        CHECKLIST.checks[0].plan(record, frozenset({"hr"}))
+        CHECKLIST.checks[0].plan(given_to(record, frozenset({"hr"})))
 
 
 def test_missing_setting_names_the_pack_and_the_setting() -> None:

@@ -1,8 +1,8 @@
-type,name,address,importance,description
-machine,db-01,10.77.38.12,high,Database server
-machine,web-01,10.77.38.11,medium,Web server
-machine,wazuh.manager,,high,Receives the events of all machines and raises the alerts
-account,root,,high,Full administrator on every machine
-account,maria,,high,Ordinary user who may run commands as administrator
-account,admin,,low,Does not exist on any machine; appears only in failed logins
-account,temp-1228-101005,,low,Test account that the new-user situation creates on web-01
+type,name,address,importance,description,usual_sources,machines,administrator_on,hours
+machine,db-01,10.77.38.12,high,Database server,,,,
+machine,web-01,10.77.38.11,medium,Web server,,,,
+machine,wazuh.manager,,high,Receives the events of all machines and raises the alerts,,,,
+account,root,,high,Full administrator on every machine,,,*,
+account,maria,,high,Ordinary user who may run commands as administrator,,,*,
+account,admin,,low,Does not exist on any machine; appears only in failed logins,,,,
+account,temp-1228-101005,,low,Test account that the new-user situation creates on web-01,,,,
