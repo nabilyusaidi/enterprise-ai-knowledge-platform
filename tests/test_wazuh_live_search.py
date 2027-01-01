@@ -249,7 +249,9 @@ def _checklist(record: Record) -> Iterator[RecordQuery]:
     after = {"occurred_from": time, "occurred_before": time + timedelta(minutes=60)}
     before = {"occurred_from": time - timedelta(minutes=60), "occurred_before": time}
     machine = ("machine", "equals", fields["machine"])
-    yield make_query(("rule_id", "equals", fields["rule_id"]), machine, **month)
+    if fields.get("activity") == "administrator_command" and "acting_account" in fields:
+        person = ("acting_account", "equals", fields["acting_account"])
+        yield make_query(("activity", "equals", "administrator_command"), person, **month)
     yield make_query(machine, **before)
     yield make_query(machine, oldest_first=True, **after)
     changes = ["account_created", "file_changed", "file_added", "service_added"]

@@ -156,7 +156,7 @@ The Wazuh checklist, in its usual order:
 | --- | --- | --- | --- | --- |
 | 1 | `source_ip` | Inside or outside our network? What else did it do? | Our address ranges. 30 days: failures on real accounts, sign-ins, and a count of all its alerts | Yes |
 | 2 | `rule` | What does it mean, how serious is it, which attack stage? | Read from the alert | Yes |
-| 3 | `usual` | How often did this happen here? | Count of the same rule on the same machine in the 30 days before. For a command, also the earlier commands of that person | Yes |
+| 3 | `usual` | Which administrator commands did this person run before? | Only for an administrator command that names who ran it: the newest 100 commands of that person in the 30 days before, on all machines | Yes |
 | 4 | `target` | Which machine and which account, and how important are they? | The asset list | Yes |
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
