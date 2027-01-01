@@ -145,6 +145,15 @@ def test_a_conclusion_is_known_or_has_a_problem(values: dict[str, object], messa
         Conclusion.model_validate(values)
 
 
+def test_a_guide_can_have_a_link_and_needs_none() -> None:
+    linked = GUIDE.model_copy(update={"link": "https://wiki.internal/warm.md"})
+
+    assert GUIDE.link is None
+    assert linked.link == "https://wiki.internal/warm.md"
+    with pytest.raises(ValidationError, match="link"):
+        GUIDE.model_copy(update={"link": " "})
+
+
 def test_a_checklist_without_a_conclusion_has_none() -> None:
     assert make_checklist(rules()).conclusion_for(reading("1")) is None
 

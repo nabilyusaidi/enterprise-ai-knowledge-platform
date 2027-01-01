@@ -237,11 +237,15 @@ class VerdictRules(ReadOnlyModel):
 
 
 class Guide(ReadOnlyModel):
-    """Written steps for a person, and the file they are in. Nothing carries them out."""
+    """Written steps for a person, and the file they are in. Nothing carries them out.
+
+    `link` is the address where a person can open the file, or None when it has none.
+    """
 
     name: RequiredText
     steps: RequiredText
     file_name: RequiredText
+    link: RequiredText | None = None
 
 
 class Conclusion(ReadOnlyModel):
