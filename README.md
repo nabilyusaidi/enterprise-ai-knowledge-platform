@@ -9,9 +9,9 @@ The design has seven layers. Not all of them are built, and some parts will be r
 
 1. **Data sources**: the systems that hold the data, such as a SIEM or an ITSM tool.
 2. **Connectors**: read data from each source in a common way.
-3. **Ingestion**: clean, split and embed the data.
-4. **Storage**: PostgreSQL with pgvector for vectors and JSONB for records.
-5. **Retrieval**: find the passages and records that answer a question.
+3. **Ingestion**: skip duplicates and write the records.
+4. **Storage**: PostgreSQL, with JSONB for the fields of each source.
+5. **Retrieval**: find the records that answer a question.
 6. **Agent**: plan steps, call tools, and propose actions for a person to approve.
 7. **App and API**: the interface people and other systems use.
 
@@ -38,11 +38,11 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 - Written reports, and a language model that explains the result.
 - Earlier investigations in the checklist. It does not use them yet.
 
-Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The same record plans to remove the stored copy of the alerts and the embeddings. The worker no longer makes embeddings, but the code for both is still there.
+Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The code for it and for the embeddings is gone. Their tables and the embedding server are removed next, and the same record plans to remove the stored copy of the alerts.
 
 ## Tech stack
 
-Python 3.14, FastAPI, pytest, uv, Ruff and GitHub Actions (decision records [0001](docs/decisions/0001-language-and-tooling.md) and [0004](docs/decisions/0004-python-3-14.md)). PostgreSQL 18 with pgvector, SQLAlchemy Core and Alembic ([0007](docs/decisions/0007-database-access.md)), run with Docker Compose ([0002](docs/decisions/0002-modular-monolith.md)).
+Python 3.14, FastAPI, pytest, uv, Ruff and GitHub Actions (decision records [0001](docs/decisions/0001-language-and-tooling.md) and [0004](docs/decisions/0004-python-3-14.md)). PostgreSQL 18 (with pgvector, which only older migrations use), SQLAlchemy Core and Alembic ([0007](docs/decisions/0007-database-access.md)), run with Docker Compose ([0002](docs/decisions/0002-modular-monolith.md)).
 
 ## How to run
 

@@ -27,9 +27,8 @@ For example `feat(retrieval): add keyword search`. The whole line is at most 72 
 | --- | --- |
 | `core` | Shared types and contracts |
 | `connectors` | The connector runner |
-| `embedding` | The shared embedder |
 | `storage` | Database access and migrations |
-| `ingestion` | Duplicate checks, splitting, embedding, writing |
+| `ingestion` | Duplicate checks, writing |
 | `retrieval` | Searches, merging, permissions |
 | `agent` | Model calls, tool loop, checklists, approvals |
 | `packs` | Use-case packs |

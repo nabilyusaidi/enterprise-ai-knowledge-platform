@@ -4,7 +4,7 @@ The contracts between the parts of the platform. They live in `knowledge_platfor
 
 ## Records and documents
 
-Every source is mapped to one or both of two shapes. A **record** has fixed fields and is searched mostly by exact filters. A **document** is free text and is searched by meaning.
+Every source is mapped to one or both of two shapes. A **record** has fixed fields and is searched mostly by exact filters. A **document** is free text, such as a runbook. It is read from its file and not stored in the database.
 
 | Field | Record | Document | Meaning |
 | --- | --- | --- | --- |
@@ -124,20 +124,19 @@ Every call to a source has a timeout, set inside the connector.
 
 ## Retrieval
 
-Retrieval finds evidence and never writes answers. There are three ways to ask:
+Retrieval finds evidence and never writes answers. There are two ways to ask:
 
 | Method | Takes | Gives back |
 | --- | --- | --- |
 | `search_records` | `RecordQuery`: exact filters and a time range, over one source | Records, newest first, or oldest first with `oldest_first` |
 | `count_records` | The same `RecordQuery` | How many match, ignoring the limit |
-| `search_documents` | `DocumentQuery`: search text | Passages of documents, best match first |
 
-Records are found by exact filters only. Documents are found by keyword and by meaning. A question that needs both runs both searches.
+Records are found by exact filters only. There is no search over documents.
 
 Rules:
 
 - **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted. In a live search, Wazuh decides as well: see [Live alerts from Wazuh](#live-alerts-from-wazuh).
-- **Every result has a `citation`**: the `ref` of the record, or the `ref` of the document and the number of the passage.
+- **Every result has a `citation`**: the `ref` of the record. Its `passage` is always empty now. It stays because every stored action has it, and older ones can hold a number.
 - **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
 - **A search has a maximum size:** 20 filters, 50 kinds, 100 values in one `any_of` and 1,000 characters in a filter text, a kind or a source. A larger one is refused before it reaches the database. In our own database a search also stops at the time limit in the settings, and after about 70 seconds at the latest.
 - **A failed search raises `RetrievalError`.** It is a `TemporaryRetrievalError` when trying again later can help, for example after a timeout. Only the live search makes that difference. The message never contains search text or details from the source.
@@ -145,9 +144,8 @@ Rules:
 - **The time range includes `occurred_from` and stops before `occurred_before`**, so two ranges side by side never count an item twice.
 - **A record without a time never matches a time range.** In a search without a range it comes last, whether the order is newest or oldest first. PostgreSQL puts empty times first in a newest-first search, so the query has to ask for them last.
 - **Records with the same time have a fixed order.** In our own database, the one stored first counts as the oldest, also among records without a time. In a live search, the lower alert id does.
-- **`kinds` narrows the search** to any of the kinds listed, for example `runbook`. Left empty, it means all kinds.
+- **`kinds` narrows the search** to any of the kinds listed, for example `alert`. Left empty, it means all kinds.
 - **A record must match every filter.** A record without the field does not match.
-- **`score` only compares results of the same search.** It is not a percentage.
 
 A record query names one `source`, because field names belong to the pack for that source.
 
@@ -198,7 +196,7 @@ Who sees what:
 What is sent:
 
 - **One fixed kind of request**, a search over `wazuh-alerts-*`. A count is the same request without alerts, because the indexer's own count does not say when it ran out of time. Fetching by id is the same request too.
-- **Only alerts can be searched.** Another source and `search_documents` raise `RetrievalError`.
+- **Only alerts can be searched.** Another source raises `RetrievalError`.
 
 Differences from an exact search over mapped alerts:
 
@@ -244,7 +242,7 @@ One request asks for up to 100 alerts (`MAX_FETCHED_IDS`) as the person of the l
 
 ## Sessions
 
-`SessionStore` in `knowledge_platform.api.sessions` keeps the login of each signed-in person in memory. No route uses it yet. The reasons are in [0010](decisions/0010-sessions-in-memory.md).
+`SessionStore` in `knowledge_platform.api.sessions` keeps the login of each signed-in person in memory. The check around the app reads it at each request. No route starts a session yet. The reasons are in [0010](decisions/0010-sessions-in-memory.md).
 
 ```python
 store = SessionStore[WazuhLogin](settings)
@@ -265,7 +263,60 @@ store.end(session_id)  # sign-out, or when Wazuh refuses the login
 - **`end` accepts a session that has already ended**, so signing out twice is no error.
 - **Ids are `SecretStr`.** A log line shows asterisks. Only the code that writes the cookie reads the value.
 - **Call `remove_ended` on a timer.** The other methods also remove ended sessions, but they do not run while nobody uses the API.
-- **One store for the whole API process.** It is safe to use from several threads. A second process does not know its sessions.
+- **One store for the whole API process.** It is safe to use from several threads. A second process does not know its sessions. A route of the main app finds it in `request.app.state.sessions`.
+
+### What every request must pass
+
+Two checks in `api/request_checks.py` are around the whole app, so a new route, router or mounted app is behind them without any extra code.
+
+| Check | Answer when it fails |
+| --- | --- |
+| A request that changes something must come from our own page | 403 |
+| The request needs a valid session | 401 `{"detail": "Sign in first."}` |
+
+- **`OPEN_ROUTES` lists the routes that need no session**, as method and exact path. Today it holds only `GET /health`. The sign-in route joins it. Uvicorn's `--root-path` changes the path, so with that option the health check is closed too.
+- **The 401 is the same for every address**, also one that does not exist, and for a missing, unknown or ended session.
+- **A route reads the login from `request.state.login`.**
+- **A change is every method except `GET`, `HEAD` and `OPTIONS`.** A route for one of these three must not change anything, because this check does not cover it. A websocket counts as a change. Its session is checked only when it opens. The server has no websocket library yet, so websockets are tested only with the test client.
+- **`Origin` must be exactly our own scheme, name and port**, compared with the `Host` header. `null` is refused. When `Sec-Fetch-Site` is there, it must be `same-origin`.
+- **When both headers are missing, a change is refused.** Current browsers send at least one of them with a change, so nothing then says where the request comes from. A script that has a session must send `Origin` itself.
+- **A page must send changes with `fetch`, not with a plain HTML form.** Our `Referrer-Policy: no-referrer` makes the browser send `Origin: null` with a form. This was seen in Chromium.
+- **Behind a proxy that adds HTTPS, the API must know the outside address.** The proxy passes on `Host` and sets `X-Forwarded-Proto`, and uvicorn trusts the proxy through `--forwarded-allow-ips` or `FORWARDED_ALLOW_IPS`. Without this every change is refused. This was not tried with a real proxy.
+
+### The session cookie
+
+`api/session_cookie.py` holds the name and the settings. The sign-in calls `set_session_cookie(response, session_id)`. The id is read from this cookie only.
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Name | `__Host-session` | The browser refuses it without the three settings below, or with a domain |
+| `Secure` | yes | Sent over HTTPS only, or to this machine |
+| Path | `/` | One cookie for the whole platform |
+| Domain | not set | Other names under the same domain do not get it |
+| `HttpOnly` | yes | Scripts in the page cannot read it |
+| `SameSite` | `Strict` | The browser does not send it with a request from another site. Another port of the same machine is the same site, so there only the check of `Origin` helps. A person who follows a link from another site arrives without the cookie, also when signed in |
+| End date | not set | The store decides when a session ends |
+
+**Reading it:** two cookies with this name, or a name with odd characters around it, count as no cookie.
+
+**Without HTTPS:** the [guide for the image](setup/image.md) opens the platform at `http://127.0.0.1:8000`. Chromium treats `127.0.0.1` and `localhost` as safe and keeps a `Secure` cookie there. This was tried. It did not keep the cookie at another address of the same machine over `http`. Safari is reported to refuse it on `localhost` as well. Firefox and Safari were not tried. Any address other than these two needs HTTPS.
+
+**Other programs on the same machine:** a browser does not separate cookies by port. A cookie for `localhost` also goes to the Wazuh dashboard at `localhost:8443`. To keep the two apart, open the platform at `127.0.0.1` and the dashboard at `localhost`.
+
+### Invalid requests
+
+An invalid request gets a 422 that says which part is wrong and why, without anything that was sent:
+
+```json
+{"detail": [{"place": "body", "problem": "missing"}]}
+```
+
+- **`place`** is `path`, `query`, `header`, `cookie` or `body`. **`problem`** is the name that pydantic gives the error.
+- **The name of the field and the message are left out**, because both can hold what was sent.
+- **A body that cannot be read as text gets a 400** with a fixed message.
+- **An answer of our own that does not fit its `response_model` gets a 500.** The log names the route and the kind of problem, not the data. Other errors in a route go into the log with their message, so a model that checks private data must hide its input, as `ReadOnlyModel` does.
+- **A mounted FastAPI app needs `hide_invalid_input(mounted_app)`**, because it has its own error handlers. A test fails without it.
+- **The log of the server has the path of each request and not the query.** So nothing secret may be part of a path.
 
 ## Tools and actions
 
@@ -416,7 +467,7 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 | `CheckPlan` part | Example |
 | --- | --- |
 | `facts`: read from the record itself, without a search | "The address is inside our network" |
-| `searches`: a `RecordQuery`, a `RecordCount` or a `DocumentQuery` | Alerts from the same address in the last 30 days |
+| `searches`: a `RecordQuery` or a `RecordCount` | Alerts from the same address in the last 30 days |
 
 - **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The result says the check did not apply. It is never left out without a word.
 - **A check cannot widen access.** `check.plan(given)` raises `AccessLabelError` when the record or a search has a label that was not given.
@@ -445,11 +496,15 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 
 ```python
 surroundings = read_surroundings(assets_file, surroundings_file)
-checklist = alert_checklist(surroundings, runbooks_folder=runbooks_folder)
+checklist = alert_checklist(
+    surroundings,
+    runbooks_folder=runbooks_folder,
+    runbook_settings=load_runbook_settings(os.environ),
+)
 result = await investigate(record, checklist, retriever, access_labels, checked_at=now)
 ```
 
-- **`investigate` is part of `knowledge_platform.agent`**, and works with every `Retriever`. The functions in the first two lines belong to the Wazuh pack.
+- **`investigate` is part of `knowledge_platform.agent`**, and works with every `Retriever`. The other functions belong to the Wazuh pack.
 - **The result is an `Investigation`:** `record`, `data_age`, `results`, the suggested `verdict`, `proofs`, `missing` (why no other verdict could be suggested), `warnings` and `conclusion`.
 - **`data_age` can be given**, for saved records that are old. Without it, the age is measured first.
 - **Failures are part of the result.** It raises an error only when the person may not see the record (`AccessLabelError`), or when the checklist or the given age does not fit (`ValueError`).
@@ -461,7 +516,7 @@ result = await investigate(record, checklist, retriever, access_labels, checked_
 | `Conclusion` part | Meaning |
 | --- | --- |
 | `text` | What was found, in words, also when there is no guide |
-| `guides` | For each guide its `name`, its `steps` and its `file_name`. They are advice: nothing is carried out |
+| `guides` | For each guide its `name`, its `steps`, its `file_name` and its `link`, the address where a person can open the file. Without an address, `link` is `None`. The steps are advice: nothing is carried out |
 | `problem` | Why it is not known what to do next. It is set in place of `text`, and there are no guides then |
 
 ### Runbooks by rule number
@@ -481,7 +536,11 @@ runbooks.find("2902")  # (): no runbook lists this rule
 - **The steps are the whole text of the file** without its title and its list, as Markdown.
 - **In a conclusion, these errors are the `problem`.** When one file cannot be used, every conclusion names that file and shows no runbook. The log has the error once, from when the folder is read. When no runbook lists the rule, the `text` says so and names no similar one.
 - **The files are read once, when the checklist is built.** A changed or corrected file counts from the next checklist on.
-- **Links are work for the page.** The result has the file name of a runbook, not a link to it. The steps can also link to another runbook, such as `[login after failures](login-after-failures.md)`, that is not in the same result. A page must make both kinds of link work.
+- **The link to a file is a base address plus the file name.** The base address is the variable `PACK_WAZUH__RUNBOOKS_URL`, such as `https://wiki.internal/runbooks`, which `load_runbook_settings` reads. Without it, no runbook has a link, and that is not an error.
+- **The base address is http or https**, with a host, and without a user name, a password, a query or a fragment. Its path has no empty part, no `.` or `..` as a part, and no character that must be encoded, such as a space. Anything else is a `RunbookSettingsError` that does not show the address. A slash at the end makes no difference.
+- **The file name is encoded**, so `new service.md` becomes `new%20service.md`, and no name can lead outside the base address. Nothing checks that the address really has the file.
+- **No program uses the setting yet**, because none shows a conclusion. The one that does must call `load_runbook_settings` when it starts and give the result to `alert_checklist`. When it runs in Docker, `deploy/platform/compose.yaml` must pass the variable on, and `deploy/platform/.env.example` must name it.
+- **Links inside the steps are work for the page.** They can lead to another runbook, such as `[login after failures](login-after-failures.md)`, that is not in the same result.
 
 ## Reports
 
@@ -535,7 +594,6 @@ checked.claims, checked.removed
 - **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
 - **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
 - **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
-- **For a passage of a document, each word of it counts.**
 - **A check that did not run in full lends no values** to a claim that also cites an alert.
 
 ### Saved evidence
@@ -543,7 +601,7 @@ checked.claims, checked.removed
 | Value | Meaning |
 | --- | --- |
 | `ref` | Source, instance and id of the item |
-| Copy | The record or passage as the person saw it |
+| Copy | The record as the person saw it |
 | Hash of the copy | SHA-256 of the copy as JSON with sorted keys |
 | Hash of the source | SHA-256 of the item as the source sent it, before mapping, written the same way |
 | `read_at` | When it was read |
@@ -553,7 +611,7 @@ checked.claims, checked.removed
 - **The search has to supply the hash of the source.** Today `search_records` returns mapped records only, and `fetch_alerts` returns the hash too. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
 - **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids). Nothing uses it yet. #114 and #117 will.
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
-- **Runbooks and assets are saved the same way.** Their file is read again to compare.
+- **Assets are saved the same way.** Their file is read again to compare. A runbook cannot be saved as evidence now, because evidence is always a record.
 
 Storing it is built. The functions are in `knowledge_platform.storage`, and nothing uses them yet. Each one that reads or writes uses the caller's transaction.
 
@@ -572,7 +630,8 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 - **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so nothing may show a copy before that check is built (#114).
 - **Only the copy has a hash that is checked.** A damaged hash of the source makes an alert look changed. Damaged times are not noticed.
 - **The order of the fields is not kept**, because the JSON has sorted keys.
-- **A change to `RecordEvidence` or `PassageEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
+- **A change to `RecordEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
+- **A stored passage of a document counts as a damaged copy**, because its type was removed (#125). Its id is in `damaged` and in the log, and the other copies in the list still load.
 - **Rows are only added.** The platform's database account cannot change or delete saved evidence.
 - **A copy that would not read back unchanged is refused**, for example one with half of a surrogate pair. The hash of the source accepts such text, because a source can send it.
 - **Errors leave out the content.** `save_evidence` raises `EvidenceNotSavedError` without the database error, which holds the copy. `is_outage` says whether the database could not be used at all.

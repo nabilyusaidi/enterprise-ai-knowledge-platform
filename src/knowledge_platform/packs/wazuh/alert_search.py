@@ -18,11 +18,9 @@ from types import MappingProxyType
 from pydantic import ValidationError
 
 from knowledge_platform.core import (
-    DocumentQuery,
     Filter,
     FilterOperator,
     MappingError,
-    PassageEvidence,
     RawItem,
     RecordEvidence,
     RecordQuery,
@@ -158,9 +156,6 @@ class AlertSearch:
             raise RetrievalError("Wazuh has too many alerts with these ids, so ask for fewer ids")
         # In a thread, so that alerts with long texts hold up other work for a shorter time.
         return await asyncio.to_thread(self._to_fetched, wanted, answer.hits)
-
-    async def search_documents(self, query: DocumentQuery) -> SearchResults[PassageEvidence]:
-        raise RetrievalError("Wazuh has no documents to search")
 
     def _to_fetched(
         self, wanted: Iterable[SourceRef], hits: Iterable[Hit]

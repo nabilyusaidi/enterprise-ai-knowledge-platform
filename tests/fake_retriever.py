@@ -5,13 +5,11 @@ from datetime import datetime
 from decimal import Decimal
 
 from knowledge_platform.core import (
-    DocumentQuery,
     FieldList,
     FieldType,
     FieldValue,
     Filter,
     FilterOperator,
-    PassageEvidence,
     Record,
     RecordEvidence,
     RecordQuery,
@@ -22,16 +20,10 @@ from knowledge_platform.core.fields import fits_type
 
 
 class FakeRetriever:
-    def __init__(
-        self,
-        field_list: FieldList,
-        records: Iterable[Record],
-        passages: Iterable[PassageEvidence] = (),
-    ) -> None:
+    def __init__(self, field_list: FieldList, records: Iterable[Record]) -> None:
         self._field_list = field_list
         self._types = {spec.name: spec.type for spec in field_list.specs}
         self._records = tuple(records)
-        self._passages = tuple(passages)
 
     async def search_records(self, query: RecordQuery) -> SearchResults[RecordEvidence]:
         found = self._matching(query)
@@ -42,18 +34,6 @@ class FakeRetriever:
 
     async def count_records(self, query: RecordQuery) -> int:
         return len(self._matching(query))
-
-    async def search_documents(self, query: DocumentQuery) -> SearchResults[PassageEvidence]:
-        found = [
-            item
-            for item in self._passages
-            if item.access_label in query.access_labels
-            and (not query.kinds or item.kind in query.kinds)
-            and query.text.lower() in f"{item.title} {item.text}".lower()
-        ]
-        return SearchResults[PassageEvidence](
-            evidence=tuple(found[: query.limit]), has_more=len(found) > query.limit
-        )
 
     def _matching(self, query: RecordQuery) -> list[Record]:
         check_filters(query.filters, self._field_list)
