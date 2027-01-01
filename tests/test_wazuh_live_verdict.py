@@ -36,7 +36,7 @@ BUILDING = SAMPLES_FOLDER / "test-alerts" / "building"
 CHECKLIST = score.read_checklist(BUILDING)
 CASES = {case.name: case for case in score.read_cases(BUILDING)}
 ATTACK, HARMLESS = "b05", "b09"
-# The check of the source address and the count of the rule.
+# The search for sign-ins of the source and the check of its address.
 EARLY_SEARCHES = 4
 # Made here, because it starts an event loop of its own.
 IN_MEMORY = {name: score.investigate_case(CASES[name], CHECKLIST) for name in (ATTACK, HARMLESS)}
