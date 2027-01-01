@@ -17,6 +17,7 @@ fail() {
 
 [[ $# -eq 1 ]] || { echo "Usage: $0 <backup file>" >&2; exit 2; }
 time_limit="${RESTORE_TIME_LIMIT_SECONDS:-7200}"
+# shellcheck disable=SC2015 # fail must run when either check is not true
 [[ "$time_limit" =~ ^[1-9][0-9]{0,4}$ ]] && ((time_limit <= 86400)) ||
   fail "RESTORE_TIME_LIMIT_SECONDS must be a whole number from 1 to 86400."
 [[ -f "$1" && -r "$1" ]] || fail "$1 is not a file that can be read."
@@ -27,6 +28,7 @@ exec {opened}<"$backup" || fail "$backup could not be opened."
 content="/proc/self/fd/$opened"
 read -r file_owner file_mode < <(stat --dereference --format='%u %a' "$content") ||
   fail "$backup could not be checked."
+# shellcheck disable=SC2015 # fail must run when either check is not true
 [[ -f "$content" && "$file_owner" == "$EUID" ]] && (((8#$file_mode & 8#022) == 0)) ||
   fail "$backup must be your own file, and others must not be able to change it. Nothing was changed.
 A backup can run commands in the database. If you trust this one, make a private copy and restore that:
