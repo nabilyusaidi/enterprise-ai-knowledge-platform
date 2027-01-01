@@ -102,9 +102,10 @@ The user has one role, `alerts_<team>`, which only reads the indexes `wazuh-aler
 
 ## What to know
 
+- **An alert that the indexer refused is in no search.** Follow [this guide](keep-odd-alerts.md) once. The indexer then stores alerts with very long values, and most alerts with a value of the wrong type.
 - **Old alerts stay hidden.** An alert keeps the label it had when it was made. Alerts from before step 2 have none, so limited users never see them.
 - **A new machine has no label at first.** Its alerts of about the first minute stay hidden. A machine that moves to another group keeps its old label for about as long.
-- **The administrator of a machine can fake its label.** That can hide the machine's alerts from their team, or show them to another team. It does not show that person the alerts of other machines. The project owner accepted this risk for the lab on 2027-01-01.
+- **The administrator of a machine can fake its label.** That can show the machine's alerts to another team, or hide them from everyone. It does not show that person the alerts of other machines. The project owner accepted this risk for the lab on 2027-01-01.
 - **A limited user can still learn a little about other teams.** The platform sends only fixed searches, but the user can also ask Wazuh directly with their own login. In a test, a spelling suggestion then gave the name of another team's machine, and a word count said whether a guessed name exists. It gave no alerts.
 - **One closed index stops every search.** Without this rule, a count would be too low and nothing would say so. Open or delete the index to search again.
 - **Keep `do_not_fail_on_forbidden` off** in the security settings of the indexer. It is off in this lab. It can leave out indexes that a person may not read, without an error.

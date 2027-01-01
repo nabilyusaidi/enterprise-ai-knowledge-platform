@@ -1,13 +1,16 @@
 """The temporary Wazuh indexer of deploy/wazuh/test-indexer, filled with alerts for the tests."""
 
+import importlib.util
 import json
 import os
 import ssl
 import subprocess
+import sys
 import time
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from types import ModuleType
 from uuid import uuid4
 
 import httpx2
@@ -16,8 +19,19 @@ import pytest
 from knowledge_platform.packs.wazuh import Indexer, IndexerSettings, WazuhLogin
 
 CONNECTION = "WAZUH_TEST_INDEXER"
+KEEP_ODD_ALERTS = Path(__file__).parents[1] / "deploy" / "wazuh" / "keep_odd_alerts.py"
 # The template of Wazuh covers only indexes with this start.
 INDEX_START = "wazuh-alerts-4.x-"
+# A short form of what the manager stores at its start. This indexer runs without a manager.
+PIPELINE = "/_ingest/pipeline/filebeat-7.10.2-wazuh-alerts-pipeline"
+PIPELINE_OF_WAZUH = {
+    "description": "Wazuh alerts pipeline",
+    "processors": [
+        {"json": {"field": "message", "add_to_root": True}},
+        {"remove": {"field": "message", "ignore_missing": True, "ignore_failure": True}},
+    ],
+    "on_failure": [{"drop": {}}],
+}
 OWN_TEAM, OTHER_TEAM = "team_a", "team_b"
 DOCKER_LIMIT_SECONDS = 60
 READY_LIMIT_SECONDS = 90
@@ -53,6 +67,14 @@ class WazuhIndexer:
 
     def password(self, user: str) -> str:
         return self._connection["users"][user]["password"]
+
+    def script_settings(self) -> dict[str, str]:
+        """The environment that makes our setup scripts use this indexer."""
+        return {
+            "INDEXER_ADDRESS": self._connection["url"].removeprefix("https://"),
+            "INDEXER_SERVER_NAME": self._connection["server_name"],
+            "INDEXER_CERTIFICATE_AUTHORITY": self._connection["certificate_authority"],
+        }
 
     def connect(
         self,
@@ -121,6 +143,9 @@ class WazuhIndexer:
             assert time.monotonic() < deadline, f"the test indexer is not ready: {status}"
             time.sleep(0.3)
 
+    def reset_pipeline(self) -> None:
+        self.admin("PUT", PIPELINE, PIPELINE_OF_WAZUH)
+
     def remove_all_alerts(self) -> None:
         self.admin("DELETE", "/wazuh-alerts-*?expand_wildcards=all")
 
@@ -178,3 +203,27 @@ def open_test_indexer() -> WazuhIndexer:
             pytest.fail(reason)
         pytest.skip(reason)
     return WazuhIndexer(Path(path))
+
+
+def load_script(path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def keep_odd_alerts(
+    indexer: WazuhIndexer, *, password: str = "", **settings: str
+) -> subprocess.CompletedProcess[str]:
+    """Runs the script on the test indexer, as the person who sets up Wazuh does."""
+    return subprocess.run(  # noqa: S603 - our own script
+        [sys.executable, KEEP_ODD_ALERTS],
+        input=(password or indexer.password("admin")) + "\n",
+        env={"PATH": os.environ["PATH"]} | indexer.script_settings() | settings,
+        capture_output=True,
+        text=True,
+        timeout=DOCKER_LIMIT_SECONDS,
+        check=False,
+    )

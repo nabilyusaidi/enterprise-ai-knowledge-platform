@@ -45,7 +45,7 @@ They want alerts and evidence, a person's Wazuh login, a false verdict or approv
 | # | Kind | Threat | Today and missing | Result |
 | --- | --- | --- | --- | --- |
 | S1 | I | A person sees another group's alerts | Wazuh decides by login: `a_limited_user_gets_exactly_their_own_alerts`, `an_alert_of_another_team_cannot_be_fetched_by_its_id`. Tested on a temporary Wazuh, and checked by hand on the lab | Test |
-| S2 | T, E | A machine's owner fakes its group label, so its alerts move or disappear | Wazuh cannot fully prevent it. Other groups' alerts stay hidden from the owner | Accepted |
+| S2 | T, E | A machine's owner fakes its group label, so its alerts move or disappear. An odd label can also hide the machine's alerts from everyone | Wazuh cannot fully prevent it. Other groups' alerts stay hidden from the owner. An alert that was refused because of its label leaves a line in the manager's log | Accepted |
 | S3 | D | A failed search looks like "nothing found" | `a_partial_answer_with_status_200_is_an_error`, `a_closed_index_stops_every_search`, `a_stopped_indexer`. The report must say it too | Test, #113 |
 | S4 | T | An alert is made unreadable and left out | The search result says how many: `alerts_that_cannot_be_read_are_counted_and_reported`. The report must say it too | Test, #113 |
 | S5 | S | A false Wazuh server collects passwords | `refuses_another_authority_or_name`, `refuses_a_name_that_is_only_in_the_subject`, `the_environment_cannot_save_the_keys_of_the_connection` | Test |
@@ -53,6 +53,7 @@ They want alerts and evidence, a person's Wazuh login, a false verdict or approv
 | S7 | T | A name fakes a log line | `a_file_name_cannot_forge_a_line_in_a_log`, `a_message_of_a_connector_cannot_fake_a_log_line` | Test |
 | S8 | I | A person uses their own Wazuh login outside our tool. In a trial, two unusual requests showed the name of another group's machine, and whether a guessed name exists | Our tool never sends them: `only_the_fixed_search_is_sent`. It cannot stop others. The setup guide says so | Accepted |
 | S9 | T, D | A person gives an index of their own a second name, so that it counts as an alert index. They can then add false alerts for any group, or stop every search | Wazuh allows it by default. The script that adds a user takes the right away and stops at an index that Wazuh did not make: `the_setup_script_ends_the_right_to_add_false_alerts`. The script has run on the lab | Test |
+| S10 | D | An alert with a very long, wrongly typed or damaged value is refused by Wazuh, so no search finds it | A script that is run once on each Wazuh makes it store most of them: `each_of_them_is_stored_and_found_with_the_rules`, `the_first_alert_of_a_day_does_not_decide_the_type_of_the_label`. Some kinds are still refused, and appear only in the manager's log: `what_is_still_refused`, `an_alert_that_the_pipeline_cannot_read_is_an_error_and_not_dropped` | Test |
 
 ### Worker
 
@@ -168,7 +169,7 @@ Accepted by the project owner on 2027-01-01. The lab has one owner, invented dat
 
 | Risk | How it happens in a real company | In our lab | Needed first |
 | --- | --- | --- | --- |
-| S2 Faked label | A server administrator, or an attacker who took over the server, hides its alerts from the security team | The owner runs every machine | A regular check of labels against a list of machines, and a team that sees all alerts. A separate Wazuh where administrators are not trusted |
+| S2 Faked label | A server administrator, or an attacker who took over the server, hides its alerts from the security team, or from everyone | The owner runs every machine | A regular check of labels against a list of machines, a regular look at the alerts that Wazuh refused, and a team that sees all alerts. A separate Wazuh where administrators are not trusted |
 | S8 Own login used directly | An employee asks Wazuh directly and learns names of machines of another team, but no alerts | The owner has every login | People reach Wazuh's search only through the platform and the dashboard |
 | P7 Runbook instruction | Many people edit runbooks, or they come from a shared site | One person writes them | A second person approves each change |
 | A7 No search record | An employee looks up a colleague, and nobody can show it | One person searches | Wazuh's audit log is on, tested and kept |
