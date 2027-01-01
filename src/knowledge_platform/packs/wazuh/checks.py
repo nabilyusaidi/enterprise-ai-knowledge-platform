@@ -71,7 +71,7 @@ TAKEOVER_SIGNS = MappingProxyType(
         "510": "the rootkit check of Wazuh found something",
     }
 )
-# These say that someone became another user. Only the text says whether that was root with `su`.
+# Many other things raise these too. Only the text says whether `su` opened a session for root.
 FIRST_SU_RULE = "5305"
 SESSION_OPENED_RULE = "5501"
 FAILURE_ACTIVITIES = frozenset({"login_failed", "repeated_login_failures"})
