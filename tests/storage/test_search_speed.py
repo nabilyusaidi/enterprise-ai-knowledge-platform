@@ -247,13 +247,13 @@ ALERT_TIME = NOW - timedelta(days=9)
             count_records,
             ask(("rule_id", "5100"), ("machine", "host-20"), occurred_from=MONTH_AGO),
             FIELD_INDEX,
-            id="check 3, count a rule on a machine in 30 days",
+            id="count a rule on a machine in 30 days",
         ),
         pytest.param(
             count_records,
             ask(("rule_id", "5000"), ("machine", "host-0"), occurred_from=MONTH_AGO),
             FIELD_INDEX,
-            id="check 3, the most common rule and machine",
+            id="count the most common rule and machine",
         ),
         pytest.param(
             search_records,
