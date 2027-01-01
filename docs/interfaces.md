@@ -352,6 +352,7 @@ A pack can have several sources. A security pack, for example, has alerts, runbo
 - The entry points (API and worker) read the names of the enabled packs from configuration, import them, and build one `PackRegistry`. The engine gets the registry and looks parts up in it: `source(name)`, `action(name)` and `checklist(record)`. A part that no enabled pack has raises `UnknownPartError`.
 - **Packs may not clash.** Two enabled packs cannot share a pack name, a source, a tool name or an action name, and a tool and an action cannot have the same name. The registry rejects them at startup. It also needs at least one pack.
 - **Only the worker calls `pack.connectors(settings)`**, so the API process never holds the login details of a source. The worker passes each pack its own settings only. A missing or wrong setting raises `PackSettingsError`, which leaves out the values.
+- **The worker reads records only.** A connector for a source of documents stops it at startup, with the name of the source. A pack may still declare such a source without a connector, as the Wazuh pack does for its runbooks.
 
 ### Mapping
 
@@ -431,7 +432,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age and the results of checks are built, with the types `DataAge`, `AgeLimits`, `CheckResult` and `SearchOutcome`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -470,6 +471,20 @@ The first row that fits is the result:
 - **A claim whose only source is a check** needs one with the result "found" or "nothing found" that is not incomplete.
 - **Values are compared in their mapped form.** An address or a time in another spelling fails the check.
 
+```python
+checked = remove_unsupported_claims(explanation, investigation)
+checked.claims, checked.removed
+```
+
+- **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (the `Claim`s of a model) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
+- **An answer of another shape is refused as a whole** (`ValidationError`): an unknown field, more than 50 claims, more than 1,000 characters in a claim, or more than 20 citations or 20 checks in a claim.
+- **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A common number word ("six", "fourth", "first", "threefold") fails the check, unless the evidence holds that word. So does a number after a dash or a minus sign, unless the evidence holds the two together with an ordinary hyphen, as in `-5`.
+- **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
+- **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
+- **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
+- **For a passage of a document, each word of it counts.**
+- **A check that did not run in full lends no values** to a claim that also cites an alert.
+
 ### Saved evidence
 
 | Value | Meaning |
@@ -479,12 +494,36 @@ The first row that fits is the result:
 | Hash of the copy | SHA-256 of the copy as JSON with sorted keys |
 | Hash of the source | SHA-256 of the item as the source sent it, before mapping, written the same way |
 | `read_at` | When it was read |
+| `saved_at` | When it was stored, set by the database |
 
 - **Two hashes, because our mapping can change.** A new mapping changes the copy we would make today, but not the alert in Wazuh. Only the hash of the source decides whether an alert "changed since".
 - **The search has to supply the hash of the source.** Today `search_records` returns mapped records only, and `fetch_alerts` returns the hash too. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
 - **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids). Nothing uses it yet. #114 and #117 will.
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
 - **Runbooks and assets are saved the same way.** Their file is read again to compare.
+
+Storing it is built. The functions are in `knowledge_platform.storage`, and nothing uses them yet. Each one that reads or writes uses the caller's transaction.
+
+| Function | What it does |
+| --- | --- |
+| `hash_source_item` | Returns the hash of the source, from a `RawItem` |
+| `save_evidence` | Stores a list of `NewEvidence` and returns the new ids in the same order |
+| `load_evidence` | Returns a `LoadedEvidence` for a list of ids and the access labels of the person |
+
+| `LoadedEvidence` | Meaning |
+| --- | --- |
+| `evidence` | The copies that fit their hash and that the person has the label for, in the order they were asked for |
+| `damaged` | Ids of copies that do not fit their hash, or are not a possible piece of evidence. The log names them too. They do not depend on the labels, because the label in a damaged copy cannot be trusted |
+| `unavailable` | Ids that are not stored, or whose access label the person lacks. The two are not told apart |
+
+- **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so nothing may show a copy before that check is built (#114).
+- **Only the copy has a hash that is checked.** A damaged hash of the source makes an alert look changed. Damaged times are not noticed.
+- **The order of the fields is not kept**, because the JSON has sorted keys.
+- **A change to `RecordEvidence` or `PassageEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
+- **Rows are only added.** The platform's database account cannot change or delete saved evidence.
+- **A copy that would not read back unchanged is refused**, for example one with half of a surrogate pair. The hash of the source accepts such text, because a source can send it.
+- **Errors leave out the content.** `save_evidence` raises `EvidenceNotSavedError` without the database error, which holds the copy. `is_outage` says whether the database could not be used at all.
+- **Evidence is kept for 12 months after `saved_at`** (decided on 2027-01-01). The platform's account cannot set that time. The clean-up is not built, so nothing is deleted yet. It will need an account or a function with the right to delete. A table that points to saved evidence must not stop that delete.
 
 ### Withdrawal
 

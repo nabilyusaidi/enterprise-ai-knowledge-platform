@@ -51,6 +51,8 @@ ROWS = (
     "INSERT INTO chunks (document_id, passage, section, text, embedding, embedding_model,"
     " splitting_version) SELECT id, 0, 'A > B', 'x',"
     " ('[' || repeat('2.5,', 1023) || '-3]')::vector, 'model', '1' FROM documents",
+    "INSERT INTO saved_evidence (id, copy_json, copy_hash, source_hash, read_at)"
+    " VALUES (gen_random_uuid(), %(text)s, sha256('copy'), sha256('source'), now())",
 )
 
 
