@@ -1160,6 +1160,24 @@ def test_planned_work_from_a_machine_without_an_address_explains_nothing() -> No
         "/usr/bin/perl -pi.bak -e s/eve/tomas/ /var/log/auth.log",
         "/usr/bin/perl -pe s/eve/tomas/ -i /var/log/auth.log",
         "/usr/bin/sh -c 'find /var/log -type f -exec install /dev/null {} \\;'",
+        # An option, and the sign that means "install" after another name, change nothing here.
+        "/usr/bin/apt-get remove nginx+ wazuh-agent",
+        "/usr/bin/apt autoremove wazuh-agent-",
+        "/usr/bin/sh -c 'apt-get -s remove nginx; apt-get remove wazuh-agent'",
+        "/usr/bin/sudo -s apt-get remove wazuh-agent",
+        # The option belongs to something else here, or is switched off again.
+        "/usr/bin/sh -c 'apt-get -y remove wazuh-agent $(du -s /var/ossec)'",
+        "/usr/bin/sh -c 'apt-get -y remove $(dpkg --dry-run -l | grep wazuh-agent)'",
+        "/usr/bin/sh -c 'apt-get -y remove wazuh-agent `du -s /srv`'",
+        "/usr/bin/sh -c 'apt-get -y remove wazuh-agent # -s'",
+        "/usr/bin/apt-get remove wazuh-agent -- -s",
+        "/usr/bin/apt-get remove wazuh-agent -s --no-simulate",
+        "/usr/bin/apt-get remove wazuh-agent -s -o APT::Get::Simulate=false",
+        "/usr/bin/perl -i -ne 'print unless /sudo -i/' /var/log/auth.log",
+        "/usr/bin/perl -ne 'print unless /sudo -i/' -i /var/log/auth.log",
+        "/usr/bin/ln -sf /dev/null /var/log/auth.log -S .bak",
+        "/usr/bin/install /dev/null /var/log/auth.log -m 640 -o root",
+        "/usr/bin/rsync /dev/null /var/log/auth.log -T /tmp",
         "/usr/bin/perl -0pi -e s/eve/tomas/ /var/log/auth.log",
         "/usr/bin/sh -c 'cd /var/log; perl -ni -e 1 auth.log'",
     ],
@@ -1213,10 +1231,47 @@ def test_a_command_that_hides_activity(command: str) -> None:
         "/usr/bin/perl /srv/report.pl -input /var/log/auth.log",
         "/usr/bin/rsync -a --exclude-from /dev/null /var/log/ copy/",
         "/usr/bin/ln -s -t /var/log /dev/null",
+        "/usr/bin/perl -ne 'print if /sudo -i/' /var/log/auth.log",
+        '/usr/bin/perl -ne "print if /sudo -i/" /var/log/auth.log',
+        "/usr/bin/sh -c 'perl -ne \"print if /a/; print if / -i/\" /var/log/auth.log'",
+        "/usr/bin/rsync -a --exclude-from /dev/null /var/log/ -v copy/",
+        "/usr/bin/install -m 640 /srv/a.log /var/log/a.log -o root",
     ],
 )
 def test_a_command_that_only_looks_like_hiding(command: str) -> None:
     assert not alert_text.hides_activity(command)
+
+
+@pytest.mark.parametrize("name", ["/srv/a", "/srv/a1", "/srv/1", "1", "/srv/a-22"])
+@pytest.mark.parametrize("redirect", [">", ">>", "2>", "1>", ">|", "2>>"])
+@pytest.mark.parametrize("space", ["", " "])
+def test_what_is_redirected_does_not_hide_that_a_log_is_replaced(
+    name: str, redirect: str, space: str
+) -> None:
+    order = "/usr/bin/cp /tmp/e /var/log/auth.log"
+    assert alert_text.hides_activity(f"{order} {redirect}{name}{space}>/tmp/b")
+    assert alert_text.hides_activity(f"{order} {redirect}{name}{space}2>/tmp/b")
+
+
+REMOVALS = ("remove", "purge", "autoremove", "autopurge", "auto-remove", "remove --purge")
+
+
+@pytest.mark.parametrize("tool", ["apt", "/usr/bin/apt-get"])
+@pytest.mark.parametrize("verb", REMOVALS)
+def test_a_removal_counts_only_when_it_removes_the_monitoring(tool: str, verb: str) -> None:
+    assert alert_text.hides_activity(f"{tool} {verb} -y wazuh-agent")
+    assert alert_text.hides_activity(f"{tool} {verb} wazuh-agent-")
+    assert not alert_text.hides_activity(f"{tool} {verb} wazuh-agent+")
+    assert not alert_text.hides_activity(f"{tool} {verb} nginx")
+
+
+@pytest.mark.parametrize("verb", [*REMOVALS, "install auditd-"])
+@pytest.mark.parametrize(
+    "option", ["-s", "--simulate", "--dry-run", "--just-print", "--recon", "--no-act"]
+)
+def test_a_simulated_removal_removes_nothing(verb: str, option: str) -> None:
+    assert not alert_text.hides_activity(f"/usr/bin/apt-get {option} {verb} wazuh-agent")
+    assert not alert_text.hides_activity(f"/usr/bin/apt-get {verb} wazuh-agent {option}")
 
 
 @pytest.mark.parametrize(
@@ -1272,6 +1327,7 @@ SUDOERS = "/etc/sudoers"
         ("eve ALL=(ALL) ALL", "/srv/included"),
         ("eve ALL = NOPASSWD: ALL", "/srv/included"),
         (KEY, ROOT_KEYS),
+        (KEY, f"{ROOT_KEYS}2"),
         (f'from="10.0.0.1" {KEY}', ROOT_KEYS),
         ("lxd:x:110:tomas", "/etc/group"),
         ("disk:x:6:tomas", "/etc/group"),
@@ -1298,6 +1354,7 @@ def test_a_line_that_makes_access_easier(line: str, path: str) -> None:
         ("net.ipv4.ip_forward = 1", "/etc/sysctl.conf"),
         ("# Keys of the team", ROOT_KEYS),
         ("  # indented", ROOT_KEYS),
+        ("# Keys of the team", f"{ROOT_KEYS}2"),
         ("", ROOT_KEYS),
         (KEY, "/etc/motd"),
         ("staff:x:50:tomas", "/etc/group"),
@@ -1339,6 +1396,16 @@ def test_another_change_of_the_password_setting_does_not_make_access_easier(
     diff: str, path: str
 ) -> None:
     assert not alert_text.makes_access_easier(diff, path)
+
+
+@pytest.mark.parametrize(
+    "group", ["root", "sudo", "admin", "wheel", "adm", "docker", "lxd", "disk"]
+)
+def test_a_line_like_a_group_counts_only_in_the_list_of_groups(group: str) -> None:
+    diff = f"1a2\n> {group}:0:0:ext4\n"
+    assert alert_text.makes_access_easier(diff, "/etc/group")
+    assert not alert_text.makes_access_easier(diff, "/etc/app.conf")
+    assert suggest(file_alert(NOON, MAIL, "/etc/app.conf", diff)).verdict == "needs_a_person"
 
 
 def test_a_key_of_root_that_was_removed_or_moved_does_not_make_access_easier() -> None:
