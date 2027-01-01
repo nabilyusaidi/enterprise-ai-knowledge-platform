@@ -408,14 +408,65 @@ def test_an_empty_name_is_called_missing() -> None:
     assert ": an account without a name on a machine without a name at 2026" in text
 
 
-def test_usual_counts_the_same_rule_on_the_same_machine_before_the_alert() -> None:
+def test_usual_lists_the_earlier_commands_of_the_person_on_all_machines() -> None:
     record = command(NOON, MAIL, "tomas", "/usr/bin/id")
+    oldest = command(NOON - timedelta(days=30), MAIL, "tomas", "/usr/bin/id")
+    elsewhere = command(NOON - timedelta(hours=3), FILES, "tomas", "/usr/bin/whoami")
+    others = (
+        command(NOON - timedelta(days=30, seconds=1), MAIL, "tomas", "/usr/bin/id"),
+        command(NOON - timedelta(hours=4), MAIL, "ines", "/usr/bin/id"),
+        sign_in(NOON - timedelta(hours=5), MAIL, WS_TOMAS, "tomas"),
+        command(after(NOON, 60), MAIL, "tomas", "/usr/bin/id"),
+    )
+    result = result_of("usual", record, oldest, elsewhere, *others)
+    assert result.question == (
+        "Which administrator commands did this person run in the 30 days before?"
+    )
+    assert result.status is CheckStatus.FOUND
+    assert result.records == (elsewhere, oldest)
+    (search,) = result.searches
+    assert isinstance(search.search, RecordQuery)
+    assert search.search.limit == 100
+
+
+def test_usual_finds_nothing_for_a_first_command() -> None:
+    record = command(NOON, MAIL, "tomas", "/usr/bin/id")
+    of_another = command(NOON - timedelta(hours=4), MAIL, "ines", "/usr/bin/id")
+    result = result_of("usual", record, of_another)
+    assert result.status is CheckStatus.NOTHING_FOUND
+    (search,) = result.searches
+    assert isinstance(search.search, RecordQuery)
+
+
+def test_usual_does_not_apply_to_a_command_that_names_no_person() -> None:
+    data = {"dstuser": "root", "command": "/usr/bin/id"}
+    record = alert("5402", NOON, MAIL, data=data)
+    assert record.fields["activity"] == "administrator_command"
     earlier = command(NOON - timedelta(hours=4), MAIL, "tomas", "/usr/bin/id")
-    elsewhere = command(NOON - timedelta(hours=3), FILES, "tomas", "/usr/bin/id")
-    result = result_of("usual", record, earlier, elsewhere)
-    counts = [item.count for item in result.searches if isinstance(item.search, RecordCount)]
-    assert counts == [1]
-    assert result.records == (elsewhere, earlier)
+    result = result_of("usual", record, earlier)
+    assert (result.status, result.searches) == (CheckStatus.DID_NOT_APPLY, ())
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        file_alert(NOON, MAIL, "/etc/crontab"),
+        sign_in(NOON, MAIL, WS_TOMAS, "tomas"),
+        # It names who acted, but it is not a command.
+        alert("5303", NOON, MAIL, data={"srcuser": "tomas", "dstuser": "root"}),
+    ],
+    ids=["changed file", "sign-in", "su"],
+)
+def test_usual_does_not_apply_to_an_alert_that_is_not_a_command(record: Record) -> None:
+    same_rule = record.model_copy(
+        update={
+            "ref": record.ref.model_copy(update={"source_id": "1.earlier"}),
+            "occurred_at": NOON - timedelta(hours=4),
+        }
+    )
+    earlier = command(NOON - timedelta(hours=3), MAIL, "tomas", "/usr/bin/id")
+    result = result_of("usual", record, same_rule, earlier)
+    assert (result.status, result.searches) == (CheckStatus.DID_NOT_APPLY, ())
 
 
 def test_target_says_how_important_the_machine_and_accounts_are_and_who_is_administrator() -> None:

@@ -112,7 +112,11 @@ def alert_checks(surroundings: Surroundings) -> tuple[Check, ...]:
     return (
         check("source_ip", "Inside or outside our network, and what else did it do?", _source),
         check("rule", "What does the rule mean, and how serious is it?", _rule),
-        check("usual", "How often did this happen here in the 30 days before?", _usual),
+        check(
+            "usual",
+            "Which administrator commands did this person run in the 30 days before?",
+            _usual,
+        ),
         check("target", "Which machine and which account are involved?", _target),
         check(
             DID_IT_WORK,
@@ -268,15 +272,14 @@ def _rule(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
 
 def _usual(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     fields = given.record.fields
-    start, end = _history_start(given), given.record.occurred_at
-    same = _query(given, start, end, rule_id=fields["rule_id"], machine=fields["machine"])
-    count = RecordCount(query=same)
     person = fields.get("acting_account")
     if fields.get("activity") != COMMAND or person is None:
-        return CheckPlan(searches=(count,))
+        return CheckPlan()
+    start, end = _history_start(given), given.record.occurred_at
     # The command itself cannot be a filter, so a person compares them.
-    commands = _query(given, start, end, activity=COMMAND, acting_account=person)
-    return CheckPlan(searches=(count, commands))
+    return CheckPlan(
+        searches=(_query(given, start, end, activity=COMMAND, acting_account=person),)
+    )
 
 
 def _target(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
