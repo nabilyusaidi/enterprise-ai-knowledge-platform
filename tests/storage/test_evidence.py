@@ -1,4 +1,6 @@
+import json
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID, uuid7
@@ -142,10 +144,118 @@ async def test_the_copy_hash_is_the_hash_of_the_stored_text(app_engine: AsyncEng
 
 def test_the_source_hash_has_a_fixed_form() -> None:
     # Another form would make every alert look changed.
-    item = RawItem(ref=REF, payload={"b": [1, 1.0], "a": {"d": None, "c": "é\x00"}})
+    item = RawItem(
+        ref=REF,
+        payload={
+            "timestamp": "2026-12-28T10:10:55.018+0000",
+            "rule": {"level": 10, "groups": ["sshd", "syslog"], "mail": False},
+            "data": {"srcuser": "zoë\x00", "score": 1.0, "empty": None},
+        },
+    )
 
-    expected = b'{"a": {"c": "\\u00e9\\u0000", "d": null}, "b": [1, 1.0]}'
-    assert hash_source_item(item) == sha256(expected).digest()
+    assert hash_source_item(item).hex() == (
+        "b86a13036aa30e3d54e0c3ba697f41045cef319f02279da7b0382ac48dc59832"
+    )
+
+
+HALF_PAIR = f"{CONTENT}\ud800"
+# Python writes these two halves the same way as the one character they stand for.
+TWO_HALVES = f"{CONTENT}\ud83d\ude00"
+
+
+@pytest.mark.parametrize("odd", [HALF_PAIR, TWO_HALVES, f"{CONTENT}\x00"])
+@pytest.mark.parametrize(
+    "place",
+    [
+        lambda odd: {odd: "v"},
+        lambda odd: {"data": {odd: "v"}},
+        lambda odd: {"data": [{odd: "v"}]},
+        lambda odd: {"data": {"x": odd}},
+        lambda odd: {"data": [odd]},
+    ],
+)
+def test_every_text_a_source_can_send_has_a_source_hash(
+    place: Callable[[str], dict[str, object]], odd: str
+) -> None:
+    payload = place(odd)
+    shown = ""
+    found = None
+    try:
+        found = hash_source_item(RawItem(ref=REF, payload=payload))
+    except ValueError as error:
+        shown = text_of_error_and_attached(error)
+
+    assert CONTENT not in shown
+    assert found == sha256(json.dumps(payload, sort_keys=True).encode()).digest()
+
+
+def unchecked_record(**changes: object) -> RecordEvidence:
+    """A record whose values were not checked. The normal way to make one refuses odd text."""
+    values = {name: getattr(WITHOUT_TIME.record, name) for name in Record.model_fields}
+    return RecordEvidence.model_construct(record=Record.model_construct(**values | changes))
+
+
+def unchecked_passage(**changes: object) -> PassageEvidence:
+    values = {name: getattr(PASSAGE, name) for name in PassageEvidence.model_fields}
+    return PassageEvidence.model_construct(**values | changes)
+
+
+@pytest.mark.parametrize("odd", [HALF_PAIR, TWO_HALVES, f"{CONTENT}\x00"])
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda odd: unchecked_record(title=odd),
+        lambda odd: unchecked_record(kind=odd),
+        lambda odd: unchecked_record(ref=REF.model_construct(**dict(REF) | {"source_id": odd})),
+        lambda odd: unchecked_record(fields={odd: "v"}),
+        lambda odd: unchecked_record(fields={"x": odd}),
+        lambda odd: unchecked_record(fields={"x": (odd,)}),
+        lambda odd: unchecked_passage(text=odd),
+        lambda odd: unchecked_passage(title=odd),
+    ],
+)
+async def test_a_copy_that_would_not_read_back_is_refused_without_its_content(
+    app_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    build: Callable[[str], Evidence],
+    odd: str,
+) -> None:
+    item = NewEvidence.model_construct(
+        evidence=build(odd), source_hash=hash_source_item(RAW), read_at=READ_AT
+    )
+    async with app_engine.begin() as connection:
+        error = None
+        try:
+            await save_evidence(connection, [new(PASSAGE), item])
+        except (EvidenceNotSavedError, ValueError) as caught:
+            error = caught
+        count = await connection.scalar(text("SELECT count(*) FROM saved_evidence"))
+
+    assert error is None or CONTENT not in text_of_error_and_attached(error)
+    assert CONTENT not in caplog.text
+    assert isinstance(error, EvidenceNotSavedError)
+    assert not error.is_outage
+    assert count == 0
+
+
+@pytest.mark.parametrize(
+    "odd", ["\U0001f600", "\ufffe\uffff", "\x01\x7f\x85\u2028", "e\u0301 \u00e9", "\\ud800", '"\\']
+)
+async def test_odd_but_possible_text_reads_back_unchanged(
+    app_engine: AsyncEngine, odd: str
+) -> None:
+    items = (
+        RecordEvidence(
+            record=WITHOUT_TIME.record.model_copy(
+                update={"title": odd, "fields": {odd: odd, "list": [odd]}}
+            )
+        ),
+        PASSAGE.model_copy(update={"text": odd}),
+    )
+
+    found = await load(app_engine, *await save(app_engine, *items))
+
+    assert [saved.evidence for saved in found.evidence] == list(items)
 
 
 def test_the_source_hash_changes_with_the_source_item_only() -> None:

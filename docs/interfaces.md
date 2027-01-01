@@ -443,6 +443,7 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 - **The order of the fields is not kept**, because the JSON has sorted keys.
 - **A change to `RecordEvidence` or `PassageEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
 - **Rows are only added.** The platform's database account cannot change or delete saved evidence.
+- **A copy that would not read back unchanged is refused**, for example one with half of a surrogate pair. The hash of the source accepts such text, because a source can send it.
 - **Errors leave out the content.** `save_evidence` raises `EvidenceNotSavedError` without the database error, which holds the copy. `is_outage` says whether the database could not be used at all.
 - **Evidence is kept for 12 months after `saved_at`** (decided on 2027-01-01). The platform's account cannot set that time. The clean-up is not built, so nothing is deleted yet. It will need an account or a function with the right to delete. A table that points to saved evidence must not stop that delete.
 

@@ -97,7 +97,8 @@ class LoadedEvidence(ReadOnlyModel):
 
 def hash_source_item(item: RawItem) -> bytes:
     """Return the SHA-256 of an item as its source sent it, before mapping."""
-    return _hash(_to_json(item.model_dump(mode="json")["payload"]))
+    # Not mode="json": a key with half of a surrogate pair stops it, with an error that shows it.
+    return _hash(_to_json(item.model_dump(include={"payload"})["payload"]))
 
 
 async def save_evidence(
@@ -105,9 +106,18 @@ async def save_evidence(
 ) -> tuple[UUID, ...]:
     """Store the evidence and return the new ids, in the same order.
 
-    Raises EvidenceNotSavedError. The transaction cannot be used any more then.
+    Raises EvidenceNotSavedError. Nothing of this call is stored then, and the caller ends the
+    transaction.
     """
-    rows = [_to_row(item) for item in items]
+    rows = []
+    for item in items:
+        row = _to_row(item)
+        if row is None:
+            raise EvidenceNotSavedError(
+                "the evidence could not be saved: a copy would not read back unchanged",
+                is_outage=False,
+            )
+        rows.append(row)
     if not rows:
         return ()
     try:
@@ -160,8 +170,16 @@ async def load_evidence(
     )
 
 
-def _to_row(item: NewEvidence) -> dict[str, object]:
-    copy_json = _to_json(item.evidence.model_dump(mode="json"))
+def _to_row(item: NewEvidence) -> dict[str, object] | None:
+    """Return the row, or None when the copy would not read back unchanged."""
+    try:
+        copy_json = _to_json(item.evidence.model_dump(mode="json"))
+        is_unchanged = _EVIDENCE.validate_json(copy_json) == item.evidence
+    # Text that cannot be written or read again. The error holds the text, so it ends here.
+    except ValueError:
+        return None
+    if not is_unchanged:
+        return None
     return {
         "id": uuid7(),
         "copy_json": copy_json,
