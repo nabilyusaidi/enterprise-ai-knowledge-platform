@@ -8,6 +8,7 @@ from concurrent.futures import TimeoutError as StillRunningError
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from alembic.util import CommandError
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -129,6 +130,128 @@ def test_the_command_explains_an_embedding_of_another_size(
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0006"
     engine.dispose()
+
+
+def _catalog(settings: DatabaseSettings) -> list[tuple[object, ...]]:
+    engine = create_engine(database_url(settings))
+    with engine.connect() as connection:
+        rows = [tuple(row) for row in connection.execute(CATALOG)]
+    engine.dispose()
+    return rows
+
+
+def _run(settings: DatabaseSettings, statement: str) -> None:
+    engine = create_engine(database_url(settings))
+    with engine.begin() as connection:
+        connection.execute(text(statement))
+    engine.dispose()
+
+
+def _only_error(caplog: pytest.LogCaptureFixture) -> str:
+    """The text of the one error that was logged, which is one line without a traceback."""
+    (record,) = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    message = record.getMessage()
+    assert record.exc_info is None
+    assert len(message.splitlines()) == 1
+    return message
+
+
+def test_the_command_explains_a_database_that_is_newer_than_the_code(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    migrate(empty_database)
+    _run(empty_database, "UPDATE alembic_version SET version_num = 'from-newer-code'")
+    before = _catalog(empty_database)
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+
+    assert main() == 1
+
+    message = _only_error(caplog)
+    assert "The database is newer than this code" in message
+    assert "from-newer-code" in message
+    assert _catalog(empty_database) == before
+
+
+def test_an_unknown_target_is_not_reported_as_a_newer_database(
+    empty_database: DatabaseSettings,
+) -> None:
+    with pytest.raises(CommandError, match="no-such-version"):
+        migrate(empty_database, revision="no-such-version")
+
+
+def test_the_command_explains_a_table_that_is_in_the_way(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    migrate(empty_database, revision="0003")
+    _run(empty_database, "CREATE TABLE action_cases (made_by_hand text)")
+    before = _catalog(empty_database)
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+
+    assert main() == 1
+
+    message = _only_error(caplog)
+    assert "The migration stopped and changed nothing" in message
+    assert 'relation "action_cases" already exists' in message
+    assert _catalog(empty_database) == before
+
+
+CHECK_MADE_BY_HAND = (
+    "ALTER TABLE documents ADD CONSTRAINT made_by_hand CHECK (title <> 'A') NOT VALID"
+)
+# With an error code of its own, such a message looks like one from the server itself.
+TRIGGER_MADE_BY_HAND = """
+    CREATE FUNCTION made_by_hand() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        RAISE EXCEPTION 'refused %', OLD.text USING ERRCODE = 'integrity_constraint_violation';
+    END $$;
+    CREATE TRIGGER made_by_hand BEFORE UPDATE ON documents
+    FOR EACH ROW EXECUTE FUNCTION made_by_hand()
+"""
+
+
+@pytest.mark.parametrize(
+    ("rule", "explanation"),
+    [
+        (CHECK_MADE_BY_HAND, 'violates check constraint "made_by_hand"'),
+        (TRIGGER_MADE_BY_HAND, "a trigger or function in the database stopped it"),
+    ],
+    ids=["check", "trigger"],
+)
+def test_the_command_hides_the_row_that_the_database_refuses(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    rule: str,
+    explanation: str,
+) -> None:
+    # Migration 0009 updates a document that has a chunk without an embedding.
+    migrate(empty_database, revision="0008")
+    _run(
+        empty_database,
+        "INSERT INTO documents (source, instance, source_id, kind, title, access_label,"
+        " updated_at, text, metadata, content_hash, chunks_hash) VALUES ('runbooks',"
+        " 'samples', 'a.md', 'runbook', 'A', 'soc', now(), 'private-text', '{}', '', '')",
+    )
+    _run(
+        empty_database,
+        "INSERT INTO chunks (document_id, passage, text, splitting_version)"
+        " SELECT id, 0, 'private-text', '1' FROM documents",
+    )
+    _run(empty_database, rule)
+    before = _catalog(empty_database)
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+
+    assert main() == 1
+
+    message = _only_error(caplog)
+    assert "The migration stopped and changed nothing" in message
+    assert explanation in message
+    assert "private-text" not in caplog.text
+    assert _catalog(empty_database) == before
 
 
 @pytest.mark.anyio
