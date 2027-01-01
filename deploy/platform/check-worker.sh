@@ -24,6 +24,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 container="worker-check-$$-$RANDOM"
 
 # Every docker command below goes through here, so none of them can hang or wait for a keyboard.
+# shellcheck disable=SC2032,SC2033 # timeout runs the real docker, not this function
 docker() {
   timeout --kill-after=5 "$DOCKER_LIMIT_SECONDS" docker "$@" </dev/null
 }

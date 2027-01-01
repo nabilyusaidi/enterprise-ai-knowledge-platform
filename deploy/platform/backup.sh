@@ -22,9 +22,11 @@ fail_after_saving() {
 }
 
 keep="${BACKUP_KEEP:-7}"
+# shellcheck disable=SC2015 # fail must run when either check is not true
 [[ "$keep" =~ ^[1-9][0-9]{0,3}$ ]] && ((keep <= 1000)) ||
   fail "BACKUP_KEEP must be a whole number from 1 to 1000."
 time_limit="${BACKUP_TIME_LIMIT_SECONDS:-3600}"
+# shellcheck disable=SC2015 # fail must run when either check is not true
 [[ "$time_limit" =~ ^[1-9][0-9]{0,4}$ ]] && ((time_limit <= 86400)) ||
   fail "BACKUP_TIME_LIMIT_SECONDS must be a whole number from 1 to 86400."
 
