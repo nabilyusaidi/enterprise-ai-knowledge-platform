@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Last updated:** 2027-01-01
-- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step
+- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step. The worker already reads no documents and makes no embeddings. The code and the tables for them still exist, but nothing runs them
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -74,7 +74,7 @@ The mapping belongs to the pack because it is specific to a source. The connecto
 
 **How the runner records where a connector stopped:** `connectors` may not import `storage` (they sit on the same row of the [import rules](#code-layout-and-import-rules)). The runner therefore uses a small store interface of its own, and the worker hands it a storage-backed one from `ingestion`. A page and the position after it are saved in one transaction. The position is saved only when it is still the one the page was read from, so when two readers get the same page, only one stores it.
 
-**How sources are checked:** the worker adds a job for each source at its own interval, every 60 seconds by default. A source with an open job gets no second one. A failed read is tried three times, and the next interval starts again, so reading goes on by itself when a source comes back. A `ConnectorError` stops that source until the worker restarts.
+**How sources are checked:** the worker adds a job for each source at its own interval, every 60 seconds by default. A source with an open job gets no second one. It reads records only: when a pack gives it a connector for documents, it does not start. A failed read is tried three times, and the next interval starts again, so reading goes on by itself when a source comes back. A `ConnectorError` stops that source until the worker restarts.
 
 **How long jobs are kept:** the worker removes finished jobs after 7 days and failed jobs after 30 days by default, counted from the end of the job. Waiting and running jobs are never removed. Only kinds that are safe to repeat are removed, because the key of a removed job can be used again.
 
@@ -113,10 +113,12 @@ Every record and document also carries an access label from the start (proposed)
 
 Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. A changed document gets all its new chunks, and the old ones are removed. A new date on a document is saved, but does not count as new content. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. A page is stored as a whole or not at all, because a connector may compare the source with its position and would never correct a page stored in part. A document with more than 500 chunks is refused and loses its older version.
 
+The rest of this section describes code that nothing runs since the worker stopped reading documents (#125). Documents and embeddings that an older version stored stay as they are until their tables are removed.
+
 **Embeddings are added after the text is stored**, so a stopped embedding server holds back no new text, removal or access label. The order is:
 
 1. The page is stored in one transaction: full text, access label, chunks and position. Chunks of new or changed text have no embedding yet, and the old chunks are gone. A new title, other splitting rules or another embedding model also remove the old embeddings, once the document is read again. A new access label alone keeps them.
-2. The worker looks in the `documents` table for documents that wait, takes the one that has been due the longest, and makes its embeddings.
+2. `EmbeddingMaker` looks in the `documents` table for documents that wait, takes the one that has been due the longest, and makes its embeddings.
 3. Each batch is saved only if the document still has the same title and the same chunks.
 
 What waits is written in the document's own row and not in the job table, so it cannot disagree with the stored text, and it survives a restart. At the start and after a failure, the embedding server first has to embed a full batch of large test texts. While it cannot, no document uses up a try. A document that fails three times while the server works keeps its text, and is not tried again until its title or text changes or a person asks for a reread.
@@ -180,7 +182,7 @@ Nine more checks run after check 6. Some alerts do not name who acted, the first
 
 The result is a suggested verdict with the alerts that prove it, or what was missing: see [How the verdict is suggested](#how-the-verdict-is-suggested). Follow-up searches by the AI agent are proposed. The checklist itself always runs in full.
 
-Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, loaded as documents, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
+Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which nothing loads yet, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
 
@@ -306,13 +308,19 @@ The rules for a report on one alert. The exact values are in [interfaces.md](int
 Code checks every claim before a person sees the report:
 
 1. The cited alert, passage or check is part of this investigation.
-2. Every address, account, machine, rule number, time and count in the claim is in the cited evidence.
-3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording.
+2. Every address, name, number and time that code recognises in the claim is somewhere in the cited evidence. Code does not know what a value stands for: see "What code cannot check".
+3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording. When it names several checks, all of them ran in full.
+
+These three checks and the count of removed claims are built. No model is connected to them yet, and no report shows the count (#115).
 
 - **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one.
 - **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
 - **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
-- **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text.
+- **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text. Two more examples:
+  - **What a number counts.** An alert of level 5 makes "5 failures" pass, also when there was one failure.
+  - **What kind of value it is.** Whoever signs in chooses the username. The username `198.51.100.7` makes that address pass, also when nothing came from it.
+- **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user". The instructions for the model must ask for the quotes.
+- **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does.
 
 ### Evidence that changes
 
@@ -375,9 +383,9 @@ The code runs as two processes from one codebase (decision record [0002](decisio
 | Process | Runs | Why separate |
 | --- | --- | --- |
 | API | Layers 5, 6 and 7 for requests a person is waiting for: questions, approvals | Must answer in seconds |
-| Worker | Layers 2 and 3: pulling from sources, splitting, embedding. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as embedding many documents |
+| Worker | Layers 2 and 3: pulling records from sources. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as the first read of a source |
 
-The embedding model runs in a server of its own, on the GPU, and both processes call it ([0008](decisions/0008-embedding-model.md)). The API embeds one short search text per question; the worker embeds documents in batches.
+The embedding model runs in a server of its own, on the GPU ([0008](decisions/0008-embedding-model.md)). Neither process calls it, and #125 removes it.
 
 Both share PostgreSQL (layer 4), which also holds the job table. The API hands work to the worker by adding a job; no message broker is used. Job claiming must be safe when more than one worker runs.
 

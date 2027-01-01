@@ -329,6 +329,7 @@ A pack can have several sources. A security pack, for example, has alerts, runbo
 - The entry points (API and worker) read the names of the enabled packs from configuration, import them, and build one `PackRegistry`. The engine gets the registry and looks parts up in it: `source(name)`, `action(name)` and `checklist(record)`. A part that no enabled pack has raises `UnknownPartError`.
 - **Packs may not clash.** Two enabled packs cannot share a pack name, a source, a tool name or an action name, and a tool and an action cannot have the same name. The registry rejects them at startup. It also needs at least one pack.
 - **Only the worker calls `pack.connectors(settings)`**, so the API process never holds the login details of a source. The worker passes each pack its own settings only. A missing or wrong setting raises `PackSettingsError`, which leaves out the values.
+- **The worker reads records only.** A connector for a source of documents stops it at startup, with the name of the source. A pack may still declare such a source without a connector, as the Wazuh pack does for its runbooks.
 
 ### Mapping
 
@@ -408,7 +409,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age and the results of checks are built, with the types `DataAge`, `AgeLimits`, `CheckResult` and `SearchOutcome`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -446,6 +447,20 @@ The first row that fits is the result:
 - **A claim has a text and at least one source**: a `Citation`, or the name of a check of this report.
 - **A claim whose only source is a check** needs one with the result "found" or "nothing found" that is not incomplete.
 - **Values are compared in their mapped form.** An address or a time in another spelling fails the check.
+
+```python
+checked = remove_unsupported_claims(explanation, investigation)
+checked.claims, checked.removed
+```
+
+- **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (the `Claim`s of a model) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
+- **An answer of another shape is refused as a whole** (`ValidationError`): an unknown field, more than 50 claims, more than 1,000 characters in a claim, or more than 20 citations or 20 checks in a claim.
+- **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A common number word ("six", "fourth", "first", "threefold") fails the check, unless the evidence holds that word. So does a number after a dash or a minus sign, unless the evidence holds the two together with an ordinary hyphen, as in `-5`.
+- **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
+- **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
+- **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
+- **For a passage of a document, each word of it counts.**
+- **A check that did not run in full lends no values** to a claim that also cites an alert.
 
 ### Saved evidence
 

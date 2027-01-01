@@ -3,17 +3,19 @@
 import asyncio
 import csv
 import json
+from functools import partial
 from pathlib import Path
 
 from knowledge_platform.core import Connector, Document, RawItem, Record, SourceRef
 from knowledge_platform.packs.wazuh import PACK
+from knowledge_platform.packs.wazuh.file_connector import FileConnector
+from knowledge_platform.packs.wazuh.files import read_runbooks
 
 SAMPLES_FOLDER = Path(__file__).parents[1] / "samples" / "wazuh"
 SETTINGS = {
     "alerts_instance": "lab",
     "alerts_folder": str(SAMPLES_FOLDER / "alerts"),
     "files_instance": "samples",
-    "runbooks_folder": str(SAMPLES_FOLDER / "runbooks"),
     "assets_file": str(SAMPLES_FOLDER / "assets.csv"),
 }
 SOURCES = {source.source: source for source in PACK.sources}
@@ -29,9 +31,19 @@ def read_assets() -> list[dict[str, str]]:
         return list(csv.DictReader(file, strict=True))
 
 
-def connect(**changes: str) -> dict[str, Connector]:
-    """Create the connectors of the pack for the samples, by the name of their source."""
-    return {item.source: item for item in PACK.connectors(SETTINGS | changes)}
+def connect(
+    *, runbooks_folder: str | Path = SAMPLES_FOLDER / "runbooks", **changes: str
+) -> dict[str, Connector]:
+    """Create the connectors for the samples, by the name of their source.
+
+    The pack has none for the runbooks, because the worker does not read them.
+    """
+    runbooks = FileConnector(
+        source=RUNBOOKS.source,
+        instance=SETTINGS["files_instance"],
+        read=partial(read_runbooks, Path(runbooks_folder)),
+    )
+    return {item.source: item for item in (*PACK.connectors(SETTINGS | changes), runbooks)}
 
 
 async def read_all(

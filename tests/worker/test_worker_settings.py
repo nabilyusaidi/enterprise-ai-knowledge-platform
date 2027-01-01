@@ -1,3 +1,4 @@
+import logging
 import secrets
 import sys
 from collections.abc import Mapping
@@ -7,8 +8,9 @@ from types import SimpleNamespace
 import pytest
 from attached_errors import text_of_error_and_attached
 
-from knowledge_platform.core import Connector
+from knowledge_platform.core import Connector, Document
 from knowledge_platform.packs.wazuh import PACK
+from knowledge_platform.packs.wazuh.file_connector import FileConnector
 from knowledge_platform.worker.settings import (
     WorkerSettings,
     WorkerSettingsError,
@@ -23,7 +25,6 @@ WAZUH = {
     "PACK_WAZUH__ALERTS_INSTANCE": "lab",
     "PACK_WAZUH__FILES_INSTANCE": "repository",
     "PACK_WAZUH__ALERTS_FOLDER": str(SAMPLES / "alerts"),
-    "PACK_WAZUH__RUNBOOKS_FOLDER": str(SAMPLES / "runbooks"),
     "PACK_WAZUH__ASSETS_FILE": str(SAMPLES / "assets.csv"),
 }
 
@@ -33,7 +34,6 @@ def test_every_source_is_checked_once_a_minute_by_default() -> None:
 
     assert {item.key: item.interval_seconds for item in sources} == {
         ("wazuh", "lab"): 60,
-        ("runbooks", "repository"): 60,
         ("assets", "repository"): 60,
     }
 
@@ -45,9 +45,43 @@ def test_a_source_can_have_its_own_interval() -> None:
 
     assert {item.key[0]: item.interval_seconds for item in sources} == {
         "wazuh": 30,
-        "runbooks": 30,
         "assets": 3600,
     }
+
+
+def test_settings_of_the_runbooks_and_the_embedding_server_are_not_used(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    old = {
+        "PACK_WAZUH__RUNBOOKS_FOLDER": "a folder that is gone",
+        "EMBEDDINGS_URL": "not an address",
+        "WORKER_SOURCE_INTERVALS": "runbooks=600,assets=3600",
+    }
+
+    with caplog.at_level(logging.WARNING):
+        sources = load_sources(WAZUH | old)
+
+    assert [(item.key[0], item.interval_seconds) for item in sources] == [
+        ("wazuh", 60),
+        ("assets", 3600),
+    ]
+    (line,) = caplog.messages
+    assert "WORKER_SOURCE_INTERVALS: the worker does not read runbooks" in line
+
+
+def test_a_pack_that_connects_a_source_of_documents_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (runbooks,) = [source for source in PACK.sources if source.item_type is Document]
+
+    def connect(_settings: Mapping[str, str]) -> tuple[Connector, ...]:
+        return (FileConnector(source=runbooks.source, instance="lab", read=list),)
+
+    pack = PACK.model_copy(update={"name": "papers", "connect": connect})
+    monkeypatch.setitem(sys.modules, "knowledge_platform.packs.papers", SimpleNamespace(PACK=pack))
+
+    with pytest.raises(WorkerSettingsError, match=r"does not read documents.*'runbooks'"):
+        load_sources({"ENABLED_PACKS": "papers"})
 
 
 @pytest.mark.parametrize(
