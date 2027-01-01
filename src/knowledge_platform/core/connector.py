@@ -1,9 +1,11 @@
 """The connector contract: read changes from a source, and optionally act on it."""
 
 import math
-from typing import Protocol, Self, runtime_checkable
+from collections.abc import Mapping
+from hashlib import sha256
+from typing import Annotated, Protocol, Self, runtime_checkable
 
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, model_validator
 
 from knowledge_platform.core.base import ReadOnlyModel
 from knowledge_platform.core.items import RequiredText, SourceRef
@@ -70,15 +72,60 @@ class ActionCommand(ReadOnlyModel):
     arguments: JsonObject = Field(repr=False)
 
 
+def shorten(text: str, max_length: int) -> str:
+    """Return a text that is too long as its start and a note that says so.
+
+    The same text always gives the same result. The hash keeps two long texts with the same start
+    apart.
+    """
+    if len(text) <= max_length:
+        return text
+    digest = sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    note = f" [shortened, sha256 {digest}]"
+    return text[: max_length - len(note)] + note
+
+
+_MAX_REF_LENGTHS = {
+    name: max_length
+    for name, field in SourceRef.model_fields.items()
+    for limit in field.metadata
+    if (max_length := getattr(limit, "max_length", None)) is not None
+}
+
+
+def _shorten_ref(value: object) -> object:
+    if not isinstance(value, Mapping):
+        return value
+    return {
+        name: shorten(part, _MAX_REF_LENGTHS[name])
+        if isinstance(part, str) and name in _MAX_REF_LENGTHS
+        else part
+        for name, part in value.items()
+    }
+
+
+class LeftOut(ReadOnlyModel):
+    """Values that were too large to keep: their size as JSON, and the SHA-256 of that JSON."""
+
+    size_bytes: int = Field(ge=0)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class ActionReceipt(ReadOnlyModel):
     """The item that was created or changed. `already_done` is true for a repeated key.
 
     `previous` holds the old values when the action edited an item, so a person can restore them.
+    When they were too large to save, it is None and `previous_left_out` is set. A person then
+    cannot undo the action with this receipt.
+
+    The action already ran, so an id that is too long is shortened and never refused. Give `ref`
+    as a dict when the source may return one, because `SourceRef(...)` itself refuses it.
     """
 
-    ref: SourceRef
+    ref: Annotated[SourceRef, BeforeValidator(_shorten_ref)]
     already_done: bool
     previous: JsonObject | None = Field(default=None, repr=False)
+    previous_left_out: LeftOut | None = None
 
 
 class Connector(Protocol):

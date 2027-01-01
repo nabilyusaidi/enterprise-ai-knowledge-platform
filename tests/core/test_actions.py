@@ -3,6 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from attached_errors import text_of_error_and_attached
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
 from knowledge_platform.core import (
@@ -16,6 +17,18 @@ from knowledge_platform.core import (
     InputError,
     PassageEvidence,
     SourceRef,
+)
+from knowledge_platform.core.actions import (
+    MAX_ACCESS_LABELS,
+    MAX_ARGUMENTS_BYTES,
+    MAX_CASE_ID_BYTES,
+    MAX_CITATIONS,
+    MAX_COMMENT_LENGTH,
+    MAX_INSTANCE_BYTES,
+    MAX_PERSON_BYTES,
+    MAX_PREVIOUS_BYTES,
+    MAX_REASON_LENGTH,
+    MAX_SOURCE_BYTES,
 )
 
 type Clock = Callable[[], datetime]
@@ -562,3 +575,249 @@ def test_small_change_facts_must_be_true_or_false() -> None:
                 "easy_to_undo": "yes",
             }
         )
+
+
+def _propose(*, source: str = "tickets", **changes: object) -> ActionCase:
+    spec = CREATE_TICKET.model_copy(update={"source": source})
+    return spec.propose(**{**PROPOSAL, **changes}, at=NOW, clock=lambda: NOW)
+
+
+def _subject(size: int) -> dict[str, str]:
+    """Arguments of which the JSON has this many bytes."""
+    return {"subject": "x" * (size - len('{"subject": "", "tags": []}'))}
+
+
+def _evidence(labels: int) -> tuple[PassageEvidence, ...]:
+    return tuple(
+        EVIDENCE.model_copy(update={"access_label": f"label-{number}"}) for number in range(labels)
+    )
+
+
+PROPOSAL_LIMITS: list[tuple[str, int, Callable[[int], dict[str, object]]]] = [
+    ("case_id", MAX_CASE_ID_BYTES, lambda size: {"case_id": "x" * size}),
+    # Two bytes for each of these letters.
+    ("case_id", MAX_CASE_ID_BYTES, lambda size: {"case_id": "é" * (size // 2) + "x" * (size % 2)}),
+    ("source", MAX_SOURCE_BYTES, lambda size: {"source": "é" * (size // 2) + "x" * (size % 2)}),
+    (
+        "instance",
+        MAX_INSTANCE_BYTES,
+        lambda size: {"instance": "é" * (size // 2) + "x" * (size % 2)},
+    ),
+    ("reason", MAX_REASON_LENGTH, lambda size: {"reason": "é" * size}),
+    ("citations", MAX_CITATIONS, lambda size: {"evidence": (EVIDENCE,) * size}),
+    ("access_labels", MAX_ACCESS_LABELS, lambda size: {"evidence": _evidence(size)}),
+    ("arguments", MAX_ARGUMENTS_BYTES, lambda size: {"arguments": _subject(size)}),
+]
+
+
+@pytest.mark.parametrize(("field", "limit", "sized"), PROPOSAL_LIMITS)
+def test_a_proposal_may_reach_each_limit_but_not_pass_it(
+    field: str, limit: int, sized: Callable[[int], dict[str, object]]
+) -> None:
+    case = _propose(**sized(limit))
+
+    assert ActionCase.model_validate_json(case.model_dump_json()) == case
+    with pytest.raises(InputError) as caught:
+        _propose(**sized(limit + 1))
+    assert list(caught.value.problems) == [field]
+    assert f"has more than {limit} " in caught.value.problems[field]
+
+
+def _approve(**changes: str) -> ActionCase:
+    return ticket_case().approve(**{"person": "user-7", **changes}, at=NOW)
+
+
+def _reject(**changes: str) -> ActionCase:
+    return ticket_case().reject(**{"person": "user-7", **changes}, at=NOW)
+
+
+def _correct(**changes: object) -> ActionCase:
+    values = {"person": "user-7", "arguments": {"subject": "New"}, **changes}
+    return ticket_case().correct(CREATE_TICKET, **values, at=NOW)
+
+
+@pytest.mark.parametrize(
+    ("field", "limit", "decide"),
+    [
+        *(
+            (field, limit, lambda size, decide=decide, field=field: decide(**{field: "x" * size}))
+            for decide in (_approve, _reject, _correct)
+            for field, limit in (("person", MAX_PERSON_BYTES), ("comment", MAX_COMMENT_LENGTH))
+        ),
+        ("arguments", MAX_ARGUMENTS_BYTES, lambda size: _correct(arguments=_subject(size))),
+    ],
+)
+def test_a_decision_may_reach_each_limit_but_not_pass_it(
+    field: str, limit: int, decide: Callable[[int], ActionCase]
+) -> None:
+    assert len(decide(limit).log) == 2
+    with pytest.raises(InputError, match=f"^'{field}': has more than {limit} "):
+        decide(limit + 1)
+
+
+def test_the_bytes_of_a_person_are_counted() -> None:
+    with pytest.raises(InputError, match="person"):
+        _approve(person="é" * (MAX_PERSON_BYTES // 2 + 1))
+
+
+HIDDEN = "secret text "
+
+
+@pytest.mark.parametrize(
+    "take_step",
+    [
+        lambda: _propose(case_id=HIDDEN * 1000, instance=HIDDEN * 1000, reason=HIDDEN * 1000),
+        lambda: _propose(source=HIDDEN * 1000),
+        lambda: _propose(arguments={"subject": HIDDEN * 100_000}),
+        lambda: _approve(person=HIDDEN * 1000, comment=HIDDEN * 1000),
+        lambda: _correct(arguments={"subject": HIDDEN * 100_000}),
+    ],
+)
+def test_an_error_about_a_size_never_repeats_the_text(take_step: Callable[[], object]) -> None:
+    with pytest.raises(InputError) as caught:
+        take_step()
+
+    assert HIDDEN.strip() not in text_of_error_and_attached(caught.value)
+
+
+def test_every_part_that_is_too_large_is_named_at_once() -> None:
+    with pytest.raises(InputError) as caught:
+        _propose(case_id="x" * 9000, reason="x" * 9000)
+
+    assert list(caught.value.problems) == ["case_id", "reason"]
+
+
+def _receipt_with(previous: dict[str, object]) -> ActionReceipt:
+    return RECEIPT.model_copy(update={"previous": previous})
+
+
+def _previous(size: int, letter: str = "x") -> dict[str, object]:
+    """Old values of which the JSON has this many bytes."""
+    return {"text": letter * (size - len('{"text": ""}'))}
+
+
+LARGE = _receipt_with(_previous(MAX_PREVIOUS_BYTES + 1))
+LONG_COMMENT = "Timed out. " * 1000
+
+
+def test_old_values_up_to_the_limit_are_kept() -> None:
+    receipt = _receipt_with(_previous(MAX_PREVIOUS_BYTES))
+
+    assert category_case().done(receipt, at=NOW).log[-1].receipt == receipt
+
+
+def test_old_values_that_are_too_large_are_left_out_and_the_receipt_says_so() -> None:
+    ran = category_case().done(LARGE, at=NOW)
+
+    saved = ran.log[-1].receipt
+    assert ran.status is ActionStatus.WAITING_FOR_REVIEW
+    assert saved is not None
+    assert (saved.ref, saved.already_done, saved.previous) == (TICKET, False, None)
+    assert saved.previous_left_out is not None
+    assert saved.previous_left_out.size_bytes == MAX_PREVIOUS_BYTES + 1
+    assert "previous_left_out" in saved.model_dump(mode="json")
+    assert ActionCase.model_validate_json(ran.model_dump_json()) == ran
+
+
+def test_a_receipt_with_nothing_left_out_says_nothing() -> None:
+    saved = category_case().done(RECEIPT, at=NOW).log[-1].receipt
+
+    assert saved is not None
+    assert saved.previous_left_out is None
+
+
+def test_old_values_with_any_character_can_be_measured() -> None:
+    large = _receipt_with({"text": "\ud800\x00" * MAX_PREVIOUS_BYTES})
+
+    receipt = category_case().done(large, at=NOW).log[-1].receipt
+
+    assert receipt is not None
+    assert receipt.previous_left_out is not None
+
+
+@pytest.mark.parametrize("report", ["failed", "done"])
+def test_the_long_comment_of_a_result_is_shortened_and_says_so(report: str) -> None:
+    case = category_case()
+    ran = (
+        case.failed(at=NOW, comment=LONG_COMMENT)
+        if report == "failed"
+        else case.done(RECEIPT, at=NOW, comment=LONG_COMMENT)
+    )
+
+    comment = ran.log[-1].comment
+    assert len(comment) == MAX_COMMENT_LENGTH
+    assert comment.startswith("Timed out. Timed out.")
+    assert "[shortened, sha256 " in comment
+
+
+def test_the_comment_of_a_failure_up_to_the_limit_is_kept() -> None:
+    comment = "x" * MAX_COMMENT_LENGTH
+
+    assert category_case().failed(at=NOW, comment=comment).log[-1].comment == comment
+
+
+@pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
+def test_a_result_made_smaller_is_recognised_when_delivered_again(early: timedelta) -> None:
+    ran = category_case().failed(at=NOW - early, comment=LONG_COMMENT)
+    corrected = _corrected(ran.done(LARGE, at=NOW - early))
+    saved = corrected.log[2].receipt
+    assert saved is not None
+
+    for again in (LARGE, saved):
+        with pytest.raises(ActionStateError, match="already in the log"):
+            corrected.done(again, at=NOW - early)
+    for comment in (LONG_COMMENT, corrected.log[1].comment):
+        with pytest.raises(ActionStateError, match="already in the log"):
+            corrected.failed(at=NOW - early, comment=comment)
+
+
+def test_different_results_stay_different_when_made_smaller() -> None:
+    failed = category_case().failed(at=NOW, comment=LONG_COMMENT)
+    both = failed.failed(at=NOW, comment=LONG_COMMENT + "Refused")
+    corrected = _corrected(both.done(LARGE, at=NOW))
+
+    other = _receipt_with(_previous(MAX_PREVIOUS_BYTES + 1, "y"))
+
+    assert corrected.done(other, at=NOW).status is ActionStatus.FINISHED
+
+
+def _case_from_before_the_limits() -> ActionCase:
+    """A case in which every part is over its limit, as an older version stored it."""
+    stored = _corrected(
+        category_case().failed(at=NOW, comment="x").done(RECEIPT, at=NOW)
+    ).model_dump(mode="json")
+    proposed, failed, done, corrected = stored["log"]
+    large = {"category": "x" * (MAX_ARGUMENTS_BYTES + 1)}
+    changes = {
+        "case_id": "x" * (MAX_CASE_ID_BYTES + 1),
+        "source": "x" * (MAX_SOURCE_BYTES + 1),
+        "instance": "x" * (MAX_INSTANCE_BYTES + 1),
+        "reason": "x" * (MAX_REASON_LENGTH + 1),
+        "citations": stored["citations"] * (MAX_CITATIONS + 1),
+        "access_labels": [f"label-{number}" for number in range(MAX_ACCESS_LABELS + 1)],
+        "log": [
+            {**proposed, "arguments": large},
+            {**failed, "comment": LONG_COMMENT},
+            {**done, "receipt": LARGE.model_dump(mode="json", exclude={"previous_left_out"})},
+            {**corrected, "person": "x" * (MAX_PERSON_BYTES + 1), "comment": LONG_COMMENT},
+        ],
+    }
+    return ActionCase.model_validate_json(json.dumps({**stored, **changes}))
+
+
+def test_a_stored_case_over_every_limit_loads_and_takes_a_new_step() -> None:
+    case = _case_from_before_the_limits()
+    receipt = case.log[2].receipt
+
+    assert receipt is not None
+    assert receipt.previous == LARGE.previous
+    assert case.done(RECEIPT, at=NOW + LIMIT).status is ActionStatus.FINISHED
+
+
+def test_a_full_result_from_before_the_limits_is_recognised() -> None:
+    case = _case_from_before_the_limits()
+
+    with pytest.raises(ActionStateError, match="already in the log"):
+        case.done(LARGE, at=NOW)
+    with pytest.raises(ActionStateError, match="already in the log"):
+        case.failed(at=NOW, comment=LONG_COMMENT)

@@ -1,11 +1,13 @@
 """The action contract: the platform proposes, a person decides, and every step is logged."""
 
+import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from itertools import pairwise
 from types import MappingProxyType
-from typing import Annotated, Self
+from typing import Annotated, NamedTuple, Self
 from unicodedata import category
 
 from pydantic import (
@@ -19,12 +21,29 @@ from pydantic import (
 )
 
 from knowledge_platform.core.base import ReadOnlyModel
-from knowledge_platform.core.connector import ActionCommand, ActionReceipt
+from knowledge_platform.core.connector import ActionCommand, ActionReceipt, LeftOut, shorten
 from knowledge_platform.core.fields import FieldName
 from knowledge_platform.core.items import Integer, Number, RequiredText, Text, UtcDatetime
-from knowledge_platform.core.json_data import JsonObject, freeze
+from knowledge_platform.core.json_data import JsonObject, freeze, thaw
 from knowledge_platform.core.retrieval import AccessLabels, Citation, Evidence
 from knowledge_platform.core.tools import UNKNOWN, InputError, check_input
+
+# The limits of a saved action, also listed in docs/interfaces.md. They apply to a new proposal and
+# a new step only, so a stored case that is larger still loads.
+# The case id is part of database indexes, which refuse an entry of about 2,700 bytes.
+MAX_CASE_ID_BYTES = 200
+# As many bytes as a SourceRef takes characters, so the names always fit in the receipt.
+MAX_SOURCE_BYTES = 63
+MAX_INSTANCE_BYTES = 63
+MAX_PERSON_BYTES = 300
+MAX_REASON_LENGTH = 4_000
+MAX_COMMENT_LENGTH = 4_000
+MAX_CITATIONS = 200
+MAX_ACCESS_LABELS = 50
+# Of the JSON as it is stored, where a letter outside ASCII takes 6 or 12 bytes.
+MAX_ARGUMENTS_BYTES = 100_000
+# Higher than for the arguments, because without the old values nobody can undo the action.
+MAX_PREVIOUS_BYTES = 500_000
 
 
 def _reject_hidden(value: str) -> str:
@@ -142,6 +161,9 @@ class ActionCase(ReadOnlyModel):
 
     Every new step is compared with `clock`, the platform's own, and refused when it is more than
     5 minutes ahead. Loading a stored case never looks at the clock.
+
+    A decision that is too large raises InputError. A result is never refused for its size, because
+    the action already ran: what is too large is shortened or left out, and the step says so.
     """
 
     case_id: RequiredText
@@ -255,6 +277,10 @@ class ActionCase(ReadOnlyModel):
             receipt=receipt,
             comment=comment,
         )
+        if event in _RESULTS:
+            entry = _made_smaller(entry)
+        else:
+            _refuse_too_large(_step_sizes(entry))
         _refuse_future(entry, clock)
         if event in _RESULTS and any(_is_same_result(entry, logged) for logged in self.log):
             raise ActionStateError("this result is already in the log")
@@ -312,14 +338,14 @@ class ActionSpec(ReadOnlyModel):
     ) -> ActionCase:
         """Start a case. `case_id` must be unique, and `instance` is the one to change.
 
-        The platform supplies both. They never come from the model. Raises ActionStateError when
-        `at` is more than 5 minutes ahead of `clock`.
+        The platform supplies both. They never come from the model. Raises InputError when a
+        part is too large, and ActionStateError when `at` is more than 5 minutes ahead of `clock`.
         """
         proposed = ActionLogEntry(
             event=ActionEvent.PROPOSED, at=at, arguments=self.check(arguments)
         )
         _refuse_future(proposed, clock)
-        return ActionCase(
+        case = ActionCase(
             case_id=case_id,
             source=self.source,
             instance=instance,
@@ -330,6 +356,66 @@ class ActionSpec(ReadOnlyModel):
             access_labels=frozenset(item.access_label for item in evidence),
             log=(proposed,),
         )
+        _refuse_too_large(_case_sizes(case) | _step_sizes(proposed))
+        return case
+
+
+class _Size(NamedTuple):
+    found: int
+    limit: int
+    unit: str
+
+
+def _case_sizes(case: ActionCase) -> dict[str, _Size]:
+    return {
+        "case_id": _Size(len(case.case_id.encode()), MAX_CASE_ID_BYTES, "bytes"),
+        "source": _Size(len(case.source.encode()), MAX_SOURCE_BYTES, "bytes"),
+        "instance": _Size(len(case.instance.encode()), MAX_INSTANCE_BYTES, "bytes"),
+        "reason": _Size(len(case.reason), MAX_REASON_LENGTH, "characters"),
+        "citations": _Size(len(case.citations), MAX_CITATIONS, "items"),
+        "access_labels": _Size(len(case.access_labels), MAX_ACCESS_LABELS, "items"),
+    }
+
+
+def _step_sizes(entry: ActionLogEntry) -> dict[str, _Size]:
+    arguments = "" if entry.arguments is None else _stored_json(entry.arguments)
+    return {
+        "person": _Size(len((entry.person or "").encode()), MAX_PERSON_BYTES, "bytes"),
+        "comment": _Size(len(entry.comment), MAX_COMMENT_LENGTH, "characters"),
+        "arguments": _Size(len(arguments), MAX_ARGUMENTS_BYTES, "bytes"),
+    }
+
+
+def _refuse_too_large(sizes: Mapping[str, _Size]) -> None:
+    problems = {
+        name: f"has more than {size.limit} {size.unit}"
+        for name, size in sizes.items()
+        if size.found > size.limit
+    }
+    if problems:
+        raise InputError(problems)
+
+
+def _stored_json(value: Mapping[str, object]) -> str:
+    """The JSON in the size the database stores it. It is ASCII, so its length is in bytes."""
+    return json.dumps(thaw(value), sort_keys=True)
+
+
+def _made_smaller(result: ActionLogEntry) -> ActionLogEntry:
+    """Return the result with every part within its limit. A second time changes nothing."""
+    receipt = result.receipt and _without_large_previous(result.receipt)
+    comment = shorten(result.comment, MAX_COMMENT_LENGTH)
+    return result.model_copy(update={"receipt": receipt, "comment": comment})
+
+
+def _without_large_previous(receipt: ActionReceipt) -> ActionReceipt:
+    if receipt.previous is None:
+        return receipt
+    stored = _stored_json(receipt.previous)
+    if len(stored) <= MAX_PREVIOUS_BYTES:
+        return receipt
+    left_out = LeftOut(size_bytes=len(stored), sha256=sha256(stored.encode()).hexdigest())
+    return receipt.model_copy(update={"previous": None, "previous_left_out": left_out})
 
 
 def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:
@@ -339,12 +425,13 @@ def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:
 
 def _is_same_result(new: ActionLogEntry, logged: ActionLogEntry) -> bool:
     """Whether `new` was delivered before. It could close a case that was corrected since."""
-    return (
-        new.event is logged.event
-        and new.at == (logged.reported_at or logged.at)
-        and new.receipt == logged.receipt
-        # The receipt tells two done steps apart. A failed step has only its comment.
-        and (new.event is ActionEvent.DONE or new.comment == logged.comment)
+    if new.event is not logged.event or new.at != (logged.reported_at or logged.at):
+        return False
+    # `new` was made smaller. A result logged before there were limits was not.
+    logged = _made_smaller(logged)
+    # The receipt tells two done steps apart. A failed step has only its comment.
+    return new.receipt == logged.receipt and (
+        new.event is ActionEvent.DONE or new.comment == logged.comment
     )
 
 

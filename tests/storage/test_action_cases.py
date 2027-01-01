@@ -21,6 +21,11 @@ from knowledge_platform.core import (
     PassageEvidence,
     SourceRef,
 )
+from knowledge_platform.core.actions import (
+    MAX_CASE_ID_BYTES,
+    MAX_COMMENT_LENGTH,
+    MAX_PREVIOUS_BYTES,
+)
 from knowledge_platform.storage import (
     ActionCaseExistsError,
     DatabaseSettings,
@@ -793,3 +798,124 @@ async def test_the_queue_reads_only_waiting_cases(
     assert scans(top) == [("ix_action_cases_waiting", 10)]
     # The index is in the order of the queue, so nothing has to be sorted.
     assert "'Sort'" not in str(top)
+
+
+# Over the limits.
+LARGE = RECEIPT.model_copy(update={"previous": {"text": "old" * MAX_PREVIOUS_BYTES}})
+LONG_ID = ActionReceipt.model_validate(
+    {
+        "ref": {"source": "tickets", "instance": "lab", "source_id": "7" * 9000},
+        "already_done": False,
+    }
+)
+LONG_COMMENT = "Timed out. " * 1000
+
+
+async def test_the_longest_case_id_can_be_stored(app_engine: AsyncEngine) -> None:
+    # Letters of four bytes in no order, because an index compresses repeated text.
+    case_id = "".join(
+        chr(0x20000 + number * 7919 % 40000) for number in range(MAX_CASE_ID_BYTES // 4)
+    )
+    case = new_case(case_id)
+    await store(app_engine, case)
+
+    assert await load(app_engine, case_id) == case
+
+
+@pytest.mark.parametrize("receipt", [LARGE, LONG_ID])
+async def test_a_receipt_made_smaller_is_saved_once_and_recognised(
+    app_engine: AsyncEngine, receipt: ActionReceipt
+) -> None:
+    proposed = new_case(spec=SET_SUBJECT)
+    await store(app_engine, proposed)
+
+    for _ in range(2):
+        # Worked out again each time, as by a worker that did not hear the first save succeed.
+        ran = proposed.done(receipt, at=NOW)
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, ran)
+    corrected = ran.correct(SET_SUBJECT, person="maria", at=LATER, arguments={"subject": "New"})
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, corrected)
+    found = await load(app_engine)
+
+    assert found == corrected
+    assert found is not None
+    with pytest.raises(ActionStateError, match="already in the log"):
+        found.done(receipt, at=NOW)
+
+
+async def test_the_saved_receipt_shows_that_the_old_values_were_left_out(
+    app_engine: AsyncEngine,
+) -> None:
+    await store(app_engine, new_case(spec=SET_SUBJECT).done(LARGE, at=NOW))
+
+    async with app_engine.connect() as connection:
+        saved = await connection.scalar(text("SELECT receipt FROM action_log WHERE step = 2"))
+
+    assert saved["ref"] == {"source": "tickets", "instance": "lab", "source_id": "42"}
+    assert saved["previous"] is None
+    assert saved["previous_left_out"]["size_bytes"] > MAX_PREVIOUS_BYTES
+
+
+async def test_a_shortened_failure_is_saved_once_and_recognised(app_engine: AsyncEngine) -> None:
+    proposed = new_case(spec=SET_SUBJECT)
+    await store(app_engine, proposed)
+
+    for _ in range(2):
+        failed = proposed.failed(at=NOW, comment=LONG_COMMENT)
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, failed)
+    corrected = failed.done(RECEIPT, at=NOW).correct(
+        SET_SUBJECT, person="maria", at=LATER, arguments={"subject": "New"}
+    )
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, corrected)
+    found = await load(app_engine)
+
+    assert found == corrected
+    assert found is not None
+    assert len(found.log[1].comment) == MAX_COMMENT_LENGTH
+    with pytest.raises(ActionStateError, match="already in the log"):
+        found.failed(at=NOW, comment=LONG_COMMENT)
+
+
+async def test_a_stored_case_over_the_limits_is_not_damaged(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    case_id = "x" * (MAX_CASE_ID_BYTES + 1)
+    small = new_case(spec=SET_SUBJECT).done(RECEIPT, at=NOW).model_dump()
+    proposed, done = small["log"]
+    # Built without propose and done, as the rows from before the limits were.
+    case = ActionCase.model_validate(
+        small
+        | {
+            "case_id": case_id,
+            "source": "x" * 100,
+            "instance": "x" * 100,
+            "reason": "x" * 10_000,
+            "citations": small["citations"] * 300,
+            "log": (
+                proposed | {"arguments": {"subject": "x" * 1_000_000}},
+                done | {"receipt": LARGE, "comment": LONG_COMMENT},
+            ),
+        }
+    )
+    await store(app_engine, case)
+    async with owner_engine.begin() as connection:
+        # A receipt from before this change does not have the new field.
+        await connection.execute(
+            text("UPDATE action_log SET receipt = (receipt::jsonb - 'previous_left_out')::json")
+        )
+
+    found = await load(app_engine, case_id)
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=10)
+
+    assert found == case
+    assert queue.cases == (case,)
+    assert queue.damaged == ()
+    approved = case.approve(person="maria", at=LATER)
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, approved)
+    assert await load(app_engine, case_id) == approved
