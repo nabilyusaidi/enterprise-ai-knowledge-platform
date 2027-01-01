@@ -43,19 +43,48 @@ _QUOTED = re.compile(
 )
 # A straight single quote can also be an apostrophe, so it is a quote only before a word.
 _LEFTOVER_QUOTE = re.compile(r"(?<!\w)'")
-_DASHES = re.compile("[–—…]")
+# Directly before a number these could be a minus sign, or dots for digits that were left out.
+_DASH_BEFORE_NUMBER = r"""[–—…](?=[\s(\[{"'`“”‘]*\.?\d)"""
+# The evidence can hold a mark by itself, such as the dash of a list. It is then a known word, so
+# any mark before a number is refused here, except the punctuation of a sentence.
+_LONE_MARK_BEFORE_NUMBER = r"""[^\w\s.,;:!?()\[\]{}"'`“”‘’](?=[\s(\[{"'`“”‘]+\.?\d)"""
+_DASHED_NUMBER = re.compile(f"{_DASH_BEFORE_NUMBER}|{_LONE_MARK_BEFORE_NUMBER}")
+_DASHES = re.compile(f"(?!{_DASH_BEFORE_NUMBER})[–—…]")
+# A name at the start of a sentence, or written as a name: "Tomas's" for the account tomas.
+_CAPITAL_POSSESSIVE = re.compile(r"(?<!\S)([A-Z][A-Za-z]*)(?=['’]s(?!\w))")
 # Nothing that could belong to a value is cut off, such as a minus sign or a percent sign.
 _OPENING, _CLOSING = "([{", ".,;:!?)]}\"'`”’"
+# Control and format characters, and the line and paragraph separators of Unicode.
+_REFUSED_CHARACTERS = frozenset({"Cc", "Cf", "Zl", "Zp"})
 _OPENING_QUOTES = "\"'`“‘"
 # English letters, with single hyphens or apostrophes between them. Anything else is a value, so a
 # number in another script or a letter that only looks like an English one is checked too.
 _PLAIN_WORD = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
 # A count must be written in digits, because that is how the evidence holds it.
-_NUMBER_WORDS = _word_set(
+_CARDINALS = _word_set(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
     " sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety"
-    " hundred hundreds thousand thousands million millions billion billions dozen dozens"
-    " half couple pair single double triple once twice thrice"
+    " hundred thousand million billion trillion dozen"
+)
+_ORDINALS = _word_set(
+    "third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth"
+    " fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth"
+    " sixtieth seventieth eightieth ninetieth hundredth thousandth millionth billionth trillionth"
+    " zeroth"
+)
+_NUMBER_WORDS = (
+    _CARDINALS
+    | _ORDINALS
+    | {f"{word}{ending}" for word in _CARDINALS for ending in ("fold", "s")}
+    # Without "seconds", which is a unit of time.
+    | {f"{word}s" for word in _ORDINALS}
+    | _word_set(
+        "first firstly second secondly thirdly nil nought zeroes sixes twenties thirties forties"
+        " fifties sixties seventies eighties nineties half halves quarter quarters couple"
+        " couples pair pairs trio single"
+        " double doubled doubly treble triple tripled triply quadruple quadrupled"
+        " quintuple once twice thrice"
+    )
 )
 # Attackers try names like these. Without this list, one such alert would remove most claims.
 _ORDINARY_WORDS = _word_set(
@@ -138,6 +167,9 @@ class _Support:
             for value in _texts(record.fields.values())
             if len(value.split()) == 1
         }
+        self._names = frozenset(
+            value.strip() for record in records for value in _texts(record.fields.values())
+        )
         self._suspect_words = _NUMBER_WORDS | (names - _ORDINARY_WORDS)
 
     def holds(self, claim: Claim) -> bool:
@@ -158,8 +190,11 @@ class _Support:
         return self._has_only(claim.text, values)
 
     def _has_only(self, text: str, values: frozenset[str]) -> bool:
-        # A hidden character would make a name look right and compare as another one.
-        if any(category(item) in {"Cc", "Cf"} and item not in "\n\r\t" for item in text):
+        # A line break could start a line that looks like the verdict of the report. A hidden
+        # character would make a name look right and compare as another one.
+        if any(category(item) in _REFUSED_CHARACTERS for item in text):
+            return False
+        if _DASHED_NUMBER.search(text):
             return False
         quoted = ("".join(match.groups(default="")) for match in _QUOTED.finditer(text))
         # A full stop or comma of the sentence can stand inside the quotes.
@@ -168,7 +203,19 @@ class _Support:
         rest = _QUOTED.sub(" ", text)
         if _LEFTOVER_QUOTE.search(rest):
             return False
+        rest = _CAPITAL_POSSESSIVE.sub(lambda found: self._as_stored(found[1], values), rest)
         return all(self._is_known(word, values) for word in _words(rest))
+
+    def _as_stored(self, name: str, values: frozenset[str]) -> str:
+        """The name without its capital, when only that form is a name in this investigation."""
+        stored = name[0].lower() + name[1:]
+        is_certain = (
+            stored in values
+            and stored in self._names
+            and name not in self._names
+            and stored not in _NUMBER_WORDS
+        )
+        return stored if is_certain else name
 
     def _is_known(self, word: str, values: frozenset[str]) -> bool:
         if word in values:
