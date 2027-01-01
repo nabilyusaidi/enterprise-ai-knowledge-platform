@@ -249,7 +249,9 @@ def _checklist(record: Record) -> Iterator[RecordQuery]:
     after = {"occurred_from": time, "occurred_before": time + timedelta(minutes=60)}
     before = {"occurred_from": time - timedelta(minutes=60), "occurred_before": time}
     machine = ("machine", "equals", fields["machine"])
-    yield make_query(("rule_id", "equals", fields["rule_id"]), machine, **month)
+    if fields.get("activity") == "administrator_command" and "acting_account" in fields:
+        person = ("acting_account", "equals", fields["acting_account"])
+        yield make_query(("activity", "equals", "administrator_command"), person, **month)
     yield make_query(machine, **before)
     yield make_query(machine, oldest_first=True, **after)
     changes = ["account_created", "file_changed", "file_added", "service_added"]
@@ -268,7 +270,9 @@ def _checklist(record: Record) -> Iterator[RecordQuery]:
 
 
 async def test_the_searches_of_the_checklist(live: dict[str, AlertSearch]) -> None:
-    queries = [query for record in RECORDS[::10] for query in _checklist(record)]
+    # Every tenth alert can miss all commands, and they have a search of their own.
+    commands = [item for item in RECORDS if item.fields.get("activity") == "administrator_command"]
+    queries = [query for record in (*RECORDS[::10], *commands) for query in _checklist(record)]
 
     assert await compare(live, queries) > len(queries) / 2
 
