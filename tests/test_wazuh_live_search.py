@@ -270,7 +270,9 @@ def _checklist(record: Record) -> Iterator[RecordQuery]:
 
 
 async def test_the_searches_of_the_checklist(live: dict[str, AlertSearch]) -> None:
-    queries = [query for record in RECORDS[::10] for query in _checklist(record)]
+    # Every tenth alert can miss all commands, and they have a search of their own.
+    commands = [item for item in RECORDS if item.fields.get("activity") == "administrator_command"]
+    queries = [query for record in (*RECORDS[::10], *commands) for query in _checklist(record)]
 
     assert await compare(live, queries) > len(queries) / 2
 
