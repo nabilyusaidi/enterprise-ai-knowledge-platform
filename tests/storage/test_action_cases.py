@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import tracemalloc
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -901,6 +902,29 @@ async def test_a_reported_time_that_python_cannot_read_damages_only_its_own_case
         await _assert_only_this_case_is_damaged(engine, damaged, good, caplog)
     finally:
         await engine.dispose()
+
+
+async def test_a_false_number_of_steps_uses_no_memory_and_damages_only_its_own_case(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    damaged, good = reviewable_case(), reviewable_case("good")
+    await store(app_engine, damaged, good)
+    # Large enough to measure. The column takes up to 2147483647, which could stop the machine if
+    # the number of steps ever decided the use of memory again.
+    await damage_case(
+        owner_engine,
+        "UPDATE action_cases SET steps = CAST(:value AS integer) WHERE case_id = :case_id",
+        "2000000",
+    )
+
+    tracemalloc.start()
+    try:
+        await _assert_only_this_case_is_damaged(app_engine, damaged, good, caplog)
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak_bytes < 10_000_000
 
 
 def test_json_nested_deeper_than_python_can_read_is_an_ordinary_refusal() -> None:

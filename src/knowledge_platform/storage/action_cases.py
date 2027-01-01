@@ -239,7 +239,7 @@ def _waiting(
     else:
         time = cast(literal(after["changed_at"], Text), DateTime(timezone=True))
         # A damaged case can have no time. PostgreSQL sorts those last, and a comparison with them
-        # is never true. In one condition with OR, each page would read all earlier ones again.
+        # is never true, so they need their own branch.
         page = union_all(
             waiting.where(tuple_(changed_at, case_id) > tuple_(time, after["case_id"])),
             waiting.where(changed_at.is_(None)),
@@ -360,7 +360,10 @@ def _to_case(rows: Sequence[RowMapping]) -> ActionCase:
     """Build the case and check it. Raises StoredActionCaseError when it is not possible."""
     row = rows[0]
     problem = StoredActionCaseError(f"the stored action case {row['case_id']!r} is not possible")
-    if [step[f"{_STEP}step"] for step in rows] != list(range(1, row["steps"] + 1)):
+    # The number first: a false one can be in the billions, too many to list.
+    if row["steps"] != len(rows) or any(
+        step[f"{_STEP}step"] != number for number, step in enumerate(rows, start=1)
+    ):
         raise problem
     if not all(step[_TIMES_ARE_READABLE] for step in rows):
         raise problem
