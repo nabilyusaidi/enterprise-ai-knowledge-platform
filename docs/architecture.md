@@ -406,7 +406,9 @@ An approved or automatic action that calls an outside system (for example creati
 
 ### Sessions
 
-The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process. The store is built (`api/sessions.py`), but no route uses it yet (#135).
+The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process. The store is built (`api/sessions.py`), but nobody can sign in yet (#135).
+
+Every request needs a session, except those on a short list that holds only the health check. The check is around the whole app, so a new route is closed by itself. A second check refuses a change that another website sends. [interfaces.md](interfaces.md#what-every-request-must-pass) has the rules for both, and the settings of the cookie.
 
 ## Code layout and import rules
 
@@ -475,4 +477,4 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
-| How a person signs in: the route, the cookie and the limits on attempts. Where the login is kept is decided in [0010](decisions/0010-sessions-in-memory.md) | #135 |
+| How a person signs in: the route and the limits on attempts. Where the login is kept is decided in [0010](decisions/0010-sessions-in-memory.md) | #135 |
