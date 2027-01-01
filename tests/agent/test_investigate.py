@@ -483,13 +483,17 @@ def test_a_failed_search_says_why_without_any_content(
     assert "secret-value" not in caplog.text + str(result)
 
 
-def test_a_check_that_asks_for_the_removed_document_search_fails() -> None:
+def test_a_check_that_asks_for_the_removed_document_search_is_refused() -> None:
     """The plan of a check can still hold such a search, but nothing can run it."""
     documents = DocumentQuery(access_labels=LABELS, text="brute force", limit=5)
+    sensors = Sensors()
 
-    result = run(check(documents), retriever=FakeRetriever(FIELDS, [reading()]))
+    result = run(check(documents), check(query(), name="other"), retriever=sensors)
 
-    assert result.results[0].status is CheckStatus.FAILED
+    refused, other = result.results
+    assert (refused.status, other.status) == (CheckStatus.FAILED, CheckStatus.FOUND)
+    assert refused.searches[0].problem == "The search was refused"
+    assert documents not in sensors.asked
     assert result.verdict == "ask"
 
 
