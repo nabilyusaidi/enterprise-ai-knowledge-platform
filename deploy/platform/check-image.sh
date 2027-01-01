@@ -4,6 +4,7 @@
 set -euo pipefail
 
 START_LIMIT_SECONDS=60
+DELIBERATE_MISTAKE=1
 DOCKER_LIMIT_SECONDS=60
 RESTRICTIONS=(--read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 128)
 
