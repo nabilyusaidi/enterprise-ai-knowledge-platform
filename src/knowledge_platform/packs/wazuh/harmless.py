@@ -9,6 +9,7 @@ from datetime import timedelta
 from knowledge_platform.core import Record
 from knowledge_platform.packs.wazuh import alert_text
 from knowledge_platform.packs.wazuh.checks import (
+    AGENT_STOPPED_RULES,
     COMMAND,
     FAILURE_ACTIVITIES,
     FILE_ACTIVITIES,
@@ -316,6 +317,21 @@ def unknown_serious_alert(scene: Scene, record: Record) -> Met | None:
         f"Nearby: {scene.unknown_serious} or more alerts of level {SERIOUS_LEVEL} or higher, of"
         " rules that this checklist does not know",
         (record,),
+    )
+
+
+def stopped_agent(scene: Scene, record: Record) -> Met | None:
+    """What happened while the agent was silent raised no alert."""
+    stops = [
+        item for item in _nearby(scene, record) if item.fields["rule_id"] in AGENT_STOPPED_RULES
+    ]
+    if not stops:
+        return None
+    fields = stops[0].fields
+    return Met(
+        f"Nearby, the Wazuh agent stopped or lost its connection: alert {stops[0].ref.source_id}"
+        f" of rule {fields['rule_id']} on {fields['machine']}",
+        (*stops,),
     )
 
 
