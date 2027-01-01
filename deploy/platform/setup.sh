@@ -20,6 +20,7 @@ new_password() {
 
 [[ ! -e .env ]] || fail ".env already exists, so the setup is already done."
 port="${DATABASE_PORT:-5442}"
+# shellcheck disable=SC2015 # fail must run when either check is not true
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) ||
   fail "DATABASE_PORT must be a whole number from 1 to 65535."
 volumes=$(docker volume ls --quiet) || fail "Docker is not running."

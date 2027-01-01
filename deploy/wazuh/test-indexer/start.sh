@@ -91,6 +91,7 @@ make_certificates() {
 
 prepare_docker() {
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    # shellcheck disable=SC2033 # timeout runs the real docker, not the function
     timeout --kill-after=5 "$PULL_LIMIT_SECONDS" docker pull --quiet "$IMAGE" >/dev/null || return 1
   fi
   docker network create "$name" >/dev/null
