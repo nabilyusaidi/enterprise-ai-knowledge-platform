@@ -161,7 +161,7 @@ The Wazuh checklist, in its usual order:
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
 | 7 | Seen before | Have we investigated something like this, and what was the verdict? | Approved reports | No |
-| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning | Only the lookup |
+| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning. Shown as the conclusion, after the checks and the verdict | Yes, in the result. No page shows it yet |
 
 Ten more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last five look for reasons against "noise":
 
@@ -199,7 +199,7 @@ Ten more checks run after check 6. Some alerts do not name who acted, the first 
 
 The result is a suggested verdict with the alerts that prove it, or what was missing: see [How the verdict is suggested](#how-the-verdict-is-suggested). Follow-up searches by the AI agent are proposed. The checklist itself always runs in full.
 
-Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which nothing loads yet, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
+Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which are read when the checklist is built with their folder, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
 

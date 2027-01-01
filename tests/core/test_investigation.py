@@ -1,16 +1,20 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from attached_errors import text_of_error_and_attached
 from pydantic import ValidationError
 
 from knowledge_platform.core import (
     AgeLimits,
     CaseFile,
     Check,
+    CheckError,
     Checklist,
     CheckPlan,
     CheckResult,
     CheckStatus,
+    Conclusion,
+    Guide,
     Proof,
     Record,
     RecordEvidence,
@@ -122,3 +126,35 @@ def test_a_proof_needs_a_citation() -> None:
 def test_the_limit_for_old_data_has_bounds(too_old: timedelta) -> None:
     with pytest.raises(ValidationError, match="too_old"):
         AgeLimits(too_old=too_old)
+
+
+GUIDE = Guide(name="Too warm", steps="Open a window.", file_name="warm.md")
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({}, "either a text or a problem"),
+        ({"text": "One guide", "problem": "Not known"}, "either a text or a problem"),
+        ({"problem": "Not known", "guides": (GUIDE,)}, "cannot have guides"),
+    ],
+    ids=["nothing", "both", "guides with a problem"],
+)
+def test_a_conclusion_is_known_or_has_a_problem(values: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        Conclusion.model_validate(values)
+
+
+def test_a_checklist_without_a_conclusion_has_none() -> None:
+    assert make_checklist(rules()).conclusion_for(reading("1")) is None
+
+
+def test_the_error_of_a_conclusion_keeps_no_text_from_the_record() -> None:
+    def crash(record: Record) -> Conclusion:
+        raise KeyError("secret-value")
+
+    checklist = make_checklist(rules()).model_copy(update={"conclude": crash})
+
+    with pytest.raises(CheckError, match="the conclusion failed: KeyError at") as caught:
+        checklist.conclusion_for(reading("1"))
+    assert "secret-value" not in text_of_error_and_attached(caught.value)

@@ -30,13 +30,13 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 
 - A worker reads the saved Wazuh alerts and the asset list, and stores them in the database.
 - Code can search the stored alerts by exact filters, or ask Wazuh directly with the login of the person who asks.
-- Code can run a checklist on one alert and suggest a verdict by fixed rules: real, noise, or needs a person. No language model is used.
+- Code can run a checklist on one alert and suggest a verdict by fixed rules: real, noise, or needs a person. No language model is used. The result ends with the runbooks for the rule of the alert, when their folder is given.
 
 **Not built yet**
 
 - A screen, a sign-in and API routes. By default the API answers only `/health`, so the searches and the checklist run from code and tests only.
 - Written reports, and a language model that explains the result.
-- Runbooks in the checklist. It does not use them, or earlier investigations, yet.
+- Earlier investigations in the checklist. It does not use them yet.
 
 Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The same record plans to remove the stored copy of the alerts and the embeddings. The worker no longer makes embeddings, but the code for both is still there.
 
