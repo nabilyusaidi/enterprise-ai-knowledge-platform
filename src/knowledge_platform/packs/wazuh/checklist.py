@@ -104,6 +104,12 @@ _BLOCKS = (
         (SERIOUS_ALERTS,),
     ),
     (
+        "stopped_agent",
+        "The Wazuh agent of the machine stopped or lost its connection within an hour",
+        harmless.stopped_agent,
+        ("agent_stopped",),
+    ),
+    (
         "unexplained_activity",
         "A command, account, file or removal nearby that no pattern explains",
         harmless.unexplained_activity,
