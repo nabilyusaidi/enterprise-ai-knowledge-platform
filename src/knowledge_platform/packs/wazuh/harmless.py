@@ -13,14 +13,17 @@ from knowledge_platform.packs.wazuh.checks import (
     COMMAND,
     FAILURE_ACTIVITIES,
     FILE_ACTIVITIES,
+    FIRST_SU_RULE,
     NEAR,
     NEW_ACCOUNT,
     NEW_SERVICE,
     ON_SOURCE,
     REAL_ACCOUNT_RULES,
     SERIOUS_LEVEL,
+    SESSION_OPENED_RULE,
     SIGN_IN,
     SOFTWARE,
+    TAKEOVER_SIGNS,
     UNKNOWN_NAME_RULES,
     is_near,
     person_of,
@@ -333,6 +336,28 @@ def stopped_agent(scene: Scene, record: Record) -> Met | None:
         f" of rule {fields['rule_id']} on {fields['machine']}",
         (*stops,),
     )
+
+
+def sign_of_takeover(scene: Scene, record: Record) -> Met | None:
+    for item in _nearby(scene, record):
+        if what := _takeover_sign(item):
+            fields = item.fields
+            return Met(
+                f"Nearby, {what}: alert {item.ref.source_id} of rule {fields['rule_id']}"
+                f" on {fields['machine']}",
+                (item,),
+            )
+    return None
+
+
+def _takeover_sign(item: Record) -> str | None:
+    rule = item.fields["rule_id"]
+    if rule in {FIRST_SU_RULE, SESSION_OPENED_RULE}:
+        is_root = alert_text.may_be_su_to_root(item.fields.get("log", ""))
+        return (
+            "someone became root with su, or a line about it cannot be read" if is_root else None
+        )
+    return TAKEOVER_SIGNS.get(rule)
 
 
 def harmful_on_source(scene: Scene, record: Record) -> Met | None:

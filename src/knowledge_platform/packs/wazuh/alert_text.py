@@ -115,6 +115,25 @@ _SUDO_RIGHT = re.compile(
 _UNKNOWN_NAME_LINE = re.compile(
     r"\bsshd(?:-session)?\[([0-9]+)\]: (?:Invalid user|(Failed password for invalid user)) "
 )
+# How every line of the system log starts: the time in one of two forms, then the machine.
+_LOG_START = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+|[A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}) \S+ "
+_OPENED = "session opened for user "
+# What follows `by` is free text, because a name can hold almost anything.
+_OPENED_FOR = rf"{_OPENED}(?P<name>[^\s()]+)(?:\(uid=(?P<user_id>[0-9]{{1,10}})\))?(?: by .*)?"
+_SESSION = re.compile(
+    rf"{_LOG_START}\S+: pam_unix\((?P<service>[A-Za-z0-9_.-]+):session\): {_OPENED_FOR}"
+)
+# Older forms, which Wazuh still reads. In the last one the two names have `:` or `-` in between.
+_OLD_SU = tuple(
+    re.compile(rf"{_LOG_START}su(?:\[[0-9]+\])?: {form}")
+    for form in (
+        _OPENED_FOR,
+        r"\S+ to (?P<name>\S+) on \S+",
+        r"\+ \S+ \S+[:-](?P<name>[^\s:-]+)",
+    )
+)
+_SU_SERVICES = frozenset({"su", "su-l"})
+_ROOT = "root"
 _GROUPS = "/etc/group"
 _GROUP_PARTS, _USER_PARTS = 4, 7
 
@@ -165,6 +184,26 @@ def makes_full_administrator(log: str) -> bool:
     if user is None:
         return _ZERO_ID.search(log) is not None
     return user.user_id == 0 or user.group_id == 0
+
+
+def may_be_su_to_root(log: str) -> bool:
+    """Whether `su` opened a session for root. Also true for a line that cannot be read without
+    doubt. Sign-ins and `sudo` are read, so they are not in doubt."""
+    line = log.strip()
+    if line.count(_OPENED) > 1:
+        # A program chooses the name its line starts with, so one of these can be made up.
+        return True
+    session = _SESSION.fullmatch(line)
+    if session is not None:
+        return session["service"] in _SU_SERVICES and _is_root(session)
+    found = next((found for form in _OLD_SU if (found := form.fullmatch(line))), None)
+    return found is None or _is_root(found)
+
+
+def _is_root(target: re.Match[str]) -> bool:
+    values = target.groupdict()
+    user_id = values.get("user_id")
+    return values["name"] == _ROOT or (user_id is not None and int(user_id) == 0)
 
 
 def only_reads(command: str) -> bool:
