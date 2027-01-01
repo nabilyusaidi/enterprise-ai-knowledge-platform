@@ -1,4 +1,4 @@
-"""Searches and counts alerts in Wazuh, following the rules in docs/interfaces.md.
+"""Searches, counts and fetches alerts in Wazuh, following the rules in docs/interfaces.md.
 
 Wazuh decides which alerts the person may see. Two things differ from an exact filter on the
 mapped alert: an IPv6 address is found only in its shortest and its full spelling, and a text with
@@ -6,9 +6,12 @@ a NUL character or half of a surrogate pair is not found by its cleaned form.
 """
 
 import asyncio
+import json
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from hashlib import sha256
 from ipaddress import ip_address
 from types import MappingProxyType
 
@@ -61,6 +64,43 @@ _PATHS = MappingProxyType(
 )
 _ID_LENGTH = "doc['id'].size() == 0 ? 0 : doc['id'].value.length()"
 _ONE_MILLISECOND = timedelta(milliseconds=1)
+# As many alerts as the largest search gives.
+MAX_FETCHED_IDS = 100
+# An id can be stored more than once. With long log lines, this many alerts fill one answer.
+_MOST_COPIES = 2 * MAX_FETCHED_IDS
+
+
+@dataclass(frozen=True)
+class AlertCopy:
+    """One stored alert, with the hash of it as Wazuh sent it, before mapping."""
+
+    # Not in repr(), because an alert can hold any text.
+    evidence: RecordEvidence = field(repr=False)
+    source_hash: str
+
+
+@dataclass(frozen=True)
+class FetchedAlert:
+    """What this person may read under one id now.
+
+    Wazuh does not say if an alert is deleted or restricted: both give no copies.
+    """
+
+    ref: SourceRef
+    copies: tuple[AlertCopy, ...] = ()
+    # Alerts that Wazuh gave under this id, but that we cannot read.
+    unreadable: int = 0
+
+    @property
+    def cannot_be_read(self) -> bool:
+        return not self.copies
+
+    def confirms(self, source_hash: str) -> bool:
+        """Whether this person may read the alert with this hash.
+
+        Copies alone do not show that, because another alert can have the same id.
+        """
+        return any(copy.source_hash == source_hash for copy in self.copies)
 
 
 class AlertSearch:
@@ -92,8 +132,50 @@ class AlertSearch:
         # Not the indexer's own count request, which does not say when it ran out of time.
         return (await self._indexer.search({"query": _conditions(query), "size": 0})).total
 
+    async def fetch_alerts(self, refs: Iterable[SourceRef]) -> tuple[FetchedAlert, ...]:
+        """Ask for alerts by their ids, in one request. The answer has each ref once, in order.
+
+        An error means that no alert is confirmed, also when Wazuh left out only some of them.
+        """
+        # Each one once. A copy, because the caller's list can change during the request.
+        wanted = tuple(dict.fromkeys(refs))
+        if len(wanted) > MAX_FETCHED_IDS:
+            raise RetrievalError(f"at most {MAX_FETCHED_IDS} alerts can be fetched at once")
+        if any(ref.source != ALERTS.source for ref in wanted):
+            raise RetrievalError("only alerts can be fetched from Wazuh")
+        # Another Wazuh can have another alert with the same id, so this one is not asked.
+        ids = [ref.source_id for ref in wanted if ref.instance == self._indexer.instance]
+        if not ids:
+            return tuple(FetchedAlert(ref) for ref in wanted)
+        answer = await self._indexer.search({"query": _all(_has("id", ids)), "size": _MOST_COPIES})
+        if answer.total != len(answer.hits):
+            raise RetrievalError("Wazuh has too many alerts with these ids, so ask for fewer ids")
+        # In a thread, so that alerts with long texts hold up other work for a shorter time.
+        return await asyncio.to_thread(self._to_fetched, wanted, answer.hits)
+
     async def search_documents(self, query: DocumentQuery) -> SearchResults[PassageEvidence]:
         raise RetrievalError("Wazuh has no documents to search")
+
+    def _to_fetched(
+        self, wanted: Iterable[SourceRef], hits: Iterable[Hit]
+    ) -> tuple[FetchedAlert, ...]:
+        found: dict[str, list[AlertCopy | None]] = {}
+        for hit in hits:
+            source_id = hit.source.get("id")
+            copy = self._to_copy(hit)
+            # The indexer also finds a list with the id in it, which is no id.
+            if isinstance(source_id, str):
+                found.setdefault(source_id, []).append(copy)
+        return tuple(
+            _fetched(ref, found.get(ref.source_id, ()))
+            if ref.instance == self._indexer.instance
+            else FetchedAlert(ref)
+            for ref in wanted
+        )
+
+    def _to_copy(self, hit: Hit) -> AlertCopy | None:
+        evidence = self._to_evidence(hit)
+        return None if evidence is None else AlertCopy(evidence, _source_hash(hit.source))
 
     def _to_evidences(self, hits: Iterable[Hit]) -> list[RecordEvidence | None]:
         return [self._to_evidence(hit) for hit in hits]
@@ -110,6 +192,16 @@ class AlertSearch:
             # Without the error, because an alert can hold any text.
             logger.warning("Alert cannot be read index=%.200r document=%.200r", hit.index, hit.id)
             return None
+
+
+def _fetched(ref: SourceRef, found: Collection[AlertCopy | None]) -> FetchedAlert:
+    copies = tuple(copy for copy in found if copy is not None)
+    return FetchedAlert(ref, copies, unreadable=len(found) - len(copies))
+
+
+def _source_hash(source: Mapping[str, object]) -> str:
+    """Saved with evidence and compared later, so another way of writing breaks old hashes."""
+    return sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
 
 
 def _can_match(query: RecordQuery) -> bool:
