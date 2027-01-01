@@ -78,9 +78,12 @@ jobs:
           deploy/platform/setup.sh
           docker compose --file deploy/platform/compose.yaml up --detach --wait --wait-timeout 90
 
+      # Each process has its own database. A file stays in one process, which fills its tables once.
       - name: Run tests
         if: steps.change.outputs.documents_only != 'true'
-        run: uv run --env-file deploy/platform/.env pytest -m "not wazuh_indexer"
+        run: >
+          uv run --env-file deploy/platform/.env pytest -m "not wazuh_indexer"
+          --numprocesses auto --dist loadfile
 
       # Finds the test files that name a document in their code. No match is an error.
       - name: Run the tests that read documents

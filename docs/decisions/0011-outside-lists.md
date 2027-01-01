@@ -27,7 +27,7 @@ Two things in our alerts could be checked: the source address of a sign-in, and 
 | **Online services for addresses** | | | | |
 | AbuseIPDB | Free plan. Paid from 19 dollars a month, billed yearly [[S18]][S18] | Free plan not for commercial use. No resale of the data [[S19]][S19] | 1,000 checks a day, or 10,000 on the cheapest paid plan [[S18]][S18]. Counts reports of the last 1 to 365 days, 30 if not set [[S20]][S20] | **The address**, the number of days, our key and request details, for every check |
 | AbuseIPDB, its worst addresses as a download | Same | Same | 10,000 addresses, 5 downloads a day [[S18]][S18] | Request details and our key |
-| GreyNoise Community | Free [[S21]][S21] | Internal business use allowed. The data may not train a model [[S22]][S22] | 50 searches a week, or 10 a day without an account. A key needs a business email address [[S21]][S21]. Looks back 90 days [[S23]][S23] | **The address** and request details, and our key if we have one, for every check |
+| GreyNoise Community | Free [[S21]][S21] | Internal business use allowed. The data may not train a model [[S22]][S22] | 50 searches a week, or 10 a day without an account. A key needs a business email address [[S21]][S21]. Looks back 90 days [[S21]][S21] | **The address** and request details, and our key if we have one, for every check |
 | AlienVault OTX | Free [[S24]][S24] | Non-commercial use only [[S24]][S24] | 10,000 requests an hour with a key, from an old post [[S25]][S25] | **The address**, our key and request details, for every check |
 | **Downloaded lists of files** | | | | |
 | MalwareBazaar: hashes of malware | Free. Companies may have to pay [[S26]][S26] | The API page asks companies to pay. An older post allows all use [[S27]][S27] | Needs a key. Last 48 hours every 5 minutes, or everything every hour [[S28]][S28] | Request details and our key |
@@ -121,7 +121,6 @@ All were read on 2027-01-01. **Page** means that the page or file itself was rea
 | S20 | [AbuseIPDB: API][S20] | 2027-01-01 | Search |
 | S21 | [GreyNoise: Community API][S21] | 2027-01-01 | Search. Another GreyNoise page says 50 a day |
 | S22 | [GreyNoise: terms][S22] | 2027-01-01 | Search |
-| S23 | [GreyNoise: Community response][S23] | 2027-01-01 | Search |
 | S24 | [OTX: user agreement][S24] | 2027-01-01 | Search |
 | S25 | [OTX: post about the API][S25] | 2027-01-01 | Search. The post is about 9 years old |
 | S26 | [MalwareBazaar: API][S26] | 2027-01-01 | Search |
@@ -161,7 +160,6 @@ All were read on 2027-01-01. **Page** means that the page or file itself was rea
 [S20]: https://docs.abuseipdb.com/api/v2
 [S21]: https://docs.greynoise.io/docs/using-the-greynoise-community-api
 [S22]: https://www.greynoise.io/terms
-[S23]: https://docs.greynoise.io/docs/community-response
 [S24]: https://www.levelblue.com/legal/otx-eula-terms
 [S25]: https://levelblue.com/blogs/security-essentials/the-upgraded-alienvault-otx-api-ways-to-score-swag
 [S26]: https://bazaar.abuse.ch/api/
