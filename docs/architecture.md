@@ -161,9 +161,9 @@ The Wazuh checklist, in its usual order:
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
 | 7 | Seen before | Have we investigated something like this, and what was the verdict? | Approved reports | No |
-| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning | Only the lookup |
+| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning. Shown as the conclusion, after the checks and the verdict | Yes, in the result. No page shows it yet |
 
-Nine more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last four look for reasons against "noise":
+Ten more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last five look for reasons against "noise":
 
 | Check | Question | How it is answered |
 | --- | --- | --- |
@@ -174,6 +174,7 @@ Nine more checks run after check 6. Some alerts do not name who acted, the first
 | `accounts` | Were the accounts involved used from elsewhere? | 30 days: failures on and sign-ins of the person who acted. When the alert names nobody, of the administrators who were at work near it. Also their commands on all machines, 60 minutes before and after |
 | `serious_alerts` | Were there serious alerts nearby that we have no rule for? | Counts of alerts of level 8 or higher, 60 minutes before and after, on the machine, on our machine it came from, and from the same source. First the rules that the pack knows, then all rules. A difference means an unknown one |
 | `agent_stopped` | Did the Wazuh agent of the machine stop? | Alerts of rules 504 (connection lost) and 506 (stopped) on the machine, 60 minutes before and after |
+| `takeover_signs` | Was a password or crontab changed, did someone become root with `su`, or did the rootkit check find something? | On the machine, 60 minutes before and after. One search for alerts of rules 5555, 2832, 5303, 510 and 5305, and one for opened sessions (5501) of the account `root` |
 | `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
 | `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
 
@@ -198,7 +199,7 @@ Nine more checks run after check 6. Some alerts do not name who acted, the first
 
 The result is a suggested verdict with the alerts that prove it, or what was missing: see [How the verdict is suggested](#how-the-verdict-is-suggested). Follow-up searches by the AI agent are proposed. The checklist itself always runs in full.
 
-Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which nothing loads yet, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
+Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which are read when the checklist is built with their folder, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
 
@@ -246,6 +247,7 @@ Planned work does not count as failures or sign-ins. Two log lines for one attem
 - **`harmful_on_source`:** in the 3 hours before, or 4 for a sign-in, something on our machine that the activity came from meets a rule for "real".
 - **`unknown_serious_alert`:** an alert of level 8 or higher nearby has a rule that the pack does not know.
 - **`stopped_agent`:** the Wazuh agent of the machine stopped (rule 506) or lost its connection (rule 504) within 60 minutes before or after. What happens while it is silent raises no alert. These alerts are only level 3, so `unknown_serious_alert` does not see them.
+- **`sign_of_takeover`:** on the same machine, from 60 minutes before the alert to 60 minutes after it (exactly 60 minutes before is included, exactly 60 minutes after is not), a password was changed (5555), a user's crontab was changed (2832), someone became root with `su` (5303), or Wazuh's rootkit check found something that no more exact rule covers (510). On Ubuntu 24.04 a `su` to root raises 5501 instead, and with older forms of its line the first `su` of a user raises 5305. Those two count only when the log line shows that `su` opened a session for root, or when the line cannot be read without doubt. A sign-in, `sudo`, and the usual forms of `su` to another account can be read, so they do not count. Two older forms cannot be read, so they count as a 5305 for every account: `su: 'su ines' succeeded for tomas on /dev/pts/1` and `su: SU 01/01 12:00 + pts/1 tomas-ines`. Alerts of 533 (open network ports) and 5304 (`su` to another account) do not count.
 - **`unexplained_activity`:** a command, new account, new service, changed file or removed software nearby is not explained by the pattern or by one of its own. Changes of the account files are explained by newly installed software only when permissions and owner stayed the same. A command that only reads or installs is explained when an administrator who signed in from a usual source ran it. Planned work is explained too.
 - **A check that the pattern or a block needs** failed, is incomplete, or is not known up to its end.
 - **A rule that crashed**, because it could have been the one that mattered.
@@ -263,7 +265,10 @@ Planned work does not count as failures or sign-ins. Two log lines for one attem
 - When our machine that the activity came from stopped sending alerts, "nothing found" there still counts as known. A quiet workstation is normal, so refusing "noise" would stop most ordinary sign-ins.
 - Commands run from inside an editor such as `vim` raise no alert.
 - A planned update explains every package that is installed in its hours, also an unwanted one.
-- Alerts below level 8 of a rule that the pack does not know do not block "noise", except a stopped agent (504 and 506). An example is a refused `sudo` (5405).
+- Alerts below level 8 of a rule that the pack does not know do not block "noise", except a stopped agent (504 and 506) and the signs in `sign_of_takeover`. An example is a refused `sudo` (5405).
+- `sudo` and sign-ins of root raise 5501 for root too, and a search returns at most 100 alerts. With more than 100 such sessions on one machine in the two hours around the alert, about 50 an hour, no alert there is called "noise".
+- A person who starts `su` under a made-up program name can hide it. Wazuh then reads another account from the log line, or raises no alert at all. A `su` to a second account with user id 0 is missed too. The search for 5501 asks for the account `root`, so it never finds that session. A 5305 whose line can be read counts for such an account only when the line shows the user id, and most of the older forms show only the name.
+- The signs in `sign_of_takeover` count on the machine of the alert only, and also when they are harmless, for example a person who changes their own password.
 - An agent that stopped on our machine that the activity came from does not block "noise". Only the machine of the alert is searched.
 - When a machine is cut off without a clean stop, rule 504 comes only after the waiting time set in Wazuh, for example 15 minutes. A cut shortly before the end of the 60 minutes can therefore be missed.
 - `stopped_agent` looks only from 60 minutes before the alert to 60 minutes after it. An agent that stopped (506) or lost its connection (504) earlier does not block "noise" through it, also when its machine has sent nothing since the alert. In that case the [age of the data](#age-of-the-data) stops "noise", however old the alert is. One newer alert from the machine, even days later, can end that protection: an old alert that is investigated then can be called "noise", although the machine was silent in the 60 minutes after it.

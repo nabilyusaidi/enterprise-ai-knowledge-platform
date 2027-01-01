@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import batched
+from types import MappingProxyType
 
 from knowledge_platform.core import (
     Check,
@@ -16,6 +17,7 @@ from knowledge_platform.core import (
     RecordCount,
     RecordQuery,
 )
+from knowledge_platform.packs.wazuh.alert_text import ROOT
 from knowledge_platform.packs.wazuh.mapping import (
     ACTIVITIES,
     ALERT_KIND,
@@ -61,6 +63,18 @@ REAL_ACCOUNT_RULES = frozenset({"5760", "5763"})
 UNKNOWN_NAME_RULES = UNKNOWN_ACCOUNT_RULES
 # The agent lost its connection, or was stopped. Both are only level 3.
 AGENT_STOPPED_RULES = frozenset({"504", "506"})
+# Signs that someone stays or takes over. Wazuh gives them a level below the serious ones.
+TAKEOVER_SIGNS = MappingProxyType(
+    {
+        "5555": "a password was changed",
+        "2832": "the crontab of a user was changed",
+        "5303": "someone became root with su",
+        "510": "the rootkit check of Wazuh found something",
+    }
+)
+# Many other things raise these too. Only the text says whether `su` opened a session for root.
+FIRST_SU_RULE = "5305"
+SESSION_OPENED_RULE = "5501"
 FAILURE_ACTIVITIES = frozenset({"login_failed", "repeated_login_failures"})
 SIGN_IN = "login_succeeded"
 # The alerts that are about signing in.
@@ -130,6 +144,12 @@ def alert_checks(surroundings: Surroundings) -> tuple[Check, ...]:
             "agent_stopped",
             "Did the Wazuh agent of the machine stop within 60 minutes before or after?",
             _agent_stopped,
+        ),
+        check(
+            "takeover_signs",
+            "Was a password or crontab changed, did someone become root with su, or did the"
+            " rootkit check find something, within 60 minutes before or after?",
+            _takeover_signs,
         ),
         check("on_source", "What happened on the source machine 3 hours before?", _on_source),
         check(
@@ -509,6 +529,18 @@ def _agent_stopped(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
         given, moment - NEAR, moment + NEAR, machine=machine, rule_id=AGENT_STOPPED_RULES
     )
     return CheckPlan(searches=(search,))
+
+
+def _takeover_signs(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    """Sessions have a search of their own, because every sign-in and every `sudo` opens one."""
+    moment, machine = given.record.occurred_at, given.record.fields["machine"]
+    near = _query(given, moment - NEAR, moment + NEAR, machine=machine)
+    return CheckPlan(
+        searches=(
+            _with(near, rule_id=frozenset(TAKEOVER_SIGNS) | {FIRST_SU_RULE}),
+            _with(near, rule_id=SESSION_OPENED_RULE, account=ROOT),
+        )
+    )
 
 
 def _on_source(surroundings: Surroundings, given: CheckInput) -> CheckPlan:

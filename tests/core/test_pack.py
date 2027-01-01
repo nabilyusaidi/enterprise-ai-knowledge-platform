@@ -15,6 +15,7 @@ from knowledge_platform.core import (
     CheckInput,
     Checklist,
     CheckPlan,
+    Conclusion,
     Connector,
     Document,
     DocumentQuery,
@@ -116,6 +117,10 @@ def same_sensor(given: CheckInput) -> CheckPlan:
     return CheckPlan(facts=("The sensor is indoors",), searches=(query, RecordCount(query=query)))
 
 
+def advise(record: Record) -> Conclusion:
+    return Conclusion(text=f"Nothing is written about {record.title}")
+
+
 def what_to_do(given: CheckInput) -> CheckPlan:
     query = DocumentQuery(access_labels=given.access_labels, text=given.record.title, limit=3)
     return CheckPlan(searches=(query,))
@@ -132,6 +137,7 @@ CHECKLIST = Checklist(
         Verdict(name="real", description="A real fault"),
         Verdict(name="noise", description="Nothing is wrong"),
     ),
+    conclude=advise,
     instructions="Judge whether the reading is a real fault.",
 )
 
@@ -181,6 +187,15 @@ def test_engine_gets_checked_records_without_knowing_the_pack() -> None:
         return items
 
     assert [item.title for item in asyncio.run(fetch_and_map())] == ["Reading from door-1"]
+
+
+def test_a_pack_gives_the_conclusion_for_its_records() -> None:
+    record = to_record(raw_reading({"sensor": "door-1", "value": "1"}))
+    (checklist,) = make_pack().checklists
+
+    assert checklist.conclusion_for(record) == Conclusion(
+        text="Nothing is written about Reading from door-1"
+    )
 
 
 def test_one_pack_can_have_records_and_documents() -> None:

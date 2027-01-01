@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from typing import NamedTuple
 
 SSH_SETTINGS = "/etc/ssh/sshd_config"
+ROOT = "root"
 ADMINISTRATOR_GROUPS = frozenset({"root", "sudo", "admin", "wheel", "adm", "docker"})
 # Their members can make themselves administrator, through a container or the raw disk. They are
 # apart because a new account in one of them is not by itself a new administrator.
@@ -76,8 +77,9 @@ _PACKAGE_TOOLS = frozenset({"apt", "apt-get", "aptitude", "dpkg"})
 _REMOVES = frozenset({"remove", "purge", "-r", "-P", "--remove", "--purge"})
 # These also work without a name, so only a name in the same command counts.
 _REMOVES_UNUSED = frozenset({"autoremove", "auto-remove", "autopurge"})
-# With one of these apt only shows what it would do.
+# With one of these apt only shows what it would do. For dpkg `-s` shows the status of a package.
 _SIMULATES = frozenset({"-s", "--simulate", "--just-print", "--dry-run", "--recon", "--no-act"})
+_DPKG_SIMULATES = frozenset({"--simulate", "--dry-run", "--no-act"})
 # Only next to these. Another option can switch it off, and `$(...)` or `#` has words of its own.
 _PLAIN_OPTIONS = frozenset({"-y", "--yes", "--assume-yes", "-q", "-qq", "--purge"})
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:+=~-]*")
@@ -114,6 +116,24 @@ _SUDO_RIGHT = re.compile(
 _UNKNOWN_NAME_LINE = re.compile(
     r"\bsshd(?:-session)?\[([0-9]+)\]: (?:Invalid user|(Failed password for invalid user)) "
 )
+# How every line of the system log starts: the time in one of two forms, then the machine.
+_LOG_START = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+|[A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8}) \S+ "
+_OPENED = "session opened for user "
+# What follows `by` is free text, because a name can hold almost anything.
+_OPENED_FOR = rf"{_OPENED}(?P<name>[^\s()]+)(?:\(uid=(?P<user_id>[0-9]{{1,10}})\))?(?: by .*)?"
+_SESSION = re.compile(
+    rf"{_LOG_START}\S+: pam_unix\((?P<service>[A-Za-z0-9_.-]+):session\): {_OPENED_FOR}"
+)
+# Older forms, which Wazuh still reads. In the last one the two names have `:` or `-` in between.
+_OLD_SU = tuple(
+    re.compile(rf"{_LOG_START}su(?:\[[0-9]+\])?: {form}")
+    for form in (
+        _OPENED_FOR,
+        r"\S+ to (?P<name>\S+) on \S+",
+        r"\+ \S+ \S+[:-](?P<name>[^\s:-]+)",
+    )
+)
+_SU_SERVICES = frozenset({"su", "su-l"})
 _GROUPS = "/etc/group"
 _GROUP_PARTS, _USER_PARTS = 4, 7
 
@@ -164,6 +184,26 @@ def makes_full_administrator(log: str) -> bool:
     if user is None:
         return _ZERO_ID.search(log) is not None
     return user.user_id == 0 or user.group_id == 0
+
+
+def may_be_su_to_root(log: str) -> bool:
+    """Whether `su` opened a session for root. Also true for a line that cannot be read without
+    doubt. Sign-ins and `sudo` are read, so they are not in doubt."""
+    line = log.strip()
+    if line.count(_OPENED) > 1:
+        # A program chooses the name its line starts with, so one of these can be made up.
+        return True
+    session = _SESSION.fullmatch(line)
+    if session is not None:
+        return session["service"] in _SU_SERVICES and _is_root(session)
+    found = next((found for form in _OLD_SU if (found := form.fullmatch(line))), None)
+    return found is None or _is_root(found)
+
+
+def _is_root(target: re.Match[str]) -> bool:
+    values = target.groupdict()
+    user_id = values.get("user_id")
+    return values["name"] == ROOT or (user_id is not None and int(user_id) == 0)
 
 
 def only_reads(command: str) -> bool:
@@ -323,12 +363,15 @@ def _removes_monitoring(commands: list[list[str]]) -> bool:
         for words in real
     ):
         return True
-    # The name can be in another command of the line than the tool, for example before `xargs`.
-    words = [word for command in real for word in command]
-    removable = _removable(words)
-    return _uses_package_tool(words) and (
+    # The name can be in another command of the line than the tool, for example before `xargs` or
+    # `"$_"`. So a name that is only looked at counts too when the line removes another package.
+    removable = _removable([word for words in real for word in words])
+    with_tool = [words for words in real if _uses_package_tool(words)]
+    # In another command the same word means something else, as in `rm -r` and `grep -P`.
+    removes = any(_REMOVES & set(words) for words in with_tool)
+    return bool(with_tool) and (
         any(name.endswith(_REMOVES_AFTER_NAME) for name in removable)
-        or bool(removable and _REMOVES & set(words))
+        or bool(removable and removes)
     )
 
 
@@ -336,7 +379,9 @@ def _only_simulates(words: list[str]) -> bool:
     tool = _first_of(_PACKAGE_TOOLS, words)
     if tool is None:
         return False
-    others = [word for word in words[tool + 1 :] if word not in _SIMULATES]
+    is_dpkg = PurePosixPath(words[tool]).name == "dpkg"
+    simulates = _DPKG_SIMULATES if is_dpkg else _SIMULATES
+    others = [word for word in words[tool + 1 :] if word not in simulates]
     return len(others) < len(words[tool + 1 :]) and all(
         word in _PLAIN_OPTIONS or _PLAIN_NAME.fullmatch(word) for word in others
     )
@@ -367,7 +412,9 @@ def _first_of(tools: frozenset[str], words: list[str]) -> int | None:
 
 def _parts(command: str) -> list[str]:
     """The single commands of a line, without what they redirect."""
-    return re.split(r"[;|&\n]+", _REDIRECTED.sub(" ", command))
+    # A backslash at the end of a line continues the command on the next one.
+    one_line = command.replace("\\\n", " ")
+    return re.split(r"[;|&\n]+", _REDIRECTED.sub(" ", one_line))
 
 
 def _words(command: str) -> list[str]:

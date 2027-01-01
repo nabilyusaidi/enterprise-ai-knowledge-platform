@@ -61,6 +61,7 @@ USUAL_ORDER = [
     "accounts",
     "serious_alerts",
     "agent_stopped",
+    "takeover_signs",
     "on_source",
     "on_source_attempts",
 ]
@@ -634,6 +635,47 @@ def test_other_alerts_of_the_agent_are_not_a_stop() -> None:
     record = sign_in(NOON, FILES, WS_TOMAS, "tomas")
     others = [alert(rule, after(NOON, 300), FILES, level=3) for rule in ("501", "503", "505")]
     assert result_of("agent_stopped", record, *others).status is CheckStatus.NOTHING_FOUND
+
+
+@pytest.mark.parametrize("rule", ["5555", "2832", "5303", "510", "5305", "5501"])
+@pytest.mark.parametrize(
+    ("seconds", "machine", "found"),
+    [
+        (-3601, FILES, False),
+        (-3600, FILES, True),
+        (0, FILES, True),
+        (3599, FILES, True),
+        (3600, FILES, False),
+        (300, MAIL, False),
+    ],
+)
+def test_a_sign_of_takeover_is_searched_on_the_machine_within_the_hour(
+    rule: str, seconds: int, machine: str, found: bool
+) -> None:
+    record = sign_in(NOON, FILES, WS_TOMAS, "tomas")
+    sign = alert(rule, after(NOON, seconds), machine, level=3, data={"dstuser": "root"})
+    assert found_by("takeover_signs", record, sign) == ([sign] if found else [])
+
+
+def test_only_sessions_of_root_are_searched() -> None:
+    record = sign_in(NOON, FILES, WS_TOMAS, "tomas")
+    others = [
+        alert("5501", after(NOON, 300), FILES, level=3, data={"dstuser": "ines"}),
+        *(alert(rule, after(NOON, 300), FILES, level=3) for rule in ("533", "5304", "5502")),
+    ]
+    assert result_of("takeover_signs", record, *others).status is CheckStatus.NOTHING_FOUND
+
+
+def test_many_sessions_of_root_do_not_hide_another_sign() -> None:
+    record = sign_in(NOON, FILES, WS_TOMAS, "tomas")
+    sessions = [
+        alert("5501", after(NOON, number), FILES, level=3, data={"dstuser": "root"})
+        for number in range(150)
+    ]
+    changed = alert("5555", after(NOON, -60), FILES, level=3, data={"dstuser": "ines"})
+    result = result_of("takeover_signs", record, *sessions, changed)
+    assert changed in result.records
+    assert result.incomplete
 
 
 @pytest.mark.parametrize("source", [OUTSIDE, "10.20.30.99", "10.20.30.12"])
