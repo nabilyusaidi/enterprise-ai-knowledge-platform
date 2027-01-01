@@ -15,7 +15,8 @@ from knowledge_platform.core import (
     ActionStatus,
     ApprovalMode,
     InputError,
-    PassageEvidence,
+    Record,
+    RecordEvidence,
     SourceRef,
 )
 from knowledge_platform.core.actions import (
@@ -36,15 +37,21 @@ type Clock = Callable[[], datetime]
 NOW = datetime(2026, 12, 24, 3, 0, tzinfo=UTC)
 LIMIT = timedelta(minutes=5)
 MICROSECOND = timedelta(microseconds=1)
-EVIDENCE = PassageEvidence(
-    ref=SourceRef(source="runbooks", instance="repo", source_id="ssh.md"),
-    kind="runbook",
-    title="SSH brute force",
-    access_label="soc",
-    passage=2,
-    text="Open a ticket when a login succeeded.",
-    score=0.8,
-)
+
+
+def found(label: str) -> RecordEvidence:
+    return RecordEvidence(
+        record=Record(
+            ref=SourceRef(source="wazuh", instance="lab", source_id="1767236400.1"),
+            kind="alert",
+            title="SSH brute force",
+            access_label=label,
+            occurred_at=NOW,
+        )
+    )
+
+
+EVIDENCE = found("soc")
 TICKET = SourceRef(source="tickets", instance="lab", source_id="42")
 RECEIPT = ActionReceipt(ref=TICKET, already_done=False, previous={"category": "software"})
 
@@ -587,10 +594,8 @@ def _subject(size: int) -> dict[str, str]:
     return {"subject": "x" * (size - len('{"subject": "", "tags": []}'))}
 
 
-def _evidence(labels: int) -> tuple[PassageEvidence, ...]:
-    return tuple(
-        EVIDENCE.model_copy(update={"access_label": f"label-{number}"}) for number in range(labels)
-    )
+def _evidence(labels: int) -> tuple[RecordEvidence, ...]:
+    return tuple(found(f"label-{number}") for number in range(labels))
 
 
 PROPOSAL_LIMITS: list[tuple[str, int, Callable[[int], dict[str, object]]]] = [

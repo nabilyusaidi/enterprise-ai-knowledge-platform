@@ -7,6 +7,7 @@ import json
 import logging
 import ssl
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -275,6 +276,40 @@ async def test_an_answer_of_many_tiny_parts_is_refused_before_it_is_read() -> No
     assert "too many parts" in str(error)
 
 
+@pytest.mark.parametrize("item", ["1", "{}"])
+def test_an_answer_full_of_wrong_items_does_not_fill_the_memory(item: str) -> None:
+    """In a process of its own, because the peak of this one covers every test."""
+    code = """
+import sys
+from pathlib import Path
+from knowledge_platform.core import RetrievalError
+from knowledge_platform.packs.wazuh.indexer import _read_answer
+def peak():
+    # Not getrusage: a new process starts there with the peak of the one that started it.
+    lines = Path("/proc/self/status").read_text().splitlines()
+    return next(int(line.split()[1]) for line in lines if line.startswith("VmHWM"))
+before = peak()
+try:
+    _read_answer(sys.stdin.buffer.read())
+except RetrievalError as error:
+    print(error, (peak() - before) // 1024, sep="|")
+"""
+    items = ",".join([item] * (1_000_000 // (len(item) + 1)))
+    body = json.dumps(answer("items")).replace('"items"', items)
+    result = subprocess.run(  # noqa: S603 - runs the code above
+        [sys.executable, "-c", code],
+        input=body,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+
+    message, megabytes = result.stdout.split("|")
+    assert "cannot read" in message
+    assert int(megabytes) < 50
+
+
 # Texts that a machine's owner can write into a log, with many brackets or odd quotes.
 @pytest.mark.parametrize("text", ["{", "[", '"[', '\\"{', "\\\\[", "\n{"])
 async def test_brackets_in_a_log_line_are_not_parts(text: str) -> None:
@@ -498,7 +533,9 @@ def certificates(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @asynccontextmanager
-async def real_server(certificates: Path, certificate: str = "server") -> AsyncIterator[int]:
+async def real_server(
+    certificates: Path, certificate: str = "server", *, status_text: str = "OK"
+) -> AsyncIterator[int]:
     """Answers each search over TLS. The total is the `size` of the request, after a delay."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificates / f"{certificate}.pem", certificates / "server.key")
@@ -514,7 +551,8 @@ async def real_server(certificates: Path, certificate: str = "server") -> AsyncI
                 size = json.loads(await reader.readexactly(length))["size"]
                 await asyncio.sleep(0.2)
                 body = json.dumps(answer(total={"value": size, "relation": "eq"})).encode()
-                writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: %d\r\n\r\n" % len(body) + body)
+                head = f"HTTP/1.1 200 {status_text}\r\ncontent-length: {len(body)}\r\n\r\n"
+                writer.write(head.encode() + body)
                 await writer.drain()
         except asyncio.IncompleteReadError, ConnectionError:
             pass
@@ -595,6 +633,37 @@ async def test_the_environment_cannot_save_the_keys_of_the_connection(
         await indexer.search(BODY)
 
     assert not keys.exists() or not keys.read_text(encoding="utf-8")
+
+
+async def test_a_proxy_from_the_environment_is_not_used(
+    certificates: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("HTTPS_PROXY", "ALL_PROXY"):
+        # Nothing listens there, so a search that uses it fails.
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+        monkeypatch.setenv(name.lower(), "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    async with (
+        real_server(certificates) as port,
+        Indexer(real_settings(certificates, port), LOGIN) as indexer,
+    ):
+        assert (await indexer.search({"size": 7})).total == 7
+
+
+async def test_the_server_cannot_write_text_into_our_log(
+    certificates: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    async with (
+        real_server(certificates, status_text=SOURCE_TEXT) as port,
+        Indexer(real_settings(certificates, port), LOGIN) as indexer,
+    ):
+        assert (await indexer.search({"size": 7})).total == 7
+
+    assert SOURCE_TEXT not in caplog.text
 
 
 async def test_searches_at_once_each_get_their_own_answer(certificates: Path) -> None:

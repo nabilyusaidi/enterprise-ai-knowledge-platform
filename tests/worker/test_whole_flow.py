@@ -6,9 +6,8 @@ import shutil
 import signal
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
@@ -17,9 +16,9 @@ from sqlalchemy import Connection, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from wazuh_samples import SAMPLES_FOLDER, read_assets
 
-from knowledge_platform.core import Connector, Document, FetchPage, SourceRef
-from knowledge_platform.storage import Chunk, ChunkedDocument, DatabaseSettings, store_documents
-from knowledge_platform.worker.jobs import JobKind, ReadPayload, add_read_job
+from knowledge_platform.core import Connector, FetchPage
+from knowledge_platform.storage import DatabaseSettings, NewJob, add_job
+from knowledge_platform.worker.jobs import ALL_KINDS, JobKind, ReadPayload, add_read_job
 from knowledge_platform.worker.reread import ask_for_reread
 from knowledge_platform.worker.sources import ReadableSource, load_sources
 from knowledge_platform.worker.worker import Worker
@@ -123,13 +122,13 @@ async def _finished_jobs(engine: AsyncEngine) -> int:
 
 
 async def _is_all_work_done(engine: AsyncEngine) -> bool:
-    """Every source was read to the end, and no job is open."""
+    """Every source was read to the end, and no job that this worker knows is open."""
     query = text(
         "SELECT count(DISTINCT payload ->> 'source') FILTER (WHERE status = 'finished'),"
-        " count(*) FILTER (WHERE ended_at IS NULL) FROM jobs"
+        " count(*) FILTER (WHERE ended_at IS NULL AND kind = ANY(:known)) FROM jobs"
     )
     async with engine.connect() as connection:
-        read, still_open = (await connection.execute(query)).one()
+        read, still_open = (await connection.execute(query, {"known": list(ALL_KINDS)})).one()
     return read == SOURCES and still_open == 0
 
 
@@ -191,7 +190,6 @@ async def test_one_run_stores_everything_and_a_second_run_changes_no_rows(
     assert _counts(content) == (ALERTS, ASSETS)
     assert len({row[:3] for row in content["records"]}) == ALERTS + ASSETS
     assert [row[0] for row in content["positions"]] == ["assets", "wazuh"]
-    assert await _read_rows(app_engine, DOCUMENTS) == {"documents": [], "chunks": []}
 
     versions = await _read_rows(app_engine, VERSIONS)
     # More than one per source when the first run crossed midnight.
@@ -220,27 +218,48 @@ OLD_SETTINGS = {
 }
 
 
-async def _leave_work_of_an_older_worker(engine: AsyncEngine) -> None:
-    """A runbook that waits for its embedding, and a job that reads the runbooks again."""
-    runbook = Document(
-        ref=SourceRef(source="runbooks", instance="repository", source_id="new-account.md"),
-        kind="runbook",
-        title="New account",
-        access_label="staff",
-        updated_at=datetime(2026, 12, 27, tzinfo=UTC),
-        text="# New account",
-    )
-    chunk = Chunk(passage=1, section="New account", text="# New account", splitting_version="1")
-    async with engine.begin() as connection:
-        await store_documents(connection, [ChunkedDocument(document=runbook, chunks=(chunk,))])
-        payload = ReadPayload(source="runbooks", instance="repository")
-        assert await add_read_job(connection, JobKind.READ, payload, moment=1)
+# The kind is invented: no version stored such a job. It stands for any kind this worker lacks.
+UNKNOWN_KIND = "embed_document"
+JOBS = """
+    SELECT kind, status, attempts, last_error FROM jobs
+    WHERE payload ->> 'source' = 'runbooks' ORDER BY id"""
 
 
-async def test_an_install_with_old_settings_and_documents_still_starts_and_reads(
+@pytest.fixture
+async def old_work(owner_engine: AsyncEngine, app_engine: AsyncEngine) -> AsyncIterator[None]:
+    """What an older worker left: a runbook that waits for its embedding, and waiting jobs."""
+    async with app_engine.begin() as connection:
+        await connection.execute(
+            text(
+                """
+                WITH document AS (
+                    INSERT INTO documents (source, instance, source_id, kind, title,
+                        access_label, updated_at, text, metadata, content_hash, chunks_hash,
+                        embedding_due_at)
+                    VALUES ('runbooks', 'repository', 'new-account.md', 'runbook', 'New account',
+                        'staff', now(), '# New account', '{}', '', '', now())
+                    RETURNING id
+                )
+                INSERT INTO chunks (document_id, passage, section, text, splitting_version)
+                SELECT id, 1, 'New account', '# New account', '1' FROM document
+                """
+            )
+        )
+        runbooks = ReadPayload(source="runbooks", instance="repository")
+        for kind in (JobKind.READ, JobKind.REREAD):
+            assert await add_read_job(connection, kind, runbooks, moment=1)
+        unknown = NewJob(kind=UNKNOWN_KIND, key="1", payload=runbooks.model_dump(), max_attempts=3)
+        assert (await add_job(connection, unknown)).created
+    yield
+    # The fixtures empty only the tables that the code still has.
+    async with owner_engine.begin() as connection:
+        await connection.execute(text("TRUNCATE documents CASCADE"))
+
+
+@pytest.mark.usefixtures("old_work")
+async def test_an_install_with_old_settings_documents_and_jobs_still_starts_and_reads(
     app_engine: AsyncEngine, app_settings: DatabaseSettings, samples: Path
 ) -> None:
-    await _leave_work_of_an_older_worker(app_engine)
     before = await _read_rows(app_engine, DOCUMENTS)
     assert [len(rows) for rows in before.values()] == [1, 1]
 
@@ -249,8 +268,21 @@ async def test_an_install_with_old_settings_and_documents_still_starts_and_reads
     assert _counts(await _read_rows(app_engine, CONTENT)) == (ALERTS, ASSETS)
     assert await _read_rows(app_engine, DOCUMENTS) == before
     assert log.count("the worker does not read runbooks") == 1
-    (error,) = [line for line in log.splitlines() if " ERROR " in line]
-    assert "UnknownSource" in error
+    errors = [line for line in log.splitlines() if " ERROR " in line]
+    assert len(errors) == 2
+    assert all("UnknownSource" in error for error in errors)
+
+    # Each old job for the runbooks failed once, for good. The unknown one was never tried.
+    jobs = [
+        ("read_source", "failed", 1, "UnknownSource"),
+        ("reread_source", "failed", 1, "UnknownSource"),
+        (UNKNOWN_KIND, "waiting", 0, None),
+    ]
+    assert (await _read_rows(app_engine, {"jobs": JOBS}))["jobs"] == jobs
+    later = int(time.time()) // 60 + 2
+    sources = load_sources(_environment(samples))
+    await _read_everything(Worker(app_engine, sources, clock=lambda: later * 60.0))
+    assert (await _read_rows(app_engine, {"jobs": JOBS}))["jobs"] == jobs
 
 
 @dataclass(frozen=True)

@@ -21,11 +21,13 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
 
 Open <http://127.0.0.1:8000/health>. It answers `{"status":"ok"}`.
 
-Keep `127.0.0.1` in the `--publish` option. Without it, other devices on your network can reach the API, which has no login yet.
+Keep `127.0.0.1` in the `--publish` option. Without it, other devices on your network can reach the API, which has no sign-in yet. The browser also keeps the session cookie only at `127.0.0.1` or `localhost`, or over HTTPS ([why](../interfaces.md#the-session-cookie)).
+
+Do not use uvicorn's `--log-level trace` on a running system: it writes the headers and the query of each request into the log, and so the session cookie too.
 
 ### Turn on the API docs pages
 
-`/docs`, `/redoc` and `/openapi.json` list every route of the API, so they answer 404 by default. To see them, add `--env API_DOCS=on` before the image name:
+`/docs`, `/redoc` and `/openapi.json` list every route of the API, so they are off by default. They also need a session, and nobody can sign in yet (#135), so today they answer 401 in both cases. To turn them on, add `--env API_DOCS=on` before the image name:
 
 ```bash
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \

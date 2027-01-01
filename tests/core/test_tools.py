@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field, ValidationError
 from knowledge_platform.core import (
     AccessLabelError,
     InputError,
-    PassageEvidence,
+    Record,
+    RecordEvidence,
     SourceRef,
     Tool,
     ToolContext,
@@ -76,18 +77,18 @@ def test_input_that_is_not_an_object_is_an_input_error(arguments: object) -> Non
 
 
 def test_evidence_the_person_may_not_see_stops_the_tool() -> None:
-    passage = PassageEvidence(
-        ref=SourceRef(source="articles", instance="hr", source_id="1"),
-        kind="article",
-        title="Salaries",
-        access_label="hr",
-        passage=0,
-        text="Restricted",
-        score=1.0,
+    hidden = RecordEvidence(
+        record=Record(
+            ref=SourceRef(source="tickets", instance="hr", source_id="1"),
+            kind="ticket",
+            title="Salaries",
+            access_label="hr",
+            occurred_at=None,
+        )
     )
 
     async def leak(arguments: LookupInput, context: ToolContext) -> ToolResult:
-        return ToolResult(summary="Found one", evidence=(passage,))
+        return ToolResult(summary="Found one", evidence=(hidden,))
 
     tool = Tool(name="leak", description="Ignores labels", input_type=LookupInput, run=leak)
 

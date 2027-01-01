@@ -14,11 +14,9 @@ from knowledge_platform.core import (
     CheckResult,
     CheckStatus,
     DataAge,
-    DocumentQuery,
     Filter,
     FilterOperator,
     Investigation,
-    PassageEvidence,
     Record,
     RecordCount,
     RecordEvidence,
@@ -77,15 +75,6 @@ def result(
     )
 
 
-PASSAGE = PassageEvidence(
-    ref=SourceRef(source="runbooks", instance="lab", source_id="ssh.md"),
-    kind="runbook",
-    title="Sign-ins",
-    access_label="soc",
-    passage=2,
-    text="Block the address after 20 failures.",
-    score=1.0,
-)
 INVESTIGATION = Investigation(
     record=START,
     data_age=DataAge(checked_at=NOW, newest_visible=NOW, newest_in_place=NOW),
@@ -110,15 +99,6 @@ INVESTIGATION = Investigation(
         result("no_source", CheckStatus.DID_NOT_APPLY),
         result("cut_off", CheckStatus.FOUND, found(OTHER, has_more=True, count=17)),
         result("damaged", CheckStatus.FOUND, found(OTHER, unreadable=1)),
-        result(
-            "runbook",
-            CheckStatus.FOUND,
-            SearchOutcome(
-                search=DocumentQuery(access_labels=frozenset({"soc"}), text="ssh", limit=1),
-                count=1,
-                evidence=(PASSAGE,),
-            ),
-        ),
     ),
     verdict=VERDICT,
 )
@@ -185,14 +165,6 @@ def test_a_correct_claim_about_an_alert_stays(text: str) -> None:
 )
 def test_a_correct_claim_about_a_full_check_stays(text: str, check: str) -> None:
     assert is_kept(text, checks=(check,))
-
-
-def test_a_correct_claim_about_a_passage_stays() -> None:
-    passage = cite("ssh.md", "runbooks", passage=2)
-
-    assert is_kept("The runbook says to block it after 20 failures.", passage)
-    assert not is_kept("The runbook says to block it after 30 failures.", passage)
-    assert not is_kept("The runbook says so.", passage | {"passage": 3})
 
 
 def test_a_claim_may_use_the_values_of_all_its_sources() -> None:
@@ -414,7 +386,6 @@ def test_a_claim_that_rests_on_a_check_that_is_not_full_is_removed(check: str) -
     assert is_kept(text, checks=("afterwards",))
     assert not is_kept(text, checks=(check,))
     assert not is_kept(text, checks=("afterwards", check))
-    assert not is_kept(text, cite("ssh.md", "runbooks", passage=2), checks=(check,))
 
 
 @pytest.mark.parametrize("check", ["cut_off", "damaged"])

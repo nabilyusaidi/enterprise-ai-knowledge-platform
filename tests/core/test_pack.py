@@ -18,7 +18,6 @@ from knowledge_platform.core import (
     Conclusion,
     Connector,
     Document,
-    DocumentQuery,
     FetchPage,
     FieldList,
     FieldSpec,
@@ -122,7 +121,12 @@ def advise(record: Record) -> Conclusion:
 
 
 def what_to_do(given: CheckInput) -> CheckPlan:
-    query = DocumentQuery(access_labels=given.access_labels, text=given.record.title, limit=3)
+    query = RecordQuery(
+        access_labels=given.access_labels,
+        source="manuals",
+        kinds=frozenset({"manual"}),
+        limit=3,
+    )
     return CheckPlan(searches=(query,))
 
 
