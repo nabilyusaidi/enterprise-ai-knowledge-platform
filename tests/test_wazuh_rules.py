@@ -968,6 +968,9 @@ def test_too_many_sessions_of_root_for_one_list_stop_noise() -> None:
         f"su[1]: pam_unix(su:session): {OPENED}",
         f"some words su[1]: pam_unix(sudo:session): {OPENED} root(uid=0) by tomas(uid=1001)",
         "su: something else about ines",
+        # Older forms for another account, which are not read.
+        "su: 'su ines' succeeded for tomas on /dev/pts/1",
+        "su: SU 01/01 12:00 + pts/1 tomas-ines",
     ],
 )
 def test_a_line_that_may_be_su_to_root(start: str, text: str) -> None:
@@ -1446,6 +1449,42 @@ def test_what_simulates_for_apt_does_not_for_dpkg(option: str) -> None:
 @pytest.mark.parametrize("option", ["--simulate", "--dry-run", "--no-act"])
 def test_dpkg_can_simulate_a_removal(option: str) -> None:
     assert not alert_text.hides_activity(f"/usr/bin/dpkg {option} --purge wazuh-agent")
+
+
+@pytest.mark.parametrize("look", ["dpkg -s", "dpkg -l", "dpkg --status", "apt-cache policy"])
+@pytest.mark.parametrize("link", [" && ", "; ", " | "])
+@pytest.mark.parametrize(
+    "other",
+    [
+        "rm -r /tmp/build",
+        "grep -P Version",
+        "grep remove",
+        "git remote remove old",
+        "echo purge",
+        "tool --remove x",
+        "tool --purge x",
+    ],
+)
+def test_a_word_for_removing_counts_only_with_a_package_tool(
+    look: str, link: str, other: str
+) -> None:
+    assert not alert_text.hides_activity(f"/usr/bin/sh -c '{look} wazuh-agent{link}{other}'")
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        "dpkg -s wazuh-agent && apt-get remove nginx",
+        # Looks the same as the first one, so it counts too.
+        "dpkg -s rsyslog; apt-get -y remove nano",
+        'dpkg -s wazuh-agent && dpkg -P "$_"',
+        "dpkg -l | grep wazuh-agent | xargs dpkg -r",
+        "echo wazuh-agent | xargs apt-get -y remove",
+    ],
+)
+def test_a_removal_next_to_the_name_of_the_monitoring_counts(order: str) -> None:
+    """The name can reach the removal through `$_` or `xargs`, which the text does not show."""
+    assert alert_text.hides_activity(f"/usr/bin/sh -c '{order}'")
 
 
 def test_dpkg_that_only_shows_the_status_hides_nothing() -> None:

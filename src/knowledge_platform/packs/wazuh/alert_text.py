@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from typing import NamedTuple
 
 SSH_SETTINGS = "/etc/ssh/sshd_config"
+ROOT = "root"
 ADMINISTRATOR_GROUPS = frozenset({"root", "sudo", "admin", "wheel", "adm", "docker"})
 # Their members can make themselves administrator, through a container or the raw disk. They are
 # apart because a new account in one of them is not by itself a new administrator.
@@ -133,7 +134,6 @@ _OLD_SU = tuple(
     )
 )
 _SU_SERVICES = frozenset({"su", "su-l"})
-_ROOT = "root"
 _GROUPS = "/etc/group"
 _GROUP_PARTS, _USER_PARTS = 4, 7
 
@@ -203,7 +203,7 @@ def may_be_su_to_root(log: str) -> bool:
 def _is_root(target: re.Match[str]) -> bool:
     values = target.groupdict()
     user_id = values.get("user_id")
-    return values["name"] == _ROOT or (user_id is not None and int(user_id) == 0)
+    return values["name"] == ROOT or (user_id is not None and int(user_id) == 0)
 
 
 def only_reads(command: str) -> bool:
@@ -363,12 +363,15 @@ def _removes_monitoring(commands: list[list[str]]) -> bool:
         for words in real
     ):
         return True
-    # The name can be in another command of the line than the tool, for example before `xargs`.
-    words = [word for command in real for word in command]
-    removable = _removable(words)
-    return _uses_package_tool(words) and (
+    # The name can be in another command of the line than the tool, for example before `xargs` or
+    # `"$_"`. So a name that is only looked at counts too when the line removes another package.
+    removable = _removable([word for words in real for word in words])
+    with_tool = [words for words in real if _uses_package_tool(words)]
+    # In another command the same word means something else, as in `rm -r` and `grep -P`.
+    removes = any(_REMOVES & set(words) for words in with_tool)
+    return bool(with_tool) and (
         any(name.endswith(_REMOVES_AFTER_NAME) for name in removable)
-        or bool(removable and _REMOVES & set(words))
+        or bool(removable and removes)
     )
 
 

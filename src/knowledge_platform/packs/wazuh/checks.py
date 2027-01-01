@@ -17,6 +17,7 @@ from knowledge_platform.core import (
     RecordCount,
     RecordQuery,
 )
+from knowledge_platform.packs.wazuh.alert_text import ROOT
 from knowledge_platform.packs.wazuh.mapping import (
     ACTIVITIES,
     ALERT_KIND,
@@ -537,7 +538,7 @@ def _takeover_signs(_surroundings: Surroundings, given: CheckInput) -> CheckPlan
     return CheckPlan(
         searches=(
             _with(near, rule_id=frozenset(TAKEOVER_SIGNS) | {FIRST_SU_RULE}),
-            _with(near, rule_id=SESSION_OPENED_RULE, account="root"),
+            _with(near, rule_id=SESSION_OPENED_RULE, account=ROOT),
         )
     )
 
