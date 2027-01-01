@@ -11,6 +11,9 @@ from typing import NamedTuple
 
 SSH_SETTINGS = "/etc/ssh/sshd_config"
 ADMINISTRATOR_GROUPS = frozenset({"root", "sudo", "admin", "wheel", "adm", "docker"})
+# Their members can make themselves administrator, through a container or the raw disk. They are
+# apart because a new account in one of them is not by itself a new administrator.
+_GROUPS_NEAR_ADMINISTRATOR = frozenset({"lxd", "disk"})
 
 _UNIT = r"[A-Za-z0-9][A-Za-z0-9@_-]*(?:\.(?:service|timer|socket))?"
 # No dot at the start of a part, so a path cannot go back up.
@@ -28,8 +31,9 @@ _PACKAGE = r"[a-z0-9][a-z0-9+.-]*"
 _INSTALLS = re.compile(
     rf"(?:/usr/bin/)?apt(?:-get)?(?: -y| --yes)? install(?: -y| --yes)?((?: {_PACKAGE})+)"
 )
-# apt removes a package with this after its name, also in `apt install`.
-_REMOVES_AFTER_NAME = "-"
+# apt removes a package with the first after its name, also in `apt install`, and installs one with
+# the second, also in `apt remove`.
+_REMOVES_AFTER_NAME, _INSTALLS_AFTER_NAME = "-", "+"
 _EDITS_SSH_SETTINGS = re.compile(
     rf"(?:/usr/bin/(?:nano|vi|vim)|(?:/usr/bin/)?sudoedit) {re.escape(SSH_SETTINGS)}"
 )
@@ -54,12 +58,29 @@ _AGENT = re.compile(r"/var/ossec(?![A-Za-z0-9_.-])")
 # These change or remove every file they name. The ones after them only write to some.
 _EMPTIES = frozenset({"truncate", "rm", "shred", "unlink", "mv"})
 _WRITES = frozenset({"tee", "cp", "dd", "sed"})
+# These put an empty file in the place of a log.
+_REPLACES = frozenset({"ln", "install", "rsync"})
 _EMPTY_FILES = frozenset({"/dev/null", "/dev/zero"})
 _REDIRECT = re.compile(r">\|?\s*([^\s;|&<>]+)")
+# A number before `>` starts at its first digit, so a long one is read only once.
+_REDIRECTED = re.compile(r"(?:(?<![0-9])[0-9]+)?>+[|&]?\s*[^\s;|&<>]*")
 _EDITS_IN_PLACE = re.compile(r"-[A-Za-z]*i.*|--in-place.*")
+# Only switches without a value may come before the `i`: in `-Mstrict` it is part of a name.
+_PERL_EDITS_IN_PLACE = re.compile(r"-[0-9afglnpsStTuUwWX]*i.*")
+_PERL_PROGRAM = re.compile(r"-[0-9afglnpsStTuUwWX]*[eE].*")
+_QUOTED_PERL_PROGRAM = re.compile(
+    r"""(\s-[0-9afglnpsStTuUwWX]*[eE])\s*(?:'[^']*'|"(?:[^"\\]|\\.)*+")""", re.DOTALL
+)
 _STOPS = frozenset({"stop", "disable", "mask", "kill", "pkill", "killall"})
 _PACKAGE_TOOLS = frozenset({"apt", "apt-get", "aptitude", "dpkg"})
 _REMOVES = frozenset({"remove", "purge", "-r", "-P", "--remove", "--purge"})
+# These also work without a name, so only a name in the same command counts.
+_REMOVES_UNUSED = frozenset({"autoremove", "auto-remove", "autopurge"})
+# With one of these apt only shows what it would do.
+_SIMULATES = frozenset({"-s", "--simulate", "--just-print", "--dry-run", "--recon", "--no-act"})
+# Only next to these. Another option can switch it off, and `$(...)` or `#` has words of its own.
+_PLAIN_OPTIONS = frozenset({"-y", "--yes", "--assume-yes", "-q", "-qq", "--purge"})
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:+=~-]*")
 _MONITORING = re.compile(r"(?:wazuh|ossec|rsyslog|syslog|auditd|systemd-journald)\S*")
 
 # `-D` deletes every audit rule, and `-e 0` switches the audit off.
@@ -78,6 +99,12 @@ _MAKES_ACCESS_EASIER = (
     re.compile(r"[^#\s]\S*\s[^#(]*=\s*(?:\([^)]*\)\s*\S|NOPASSWD:)"),
     re.compile(r"[a-z-]+\s[^#]*\bpam_permit\.so\b"),
 )
+# Without this setting the SSH server accepts passwords.
+_REFUSES_PASSWORDS = re.compile(r"(?i:PasswordAuthentication(?:\s*=\s*|\s+)[\"']?no\b)")
+_SSH_SERVER_FILES = re.compile(rf"{re.escape(SSH_SETTINGS)}(?:\.d/.+)?")
+# The SSH server reads both by default.
+_ROOT_KEYS = frozenset({"/root/.ssh/authorized_keys", "/root/.ssh/authorized_keys2"})
+_KEY = re.compile(r"[^#]")
 _SUDOERS = re.compile(r"/etc/sudoers(?:\.d/.+)?")
 # Every line `who where = what` gives a right. A `#` before a number is a user id, not a comment.
 _SUDO_RIGHT = re.compile(
@@ -87,6 +114,7 @@ _SUDO_RIGHT = re.compile(
 _UNKNOWN_NAME_LINE = re.compile(
     r"\bsshd(?:-session)?\[([0-9]+)\]: (?:Invalid user|(Failed password for invalid user)) "
 )
+_GROUPS = "/etc/group"
 _GROUP_PARTS, _USER_PARTS = 4, 7
 
 
@@ -199,24 +227,27 @@ def _changes_logs(command: str) -> bool:
         or "-delete" in words
         # After a change of folder the names of the files no longer show where they are.
         or ("cd" in names and bool(names & _WRITES))
-        or any(_writes_log(_words(part)) for part in _parts(command))
+        or any(
+            _writes_log(words) or _replaces_log(words) for words in map(_words, _parts(command))
+        )
+        or _edits_with_perl(command)
     )
 
 
 def _writes_log(words: list[str]) -> bool:
     """Whether tee, cp, dd or sed writes, in a command that names a log. They can also read one."""
-    names = [PurePosixPath(word).name for word in words]
-    tool = next((number for number, name in enumerate(names) if name in _WRITES), None)
+    tool = _first_of(_WRITES, words)
     if tool is None:
         return False
+    name = PurePosixPath(words[tool]).name
     options = [word for word in words[tool + 1 :] if word.startswith("-")]
     files = [word for word in words[tool + 1 :] if not word.startswith("-")]
-    if names[tool] == "sed":
+    if name == "sed":
         # Its own text can hold a `;`, so the name of the log can be in another part.
         return any(_EDITS_IN_PLACE.fullmatch(word) for word in options)
-    if names[tool] == "tee":
+    if name == "tee":
         return any(_is_log(word) for word in files)
-    if names[tool] == "dd":
+    if name == "dd":
         return any(_is_log(word) for word in files if word.startswith("of="))
     if files and files[0] in _EMPTY_FILES:
         return True
@@ -227,6 +258,52 @@ def _writes_log(words: list[str]) -> bool:
     return bool(files) and _is_log(files[-1])
 
 
+def _replaces_log(words: list[str]) -> bool:
+    """Whether ln, install or rsync puts an empty file somewhere, in a command that names a log."""
+    tool = _first_of(_REPLACES, words)
+    if tool is None:
+        return False
+    # `find` ends its command with a backslash.
+    files = [word for word in words[tool + 1 :] if not word.startswith(("-", "\\"))]
+    # Earlier names can be the values of options.
+    source, target = files[-2:] if len(files) > 1 else ("", "")
+    # A name without a folder can be a log, for example after `cd /var/log`.
+    if source in _EMPTY_FILES and (_is_log(target) or not target.startswith("/")):
+        return True
+    # With options after the files, the last names can be their values. A file after a long option
+    # can be a value too, as in `rsync --exclude-from /dev/null`.
+    return any(
+        source in _EMPTY_FILES
+        and _is_log(target)
+        and following.startswith("-")
+        and not before.startswith("--")
+        for before, source, target, following in zip(
+            words[tool:], words[tool + 1 :], words[tool + 2 :], words[tool + 3 :], strict=False
+        )
+    )
+
+
+def _edits_with_perl(command: str) -> bool:
+    """Whether perl changes the files it reads, in a command that names a log."""
+    without_programs = _QUOTED_PERL_PROGRAM.sub(r"\1 program", command)
+    return any(_switches_edit_in_place(_words(part)) for part in _parts(without_programs))
+
+
+def _switches_edit_in_place(words: list[str]) -> bool:
+    tool = _first_of(frozenset({"perl"}), words)
+    if tool is None:
+        return False
+    has_program = False
+    for word in words[tool + 1 :]:
+        if _PERL_EDITS_IN_PLACE.fullmatch(word):
+            return True
+        has_program = has_program or _PERL_PROGRAM.fullmatch(word) is not None
+        if not has_program and not word.startswith("-"):
+            # A script. What follows are its own options.
+            return False
+    return False
+
+
 def _stops_monitoring(command: str) -> bool:
     words = _words(command)
     names = {PurePosixPath(word).name for word in words}
@@ -234,17 +311,63 @@ def _stops_monitoring(command: str) -> bool:
         return True
     if "auditctl" in names and _AUDIT_OFF.search(" ".join(words)):
         return True
-    if names & _PACKAGE_TOOLS and any(
-        name.endswith(_REMOVES_AFTER_NAME) and _MONITORING.fullmatch(name) for name in names
+    if _removes_monitoring([_words(part) for part in _parts(command)]):
+        return True
+    return bool(names & _STOPS) and bool(_monitoring_in(words))
+
+
+def _removes_monitoring(commands: list[list[str]]) -> bool:
+    real = [words for words in commands if not _only_simulates(words)]
+    if any(
+        _uses_package_tool(words) and _REMOVES_UNUSED & set(words) and _removable(words)
+        for words in real
     ):
         return True
-    stops = names & _STOPS or (names & _PACKAGE_TOOLS and _REMOVES & set(words))
-    return bool(stops) and any(_MONITORING.fullmatch(name.lstrip("^")) for name in names)
+    # The name can be in another command of the line than the tool, for example before `xargs`.
+    words = [word for command in real for word in command]
+    removable = _removable(words)
+    return _uses_package_tool(words) and (
+        any(name.endswith(_REMOVES_AFTER_NAME) for name in removable)
+        or bool(removable and _REMOVES & set(words))
+    )
+
+
+def _only_simulates(words: list[str]) -> bool:
+    tool = _first_of(_PACKAGE_TOOLS, words)
+    if tool is None:
+        return False
+    others = [word for word in words[tool + 1 :] if word not in _SIMULATES]
+    return len(others) < len(words[tool + 1 :]) and all(
+        word in _PLAIN_OPTIONS or _PLAIN_NAME.fullmatch(word) for word in others
+    )
+
+
+def _uses_package_tool(words: list[str]) -> bool:
+    return _first_of(_PACKAGE_TOOLS, words) is not None
+
+
+def _removable(words: list[str]) -> frozenset[str]:
+    return frozenset(
+        name for name in _monitoring_in(words) if not name.endswith(_INSTALLS_AFTER_NAME)
+    )
+
+
+def _monitoring_in(words: list[str]) -> frozenset[str]:
+    """The names of programs and packages that watch the machine."""
+    names = (PurePosixPath(word).name for word in words)
+    return frozenset(name for name in names if _MONITORING.fullmatch(name.lstrip("^")))
+
+
+def _first_of(tools: frozenset[str], words: list[str]) -> int | None:
+    """The position of the first word that is one of these programs, with or without its folder."""
+    return next(
+        (number for number, word in enumerate(words) if PurePosixPath(word).name in tools), None
+    )
 
 
 def _parts(command: str) -> list[str]:
     """The single commands of a line, without what they redirect."""
-    return re.split(r"[;|&\n]+", re.sub(r"[0-9]*>+[|&]?\s*[^\s;|&<>]*", " ", command))
+    return re.split(r"[;|&\n]+", _REDIRECTED.sub(" ", command))
 
 
 def _words(command: str) -> list[str]:
@@ -265,21 +388,36 @@ def _is_within(word: str, place: re.Pattern[str]) -> bool:
 
 
 def makes_access_easier(diff: str, path: str = "") -> bool:
-    """A new line lets someone sign in or act as administrator more easily."""
+    """A new line, or one turned into a comment, makes it easier to sign in or be administrator."""
     removed, added = _changed_lines(diff)
     new = set(added) - set(removed)
     patterns = _MAKES_ACCESS_EASIER
     if _SUDOERS.fullmatch(path):
         patterns = (*patterns, _SUDO_RIGHT)
-    return bool(new_group_members(diff)) or any(
-        pattern.match(line) for line in new for pattern in patterns
+    if path in _ROOT_KEYS:
+        patterns = (*patterns, _KEY)
+    groups = ADMINISTRATOR_GROUPS | _GROUPS_NEAR_ADMINISTRATOR
+    return (
+        (path == _GROUPS and bool(_members(added, groups) - _members(removed, groups)))
+        or any(pattern.match(line) for line in new for pattern in patterns)
+        or (_SSH_SERVER_FILES.fullmatch(path) is not None and _accepts_passwords(removed, added))
+    )
+
+
+def _accepts_passwords(removed: list[str], added: list[str]) -> bool:
+    """`PasswordAuthentication no` became a comment, and no other new line says the same."""
+    comments = (line.lstrip("# \t") for line in set(added) - set(removed) if line.startswith("#"))
+    return (
+        any(_REFUSES_PASSWORDS.match(line) for line in removed)
+        and any(_REFUSES_PASSWORDS.match(line) for line in comments)
+        and not any(_REFUSES_PASSWORDS.match(line) for line in added)
     )
 
 
 def new_group_members(diff: str) -> frozenset[GroupMember]:
     """Accounts that a change of /etc/group adds to an administrator group."""
     removed, added = _changed_lines(diff)
-    return _members(added) - _members(removed)
+    return _members(added, ADMINISTRATOR_GROUPS) - _members(removed, ADMINISTRATOR_GROUPS)
 
 
 def new_full_administrators(diff: str) -> frozenset[str]:
@@ -333,12 +471,12 @@ def _lines(diff: str) -> list[str]:
     return diff.removesuffix("\n").split("\n")
 
 
-def _members(lines: list[str]) -> frozenset[GroupMember]:
+def _members(lines: list[str], groups: frozenset[str]) -> frozenset[GroupMember]:
     parts = (line.split(":") for line in lines)
     return frozenset(
         GroupMember(name=member, group=part[0])
         for part in parts
-        if len(part) == _GROUP_PARTS and part[0] in ADMINISTRATOR_GROUPS
+        if len(part) == _GROUP_PARTS and part[0] in groups
         for member in part[3].split(",")
         if member
     )
