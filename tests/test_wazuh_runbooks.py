@@ -5,10 +5,11 @@ import logging
 import os
 import shutil
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urlsplit
 
 import pytest
 from attached_errors import text_of_error_and_attached
+from pydantic import AnyHttpUrl
 from wazuh_indexer import load_script
 from wazuh_samples import RUNBOOK_DOCUMENTS, SAMPLES_FOLDER
 
@@ -465,8 +466,8 @@ def test_a_file_name_is_encoded_and_stays_under_the_address(
     (link,) = links_for(folder, "2902", "https://wiki.internal/a")
 
     assert link == f"https://wiki.internal/a/{encoded}"
-    # What a browser makes of a link on a page of the same site.
-    assert urljoin("https://wiki.internal/other/page", link) == link
+    # Pydantic reads an address as a browser does, which would take out a part such as "..".
+    assert str(AnyHttpUrl(link)) == link
     assert unquote(urlsplit(link).path) == f"/a/{file_name}"
 
 

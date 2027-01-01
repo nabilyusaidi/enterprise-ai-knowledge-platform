@@ -1,5 +1,7 @@
 """Checks the base address of the runbooks: which ones are accepted, and that errors hide them."""
 
+import time
+
 import pytest
 from attached_errors import text_of_error_and_attached
 
@@ -25,6 +27,7 @@ def test_the_address_is_optional(environment: dict[str, str]) -> None:
         "https://wiki.internal:8443/runbooks",
         "http://127.0.0.1:8080/a/b",
         "http://[::1]:8080/a",
+        "https://[2001:DB8::1]/a",
         "https://wiki.internal/a%20b/-/blob/main/v1.2/~nabil/a@b",
         "https://wiki.internal/...",
     ],
@@ -99,5 +102,8 @@ def test_a_wrong_address_is_refused_without_showing_it(address: str) -> None:
 
 
 def test_a_long_wrong_address_is_refused_quickly() -> None:
+    started = time.monotonic()
+
     with pytest.raises(RunbookSettingsError):
         load_runbook_settings({VARIABLE: "https://host" + "/a%20" * 100_000 + "?"})
+    assert time.monotonic() - started < 5

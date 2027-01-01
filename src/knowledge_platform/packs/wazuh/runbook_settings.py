@@ -12,7 +12,7 @@ from knowledge_platform.core import ReadOnlyModel
 _VARIABLES = {"url": "PACK_WAZUH__RUNBOOKS_URL"}
 # The server with an optional port, then the parts of the path. A part is never empty.
 _ADDRESS = re.compile(
-    r"(https?://(?:[\w-]+(?:\.[\w-]+)*|\[[0-9a-f:]+\])(?::(\d{1,5}))?"
+    r"(https?://(?:[\w-]+(?:\.[\w-]+)*|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?"
     r"((?:/(?:[\w.~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+)*))/?",
     re.ASCII,
 )

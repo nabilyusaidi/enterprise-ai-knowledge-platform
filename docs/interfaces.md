@@ -486,9 +486,9 @@ runbooks.find("2902")  # (): no runbook lists this rule
 - **In a conclusion, these errors are the `problem`.** When one file cannot be used, every conclusion names that file and shows no runbook. The log has the error once, from when the folder is read. When no runbook lists the rule, the `text` says so and names no similar one.
 - **The files are read once, when the checklist is built.** A changed or corrected file counts from the next checklist on.
 - **The link to a file is a base address plus the file name.** The base address is the variable `PACK_WAZUH__RUNBOOKS_URL`, such as `https://wiki.internal/runbooks`, which `load_runbook_settings` reads. Without it, no runbook has a link, and that is not an error.
-- **The base address is http or https**, with a host, and without a user name, a password, a query or a fragment. Anything else is a `RunbookSettingsError` that does not show the address. A slash at the end makes no difference.
+- **The base address is http or https**, with a host, and without a user name, a password, a query or a fragment. Its path has no empty part, no `.` or `..` as a part, and no character that must be encoded, such as a space. Anything else is a `RunbookSettingsError` that does not show the address. A slash at the end makes no difference.
 - **The file name is encoded**, so `new service.md` becomes `new%20service.md`, and no name can lead outside the base address. Nothing checks that the address really has the file.
-- **No program uses the setting yet**, because none shows a conclusion. The one that does must call `load_runbook_settings` when it starts and give the result to `alert_checklist`. When it runs in Docker, `compose.yaml` must pass the variable on.
+- **No program uses the setting yet**, because none shows a conclusion. The one that does must call `load_runbook_settings` when it starts and give the result to `alert_checklist`. When it runs in Docker, `deploy/platform/compose.yaml` must pass the variable on, and `deploy/platform/.env.example` must name it.
 - **Links inside the steps are work for the page.** They can lead to another runbook, such as `[login after failures](login-after-failures.md)`, that is not in the same result.
 
 ## Reports
