@@ -42,6 +42,8 @@ _MOST_VALUES = 100
 # and 5551, so those would count twice.
 REAL_ACCOUNT_RULES = frozenset({"5760", "5763"})
 UNKNOWN_NAME_RULES = UNKNOWN_ACCOUNT_RULES
+# The agent lost its connection, or was stopped. Both are only level 3.
+AGENT_STOPPED_RULES = frozenset({"504", "506"})
 FAILURE_ACTIVITIES = frozenset({"login_failed", "repeated_login_failures"})
 SIGN_IN = "login_succeeded"
 COMMAND = "administrator_command"
@@ -91,6 +93,11 @@ def alert_checks(surroundings: Surroundings) -> tuple[Check, ...]:
             f"How many alerts of level {SERIOUS_LEVEL} or higher were near, and how many are of"
             " rules we know?",
             _serious_alerts,
+        ),
+        check(
+            "agent_stopped",
+            "Did the Wazuh agent of the machine stop within 60 minutes before or after?",
+            _agent_stopped,
         ),
         check("on_source", "What happened on the source machine 3 hours before?", _on_source),
         check(
@@ -377,6 +384,14 @@ def _serious_alerts(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
             for query in (_with(place, rule_id=frozenset(ACTIVITIES)), place)
         )
     )
+
+
+def _agent_stopped(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    moment, machine = given.record.occurred_at, given.record.fields["machine"]
+    search = _query(
+        given, moment - NEAR, moment + NEAR, machine=machine, rule_id=AGENT_STOPPED_RULES
+    )
+    return CheckPlan(searches=(search,))
 
 
 def _on_source(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
