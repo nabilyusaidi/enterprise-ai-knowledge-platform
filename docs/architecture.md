@@ -184,9 +184,10 @@ Nine more checks run after check 6. Some alerts do not name who acted, the first
 
 | Result | What the text says |
 | --- | --- |
-| Found | The source address, the time range, and up to three sign-ins with their account, machine and time, earliest first. "At least" when the list is incomplete |
-| Nothing found | That no sign-in was found for the address in the time range. When that is known only for a part of the range, it says up to when |
-| Nothing found, but the newest alert is not later than the investigated one, or its time is not known | That it is not known whether a sign-in worked |
+| Found | The source address, the time range, and up to three sign-ins with their account, machine and time, earliest first. "At least" when the list is incomplete. When the data is known only for a part of the range, it says after when there can be more |
+| Found, but the list was cut off | The same, and that only the newest sign-ins were read. The search returns the newest 100, so earlier ones, perhaps the first, are not named |
+| Nothing found | That no sign-in was found for the address since the alert, and that an earlier one is not part of the answer. When this is known only for a part of the range, the text starts with that limit |
+| Nothing found, but the newest alert is less than 2 seconds later than the investigated one, or its time is not known | That it is not known whether a sign-in worked |
 | Failed, or incomplete with nothing found | That it is not known whether a sign-in worked, and why |
 | Did not apply | That the alert has no source address |
 

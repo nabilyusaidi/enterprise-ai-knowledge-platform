@@ -43,6 +43,17 @@ _MOST_VALUES = 100
 _MOST_NAMED = 3
 # Someone else can choose a name in an alert, so a long one is cut off.
 _LONGEST_NAME = 64
+# Invisible and blank characters, and curly quotes, that `repr` leaves as they are.
+_ESCAPED = {
+    code: f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+    for code in (
+        *(0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0),
+        *range(0x180B, 0x1810),
+        *range(0xFE00, 0xFE10),
+        *range(0xE0100, 0xE01F0),
+        *(0x2018, 0x2019, 0x201C, 0x201D),
+    )
+}
 
 # The sign-in alerts of the SSH server. The login system reports the same attempts again as 5503
 # and 5551, so those would count twice.
@@ -290,42 +301,69 @@ def _say_whether_it_worked(record: Record, result: CheckResult) -> str:
 
 
 def _say_what_followed(result: CheckResult, sign_in: str, address: str) -> str:
-    unknown = f"It is not known whether any {sign_in} from {address} worked"
+    unknown = f"It is not known whether any {sign_in} from {address} worked since this alert"
     if not result.searches:
         return f"{unknown}, because the check failed."
     (outcome,) = result.searches
     start, end = outcome.search.occurred_from, outcome.search.occurred_before
-    between = f"between {_time(start)} and {_time(end)}"
-    found = sorted(result.records, key=lambda item: item.occurred_at)
-    if found:
-        number = f"{'at least ' if outcome.incomplete else ''}{len(found)}"
-        plural = "" if len(found) == 1 else "s"
-        named = "; ".join(_named(item) for item in found[:_MOST_NAMED])
-        more = f"; and {len(found) - _MOST_NAMED} more" if len(found) > _MOST_NAMED else ""
-        return f"Yes, {number} {sign_in}{plural} from {address} {between}: {named}{more}."
+    searched = f"from {_time(start)} until {_time(end)}"
+    if result.records:
+        plural = "" if len(result.records) == 1 else "s"
+        number = f"{'at least ' if outcome.incomplete else ''}{len(result.records)}"
+        found = f"Yes, {number} {sign_in}{plural} from {address} since this alert, {searched}"
+        who = _say_who(result.records, is_cut_off=outcome.has_more)
+        return f"{found}{who} {_say_what_is_missing(outcome.known_until, end)}".rstrip()
     if outcome.incomplete:
-        return f"{unknown} {between}. {outcome.problem or 'The list of results is incomplete'}."
+        return f"{unknown}, {searched}. {outcome.problem or 'The list of results is incomplete'}."
     known = outcome.known_until
-    if known is None or known <= start:
-        return f"{unknown} {between}. It is not known whether later alerts have arrived."
-    nothing = f"No {sign_in} from {address} was found {between}."
+    # So close to the alert, a sign-in can still be on its way.
+    if known is None or known - start < READING_DELAY:
+        return f"{unknown}, {searched}. It is not known whether later alerts have arrived."
+    nothing = f"{sign_in} from {address} was found since this alert"
+    before = "An earlier sign-in, also one just before this alert, is not part of this answer."
     if known < end:
-        return f"{nothing} This is known only up to {_time(known)}, so a later one can be missing."
-    return nothing
+        later = f"Later, until {_time(end)}, is not known."
+        return f"Up to {_time(known)}, no {nothing} at {_time(start)}. {later} {before}"
+    return f"No {nothing}, {searched}. {before}"
+
+
+def _say_what_is_missing(known: datetime | None, end: datetime) -> str:
+    if known is None:
+        return "There can be more, because the time of the newest alert is not known."
+    if known < end:
+        return f"After {_time(known)}, there can be more that are not known yet."
+    return ""
+
+
+def _say_who(records: tuple[Record, ...], *, is_cut_off: bool) -> str:
+    """The earliest sign-ins. The search gives the newest first, so a list that was cut off
+    misses the first ones."""
+    earliest = sorted(records, key=lambda item: item.occurred_at)[:_MOST_NAMED]
+    more = len(records) - len(earliest)
+    named = "; ".join(_named(item) for item in earliest) + (f"; and {more} more" if more else "")
+    if not is_cut_off:
+        return f": {named}."
+    return (
+        ". Only the newest sign-ins were read, so earlier ones, perhaps the first, are not named."
+        f" The earliest of those read: {named}."
+    )
 
 
 def _named(item: Record) -> str:
-    account, machine = item.fields.get("account"), item.fields["machine"]
+    account, machine = item.fields.get("account"), item.fields.get("machine")
     who = f"account {_quoted(account)}" if account else "an account without a name"
-    return f"{who} on {_quoted(machine)} at {_time(item.occurred_at)}"
+    where = _quoted(machine) if machine else "a machine without a name"
+    return f"{who} on {where} at {_time(item.occurred_at)}"
 
 
 def _quoted(name: str) -> str:
-    return repr(name if len(name) <= _LONGEST_NAME else f"{name[:_LONGEST_NAME]}...")
+    shown = repr(name[:_LONGEST_NAME]).translate(_ESCAPED)
+    return shown if len(name) <= _LONGEST_NAME else f"{shown} (name cut off)"
 
 
 def _time(moment: datetime) -> str:
-    return moment.isoformat(timespec="seconds")
+    """Never rounded, because a rounded time could name a moment that was not searched."""
+    return moment.isoformat(timespec="auto" if moment.microsecond % 1000 else "milliseconds")
 
 
 def _what_next(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:

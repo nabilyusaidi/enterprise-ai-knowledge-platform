@@ -159,7 +159,7 @@ def first_result(
     record: Record,
     answer: SearchResults[RecordEvidence] | Exception,
     *,
-    newest: int | None = 3600,
+    newest: float | None = 3600,
 ) -> CheckResult:
     """The first result an hour after the alert. `newest` is in seconds after the alert."""
     now = after(NOON, 3600)
@@ -183,7 +183,8 @@ def answer(*records: Record, **changes: object) -> SearchResults[RecordEvidence]
 
 
 FAILED_SIGN_IN = failures(NOON, MAIL, OUTSIDE, "tomas", 1)[0]
-HOUR = "between 2026-10-06T12:00:00+00:00 and 2026-10-06T13:00:00+00:00"
+HOUR = "since this alert, from 2026-10-06T12:00:00.000+00:00 until 2026-10-06T13:00:00.000+00:00"
+NOT_BEFORE = "An earlier sign-in, also one just before this alert, is not part of this answer."
 
 
 def test_the_first_text_names_the_sign_in_its_time_and_its_account() -> None:
@@ -191,7 +192,7 @@ def test_the_first_text_names_the_sign_in_its_time_and_its_account() -> None:
     assert result.name == "did_it_work"
     assert result.text == (
         f"Yes, 1 sign-in from {OUTSIDE} {HOUR}:"
-        " account 'ines' on 'files-02' at 2026-10-06T12:01:30+00:00."
+        " account 'ines' on 'files-02' at 2026-10-06T12:01:30.000+00:00."
     )
 
 
@@ -207,31 +208,76 @@ def test_the_first_text_names_three_sign_ins_and_counts_the_others() -> None:
     assert text.endswith("; and 2 more.")
 
 
-@pytest.mark.parametrize("changes", [{"has_more": True}, {"unreadable": 1}])
-def test_an_incomplete_list_with_a_sign_in_says_at_least(changes: dict[str, object]) -> None:
+@pytest.mark.parametrize(
+    ("newest", "more"),
+    [
+        (600, "After 2026-10-06T12:10:00.000+00:00, there can be more that are not known yet."),
+        (None, "There can be more, because the time of the newest alert is not known."),
+    ],
+)
+def test_a_found_sign_in_does_not_hide_that_later_is_not_known(
+    newest: int | None, more: str
+) -> None:
     login = sign_in(after(NOON, 90), FILES, OUTSIDE, "ines")
-    result = first_result(FAILED_SIGN_IN, answer(login, **changes))
+    result = first_result(FAILED_SIGN_IN, answer(login), newest=newest)
+    assert result.status is CheckStatus.FOUND
+    assert result.text.startswith(f"Yes, 1 sign-in from {OUTSIDE} {HOUR}: account 'ines' on")
+    assert result.text.endswith(f". {more}")
+
+
+def test_an_unreadable_alert_next_to_a_sign_in_says_at_least() -> None:
+    login = sign_in(after(NOON, 90), FILES, OUTSIDE, "ines")
+    result = first_result(FAILED_SIGN_IN, answer(login, unreadable=1))
     assert result.status is CheckStatus.FOUND
     assert result.text.startswith("Yes, at least 1 sign-in from")
 
 
-@pytest.mark.parametrize(
-    ("newest", "ending"),
-    [
-        (3600, f"{HOUR}."),
-        (
-            600,
-            "This is known only up to 2026-10-06T12:10:00+00:00, so a later one can be missing.",
-        ),
-    ],
-)
-def test_the_first_text_says_that_no_sign_in_was_found_and_up_to_when(
-    newest: int, ending: str
-) -> None:
-    result = first_result(FAILED_SIGN_IN, answer(), newest=newest)
+def test_a_list_that_was_cut_off_does_not_pass_for_the_first_sign_ins() -> None:
+    """The search gives the newest 100, so the first 50 of these are missing."""
+    logins = [
+        sign_in(after(NOON, number), MAIL, OUTSIDE, f"user{number}") for number in range(1, 151)
+    ]
+    text = result_of("did_it_work", FAILED_SIGN_IN, *logins).text
+    assert text.startswith(f"Yes, at least 100 sign-ins from {OUTSIDE} since this alert, from")
+    assert (
+        ". Only the newest sign-ins were read, so earlier ones, perhaps the first, are not named."
+        " The earliest of those read: account 'user51' on"
+    ) in text
+    assert "'user53'" in text
+    assert "'user1'" not in text
+    assert text.endswith("; and 97 more.")
+
+
+def test_a_text_without_a_sign_in_is_only_about_the_time_since_the_alert() -> None:
+    just_before = sign_in(after(NOON, -0.1), MAIL, OUTSIDE, "tomas")
+    result = result_of("did_it_work", FAILED_SIGN_IN, just_before)
     assert result.status is CheckStatus.NOTHING_FOUND
-    assert result.text.startswith(f"No sign-in from {OUTSIDE} was found {HOUR}.")
-    assert result.text.endswith(ending)
+    assert result.text == f"No sign-in from {OUTSIDE} was found {HOUR}. {NOT_BEFORE}"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"),
+    [(0.9, "12:00:00.900+00:00"), (0.0009, "12:00:00.000900+00:00")],
+    ids=["milliseconds", "microseconds"],
+)
+def test_a_text_never_names_a_moment_that_was_not_searched(seconds: float, shown: str) -> None:
+    record = failures(after(NOON, seconds), MAIL, OUTSIDE, "tomas", 1)[0]
+    earlier = sign_in(after(NOON, seconds / 2), MAIL, OUTSIDE, "tomas")
+    result = result_of("did_it_work", record, earlier)
+    assert result.status is CheckStatus.NOTHING_FOUND
+    assert f"since this alert, from 2026-10-06T{shown} until" in result.text
+
+
+@pytest.mark.parametrize("newest", [2, 600])
+def test_a_limit_of_what_is_known_comes_first(newest: int) -> None:
+    result = first_result(FAILED_SIGN_IN, answer(), newest=newest)
+    known = after(NOON, newest).isoformat(timespec="milliseconds")
+    assert result.status is CheckStatus.NOTHING_FOUND
+    assert result.text == (
+        f"Up to {known}, no sign-in from {OUTSIDE} was found"
+        " since this alert at 2026-10-06T12:00:00.000+00:00."
+        f" Later, until 2026-10-06T13:00:00.000+00:00, is not known. {NOT_BEFORE}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -254,9 +300,13 @@ def test_without_a_full_answer_it_is_not_known_whether_it_worked(
     )
 
 
-@pytest.mark.parametrize("newest", [None, -7200, 0], ids=["no age", "before", "the alert"])
-def test_data_that_ends_before_the_time_range_never_says_that_none_was_found(
-    newest: int | None,
+@pytest.mark.parametrize(
+    "newest",
+    [None, -7200, 0, 0.001, 1.999],
+    ids=["no age", "before", "the alert", "a moment later", "within the reading delay"],
+)
+def test_data_that_ends_around_the_alert_never_says_that_none_was_found(
+    newest: float | None,
 ) -> None:
     result = first_result(FAILED_SIGN_IN, answer(), newest=newest)
     # The rules already ask for data that is recent enough, so the status stays the same.
@@ -276,7 +326,8 @@ def test_a_check_that_crashes_does_not_know_whether_it_worked() -> None:
         problem="did_it_work failed: KeyError",
     )
     assert check.describe(FAILED_SIGN_IN, crashed) == (
-        f"It is not known whether any sign-in from {OUTSIDE} worked, because the check failed."
+        f"It is not known whether any sign-in from {OUTSIDE} worked since this alert,"
+        " because the check failed."
     )
 
 
@@ -303,7 +354,7 @@ def test_an_alert_that_is_a_sign_in_says_so_first(
     text = first_result(sign_in(NOON, MAIL, OUTSIDE, "tomas"), given).text
     assert text.startswith(
         "The alert itself is a sign-in that worked:"
-        f" account 'tomas' on 'mail-01' at 2026-10-06T12:00:00+00:00. {rest}"
+        f" account 'tomas' on 'mail-01' at 2026-10-06T12:00:00.000+00:00. {rest}"
     )
 
 
@@ -312,7 +363,7 @@ def test_a_sign_in_without_an_address_still_says_that_it_worked() -> None:
     assert first_result(record, answer()).text == (
         "Did not apply: the alert has no source address, so there is no source to follow."
         " The alert itself is a sign-in that worked:"
-        " account 'tomas' on 'mail-01' at 2026-10-06T12:00:00+00:00."
+        " account 'tomas' on 'mail-01' at 2026-10-06T12:00:00.000+00:00."
     )
 
 
@@ -321,7 +372,39 @@ def test_a_name_in_the_first_text_is_quoted_and_cut_off() -> None:
     text = first_result(FAILED_SIGN_IN, answer(login)).text
     assert "\n" not in text
     assert "y" * 80 not in text
-    assert "yyy...' on 'mail-01' at" in text
+    assert "yyy' (name cut off) on 'mail-01' at" in text
+
+
+HIDDEN_OR_QUOTES = [
+    *(0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0),
+    *range(0x180B, 0x1810),
+    *range(0xFE00, 0xFE10),
+    *range(0xE0100, 0xE01F0),
+    *(0x2018, 0x2019, 0x201C, 0x201D),
+    # Python escapes these by itself: a right-to-left mark, a hidden space and a line separator.
+    *(0x202E, 0x200B, 0x2028, 0x00A0),
+]
+
+
+def test_a_character_that_hides_or_closes_a_name_is_escaped() -> None:
+    """In one alert for each, so that no character is forgotten."""
+    for code in HIDDEN_OR_QUOTES:
+        login = sign_in(after(NOON, 90), f"mail{chr(code)}", OUTSIDE, f"ines{chr(code)}")
+        text = first_result(FAILED_SIGN_IN, answer(login)).text
+        assert chr(code) not in text, hex(code)
+        assert text.count(f"{code:x}'") == 2, hex(code)
+
+
+@pytest.mark.parametrize("name", ["José", "Jose\u0301", "Zoë", "李雷", "Ольга"])
+def test_a_real_name_stays_readable(name: str) -> None:
+    login = sign_in(after(NOON, 90), MAIL, OUTSIDE, name)
+    assert f"account '{name}' on" in first_result(FAILED_SIGN_IN, answer(login)).text
+
+
+def test_an_empty_name_is_called_missing() -> None:
+    login = sign_in(after(NOON, 90), "", OUTSIDE, "")
+    text = first_result(FAILED_SIGN_IN, answer(login)).text
+    assert ": an account without a name on a machine without a name at 2026" in text
 
 
 def test_usual_counts_the_same_rule_on_the_same_machine_before_the_alert() -> None:
