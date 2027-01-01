@@ -1,4 +1,4 @@
-"""Checks that the links between our documents lead to a file and heading that exist."""
+"""Checks that links between our documents work, and that the README links every setup guide."""
 
 import re
 import shutil
@@ -13,6 +13,7 @@ CODE_BLOCK = re.compile(r"^( *)(`{3,})[^`\n]*\n.*?^ *\2`* *$", re.MULTILINE | re
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 # [text](target), with or without a title, and [name]: target.
 LINK = re.compile(r"(?:\]\(|^ {0,3}\[[^\]\n]+\]: +)([^)\s]+)", re.MULTILINE)
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 HEADING = re.compile(r"^#{1,6} +(.+?) *$", re.MULTILINE)
 
 
@@ -50,9 +51,13 @@ def anchors(document: Path) -> set[str]:
     return found
 
 
+def text_without_code(document: Path) -> str:
+    return INLINE_CODE.sub("", text_without_code_blocks(document))
+
+
 def broken_links(document: Path) -> list[str]:
     broken = []
-    for link in LINK.findall(INLINE_CODE.sub("", text_without_code_blocks(document))):
+    for link in LINK.findall(text_without_code(document)):
         if re.match(r"[a-z]+:", link):
             continue
         file_name, _, anchor = unquote(link).partition("#")
@@ -62,6 +67,17 @@ def broken_links(document: Path) -> list[str]:
         ):
             broken.append(link)
     return broken
+
+
+def guides_not_linked(page: Path, folder: Path) -> list[str]:
+    """The guides in a folder that a page does not show a link to."""
+    links = LINK.findall(HTML_COMMENT.sub("", text_without_code(page)))
+    linked = {(page.parent / unquote(link).partition("#")[0]).resolve() for link in links}
+    return sorted(
+        str(guide.relative_to(folder))
+        for guide in folder.rglob("*.md")
+        if guide.resolve() not in linked
+    )
 
 
 @pytest.mark.parametrize("document", documents(), ids=lambda path: str(path.relative_to(ROOT)))
@@ -94,4 +110,33 @@ def test_a_missing_file_or_heading_is_found(tmp_path: Path) -> None:
         "#gone",
         "old.md",
         "lost.md",
+    ]
+
+
+def test_the_readme_links_every_setup_guide() -> None:
+    folder = ROOT / "docs" / "setup"
+    assert folder.is_dir()
+    assert guides_not_linked(ROOT / "README.md", folder) == []
+
+
+def test_a_guide_without_a_link_is_found(tmp_path: Path) -> None:
+    folder = tmp_path / "setup"
+    (folder / "lab").mkdir(parents=True)
+    names = ("linked", "part", "only-named", "only-code", "hidden", "other-folder", "lab/inner")
+    for name in names:
+        (folder / f"{name}.md").touch()
+    page = tmp_path / "page.md"
+    page.write_text(
+        "[a](setup/linked.md) [b](setup/part.md#run) setup/only-named.md "
+        "`[c](setup/only-code.md)` [d](other-folder.md)\n"
+        "<!-- [e](setup/hidden.md)\n-->\n",
+        encoding="utf-8",
+    )
+
+    assert guides_not_linked(page, folder) == [
+        "hidden.md",
+        "lab/inner.md",
+        "only-code.md",
+        "only-named.md",
+        "other-folder.md",
     ]
