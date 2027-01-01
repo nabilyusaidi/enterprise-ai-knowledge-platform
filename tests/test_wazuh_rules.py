@@ -48,6 +48,11 @@ SSHD = "/etc/ssh/sshd_config"
 COMMENT = "42a43\n> # SSH settings of files-02\n"
 ROOT_MAY_SIGN_IN = "18c18\n< PermitRootLogin no\n---\n> PermitRootLogin yes\n"
 IN_SUDO = "5c5\n< sudo:x:27:tomas\n---\n> sudo:x:27:tomas,mosquitto\n"
+IN_LXD = "9c9\n< lxd:x:110:\n---\n> lxd:x:110:mosquitto\n"
+IN_DISK = "7c7\n< disk:x:6:\n---\n> disk:x:6:mosquitto\n"
+ROOT_KEYS = "/root/.ssh/authorized_keys"
+KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample eve@laptop"
+PASSWORDS_BY_DEFAULT = "57c57\n< PasswordAuthentication no\n---\n> #PasswordAuthentication no\n"
 
 type Scene = tuple[Record, list[Record]]
 # A scene that must not be noise, with the proof that its own detail is the cause: the same scene
@@ -176,6 +181,12 @@ REAL = {
         by_tomas("/usr/bin/sh -c 'echo > /var/log/auth.log'"),
         by_tomas("/usr/bin/journalctl --vacuum-time=1s"),
         by_tomas("/usr/bin/cp /dev/null //var/log/auth.log"),
+        by_tomas("/usr/bin/apt autoremove wazuh-agent"),
+        by_tomas("/usr/bin/apt autopurge wazuh-agent"),
+        by_tomas("/usr/bin/ln -sf /dev/null /var/log/auth.log"),
+        by_tomas("/usr/bin/install /dev/null /var/log/auth.log"),
+        by_tomas("/usr/bin/rsync /dev/null /var/log/auth.log"),
+        by_tomas("/usr/bin/perl -i -ne 'print unless /203.0.113/' /var/log/auth.log"),
     ],
     "new_administrator": [
         (new_account(NOON, FILES, "backup2", uid=0), []),
@@ -192,6 +203,10 @@ REAL = {
         (file_alert(NOON, MAIL, "/etc/sudoers", "9a10\n> priya ALL=(ALL) NOPASSWD: ALL\n"), []),
         (file_alert(NOON, MAIL, "/etc/group", IN_SUDO), []),
         (file_alert(NOON, MAIL, "/etc/sudoers.d/eve", "0a1\n> eve ALL=ALL\n"), []),
+        (file_alert(NOON, MAIL, "/etc/group", IN_LXD), []),
+        (file_alert(NOON, MAIL, "/etc/group", IN_DISK), []),
+        (file_alert(NOON, MAIL, ROOT_KEYS, f"1a2\n> {KEY}\n"), []),
+        (file_alert(NOON, MAIL, SSHD, PASSWORDS_BY_DEFAULT), []),
         # An administrator who signs in and opens the file afterwards explains nothing.
         (
             file_alert(NOON, FILES, SSHD, ROOT_MAY_SIGN_IN),
@@ -252,6 +267,49 @@ ALMOST_REAL = {
         [],
     ),
 }
+ALMOST_REAL_VARIANTS = (
+    {
+        "a removed key of root": (file_alert(NOON, MAIL, ROOT_KEYS, f"2d1\n< {KEY}\n"), []),
+        "a comment in the keys of root": (
+            file_alert(NOON, MAIL, ROOT_KEYS, "0a1\n> # Keys of the team\n"),
+            [],
+        ),
+        "a user joins an ordinary group": (
+            file_alert(NOON, MAIL, "/etc/group", "5a6\n> staff:x:50:helper\n"),
+            [],
+        ),
+        "the setting against passwords moved to another line": (
+            file_alert(
+                NOON,
+                MAIL,
+                SSHD,
+                "57d56\n< PasswordAuthentication no\n80a80\n> PasswordAuthentication no\n",
+            ),
+            [],
+        ),
+    }
+    | {
+        f"an administrator at work: {name}": by_ines(
+            file_alert(NOON, FILES, path, diff), "/usr/bin/nano /etc/hosts"
+        )
+        for name, path, diff in (
+            ("a user joins lxd", "/etc/group", IN_LXD),
+            ("a user joins disk", "/etc/group", IN_DISK),
+            ("a new key of root", ROOT_KEYS, f"1a2\n> {KEY}\n"),
+            ("the setting against passwords commented out", SSHD, PASSWORDS_BY_DEFAULT),
+        )
+    }
+    | {
+        f"a command that only looks harmful: {text}": by_tomas(text)
+        for text in (
+            "/usr/bin/apt autoremove",
+            "/usr/bin/ln -sf /var/log/syslog.1 /var/log/old.log",
+            "/usr/bin/install /var/log/auth.log /tmp/a",
+            "/usr/bin/rsync -a /var/log/auth.log /tmp/a",
+            "/usr/bin/perl -ne print /var/log/auth.log",
+        )
+    }
+)
 NOISE = {
     "planned_work": [scan(), planned_test()],
     "outside_scan": [outside_scan()],
@@ -429,7 +487,11 @@ def test_a_rule_that_is_met_gives_real_with_the_alerts(rule: str, scene: Scene) 
     assert {citation.ref for citation in found.proof.citations} <= known
 
 
-@pytest.mark.parametrize("scene", ALMOST_REAL.values(), ids=ALMOST_REAL)
+@pytest.mark.parametrize(
+    "scene",
+    [*ALMOST_REAL.values(), *ALMOST_REAL_VARIANTS.values()],
+    ids=[*ALMOST_REAL, *ALMOST_REAL_VARIANTS],
+)
 def test_an_alert_that_almost_meets_a_rule_is_not_real(scene: Scene) -> None:
     assert suggest(*scene).verdict == "needs_a_person"
 
@@ -439,6 +501,20 @@ def test_a_pattern_that_is_met_gives_noise_with_its_checks(pattern: str, scene: 
     found = suggest(*scene)
     assert (found.verdict, found.rule) == ("noise", pattern)
     assert found.proof.checks
+
+
+@pytest.mark.parametrize("group_change", [IN_LXD, IN_DISK], ids=["lxd", "disk"])
+def test_a_new_account_in_lxd_or_disk_is_not_real_while_an_administrator_is_at_work(
+    group_change: str,
+) -> None:
+    account = new_account(NOON, FILES, "mosquitto")
+    group = file_alert(after(NOON, 2), FILES, "/etc/group", group_change)
+    _, others = install(account)
+    assert suggest(account, [*others, group]).verdict == "needs_a_person"
+    assert suggest(group, [*others, account]).verdict == "needs_a_person"
+    # With nobody at work, only the change of the group is real.
+    assert suggest(group, [account]).rule == "easier_access"
+    assert suggest(account, [group]).verdict == "needs_a_person"
 
 
 # Dropping a check here would let a failed search pass without a word.
@@ -1068,6 +1144,24 @@ def test_planned_work_from_a_machine_without_an_address_explains_nothing() -> No
         "/usr/bin/apt-get install auditd-",
         "/usr/bin/apt-get -y install nginx rsyslog- wazuh-agent-",
         "/usr/bin/sh -c 'apt install \"auditd-\"'",
+        "/usr/bin/apt autoremove wazuh-agent",
+        "/usr/bin/apt autopurge wazuh-agent",
+        "/usr/bin/apt-get -y autoremove nginx auditd",
+        "/usr/bin/sh -c 'apt update; apt autoremove -y wazuh-agent'",
+        "/usr/bin/ln -sf /dev/null /var/log/auth.log",
+        "/usr/bin/ln -s -f -T /dev/null //var/log/auth.log",
+        "/usr/bin/sh -c 'cd /var/log && ln -sf /dev/null auth.log'",
+        "/usr/bin/find /var/log -name *.log -exec ln -sf /dev/null {} ;",
+        "/usr/bin/install /dev/null /var/log/auth.log",
+        "/usr/bin/install -m 640 -o syslog -g adm /dev/null /var/log/auth.log",
+        "/usr/bin/rsync /dev/null /var/log/auth.log",
+        "/usr/bin/rsync -a --inplace /dev/null /var/log/auth.log",
+        "/usr/bin/perl -i -ne 'print unless /203.0.113/' /var/log/auth.log",
+        "/usr/bin/perl -pi.bak -e s/eve/tomas/ /var/log/auth.log",
+        "/usr/bin/perl -pe s/eve/tomas/ -i /var/log/auth.log",
+        "/usr/bin/sh -c 'find /var/log -type f -exec install /dev/null {} \\;'",
+        "/usr/bin/perl -0pi -e s/eve/tomas/ /var/log/auth.log",
+        "/usr/bin/sh -c 'cd /var/log; perl -ni -e 1 auth.log'",
     ],
 )
 def test_a_command_that_hides_activity(command: str) -> None:
@@ -1098,6 +1192,27 @@ def test_a_command_that_hides_activity(command: str) -> None:
         "/usr/sbin/auditctl -e 1",
         "/usr/sbin/auditctl -l",
         "/usr/bin/echo -e 0",
+        "/usr/bin/apt autoremove",
+        "/usr/bin/apt-get autoremove --purge -y",
+        "/usr/bin/apt autoremove nginx",
+        "/usr/bin/sh -c 'apt autoremove -y; systemctl status wazuh-agent'",
+        "/usr/bin/ln -sf /var/log/syslog.1 /var/log/old.log",
+        "/usr/bin/ln -s /var/log/auth.log /tmp/a",
+        "/usr/bin/sh -c 'ln -sf /dev/null /etc/systemd/system/x.service; ls /var/log'",
+        "/usr/bin/sh -c 'cd /var/log; ln -sf syslog.1 old.log'",
+        "/usr/bin/install -m 600 /var/log/auth.log /tmp/a",
+        "/usr/bin/install -m 640 /srv/a.log /var/log/a.log 2>/dev/null",
+        "/usr/bin/install -d /var/log/app",
+        "/usr/bin/rsync -a /var/log/ /srv/copy/",
+        "/usr/bin/rsync -a --log-file=/var/log/rsync.log /dev/null /tmp/a",
+        "/usr/bin/apt-get install rsync",
+        "/usr/bin/perl -ne print /var/log/auth.log",
+        "/usr/bin/perl -Mstrict -ne print /var/log/auth.log",
+        "/usr/bin/perl -Ilib -ne print /var/log/auth.log",
+        "/usr/bin/perl -pi -e s/a/b/ /srv/a",
+        "/usr/bin/perl /srv/report.pl -input /var/log/auth.log",
+        "/usr/bin/rsync -a --exclude-from /dev/null /var/log/ copy/",
+        "/usr/bin/ln -s -t /var/log /dev/null",
     ],
 )
 def test_a_command_that_only_looks_like_hiding(command: str) -> None:
@@ -1156,6 +1271,10 @@ SUDOERS = "/etc/sudoers"
         ("#1002 ALL=ALL", SUDOERS),
         ("eve ALL=(ALL) ALL", "/srv/included"),
         ("eve ALL = NOPASSWD: ALL", "/srv/included"),
+        (KEY, ROOT_KEYS),
+        (f'from="10.0.0.1" {KEY}', ROOT_KEYS),
+        ("lxd:x:110:tomas", "/etc/group"),
+        ("disk:x:6:tomas", "/etc/group"),
     ],
 )
 def test_a_line_that_makes_access_easier(line: str, path: str) -> None:
@@ -1177,10 +1296,54 @@ def test_a_line_that_makes_access_easier(line: str, path: str) -> None:
         ("local parts=(a b)", "/etc/profile"),
         ('Environment="ALLOW=yes"', "/etc/systemd/system/x.service"),
         ("net.ipv4.ip_forward = 1", "/etc/sysctl.conf"),
+        ("# Keys of the team", ROOT_KEYS),
+        ("  # indented", ROOT_KEYS),
+        ("", ROOT_KEYS),
+        (KEY, "/etc/motd"),
+        ("staff:x:50:tomas", "/etc/group"),
+        ("lxd:x:110:", "/etc/group"),
     ],
 )
 def test_an_ordinary_setting_does_not_make_access_easier(line: str, path: str) -> None:
     assert not alert_text.makes_access_easier(f"1a2\n> {line}\n", path)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        ("PasswordAuthentication no", "#PasswordAuthentication no", SSHD),
+        ("PasswordAuthentication no", "# PasswordAuthentication no", SSHD),
+        ("passwordauthentication=no", "## passwordauthentication=no", SSHD),
+        ('PasswordAuthentication "no"', '#PasswordAuthentication "no"', f"{SSHD}.d/50-x.conf"),
+    ],
+)
+def test_passwords_refused_no_longer_makes_access_easier(old: str, new: str, path: str) -> None:
+    diff = f"5c5\n< {old}\n---\n> {new}\n"
+    assert alert_text.makes_access_easier(diff, path)
+    assert not alert_text.makes_access_easier(f"{diff}9a9\n> {old}\n", path)
+    assert not alert_text.makes_access_easier(f"{diff}9a9\n> PasswordAuthentication no\n", path)
+
+
+@pytest.mark.parametrize(
+    ("diff", "path"),
+    [
+        ("5a6\n> #PasswordAuthentication no\n", SSHD),
+        ("5c5\n< #PasswordAuthentication no\n---\n> PasswordAuthentication no\n", SSHD),
+        ("5c5\n< PasswordAuthentication no\n---\n> PasswordAuthentication  no\n", SSHD),
+        ("5c5\n< PasswordAuthentication yes\n---\n> #PasswordAuthentication yes\n", SSHD),
+        # The settings of the client say nothing about who may sign in here.
+        (PASSWORDS_BY_DEFAULT, "/etc/ssh/ssh_config"),
+    ],
+)
+def test_another_change_of_the_password_setting_does_not_make_access_easier(
+    diff: str, path: str
+) -> None:
+    assert not alert_text.makes_access_easier(diff, path)
+
+
+def test_a_key_of_root_that_was_removed_or_moved_does_not_make_access_easier() -> None:
+    assert not alert_text.makes_access_easier(f"2d1\n< {KEY}\n", ROOT_KEYS)
+    assert not alert_text.makes_access_easier(f"1d0\n< {KEY}\n5a5\n> {KEY}\n", ROOT_KEYS)
 
 
 def test_only_a_new_line_ends_a_changed_line() -> None:
@@ -1233,6 +1396,11 @@ def test_no_rule_trips_over_an_alert_with_few_fields() -> None:
         "new user: name=" + "a" * 50_000,
         "> " + "a-" * 50_000 + " pam_permit.s",
         ">" + " " * 100_000,
+        "> " + "#" * 100_000,
+        "1" * 50_000,
+        "/usr/bin/cat /var/log/a " + "1" * 50_000,
+        "/usr/bin/perl -" + "n" * 50_000 + "! /var/log/a",
+        "/usr/bin/sh -c 'ln /dev/null /var/log/a" + "; ln" * 20_000,
     ],
 )
 def test_a_long_odd_text_is_read_quickly(read: object, text: str) -> None:
