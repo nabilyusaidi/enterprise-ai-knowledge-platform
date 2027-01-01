@@ -64,6 +64,8 @@ action_log = Table(
     Column("step", Integer, primary_key=True, autoincrement=False),
     Column("event", Text, nullable=False),
     Column("at", DateTime(timezone=True), nullable=False),
+    # Only for a result that came in with a time before the last step.
+    Column("reported_at", DateTime(timezone=True)),
     Column("person", Text),
     Column("arguments", JSON(none_as_null=True)),
     Column("receipt", JSON(none_as_null=True)),
@@ -72,6 +74,9 @@ action_log = Table(
     Column("status", Text, nullable=False),
     CheckConstraint("step >= 1", name="step_starts_at_one"),
     CheckConstraint("isfinite(at)", name="real_time"),
+    CheckConstraint(
+        "reported_at >= '0001-01-01 00:00:00+00' AND reported_at < at", name="reported_time"
+    ),
 )
 
 # Written as fixed text, or PostgreSQL cannot match the queue's condition with this index.
@@ -224,8 +229,9 @@ async def _add_steps(connection: AsyncConnection, case: ActionCase, *, first: in
         added = await connection.scalar(
             insert(action_log)
             .values(
-                **entry.model_dump(mode="json", exclude={"at"}),
+                **entry.model_dump(mode="json", exclude={"at", "reported_at"}),
                 at=entry.at,
+                reported_at=entry.reported_at,
                 case_id=case.case_id,
                 step=step,
                 status=case.model_copy(update={"log": case.log[:step]}).status,
