@@ -47,7 +47,7 @@ To run the API in a container: see [Build and run the image](docs/setup/image.md
 
 To read the sources into the database: see [Run the worker](docs/setup/worker.md).
 
-To see it work with the saved alerts and runbooks: see [Load the samples](docs/setup/samples.md).
+To see it work with the saved alerts and asset list: see [Load the samples](docs/setup/samples.md).
 
 To turn text into embeddings on an NVIDIA GPU: see [Run the embedding server](docs/setup/embeddings.md).
 
