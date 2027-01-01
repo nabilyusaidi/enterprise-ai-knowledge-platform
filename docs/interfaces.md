@@ -316,23 +316,59 @@ A pack can have several sources. A security pack, for example, has alerts, runbo
 
 ### Checklists
 
-A `Checklist` applies to one kind of record from one source. It has checks, at least two possible verdicts, and instructions for the model.
+A `Checklist` applies to one kind of record from one source. It has checks, at least two possible verdicts, the rules for a verdict, and instructions for the model. `place_field` names the field with the machine or other place a record is about.
 
-A `Check` has a question and a planner: a function that takes the record and the access labels, and returns a `CheckPlan`.
+A `Check` has a question and a planner: a function that takes a `CheckInput` and returns a `CheckPlan`.
+
+| `CheckInput` part | Meaning |
+| --- | --- |
+| `record` | The investigated record |
+| `checked_at` | When the platform asked. "Up to now" ends here |
+| `access_labels` | The labels the person may see |
+| `earlier` | What the checks before this one found, each record once |
 
 | `CheckPlan` part | Example |
 | --- | --- |
 | `facts`: read from the record itself, without a search | "The address is inside our network" |
 | `searches`: a `RecordQuery`, a `RecordCount` or a `DocumentQuery` | Alerts from the same address in the last 30 days |
 
-- **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The report says the check did not apply. It is never left out without a word.
-- **A check cannot widen access.** `check.plan(record, access_labels)` raises `AccessLabelError` when the record or a search has a label that was not given.
-- **A check that fails raises `CheckError`** with the name of the check. The report says so, and the other checks still run.
+- **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The result says the check did not apply. It is never left out without a word.
+- **A check cannot widen access.** `check.plan(given)` raises `AccessLabelError` when the record or a search has a label that was not given.
+- **A check that crashes or returns something else than a plan raises `CheckError`** with the name of the check. The result says so, and the other checks still run.
 - **Facts are data, never instructions**, because they can quote the source.
+
+### Rules for a verdict
+
+`VerdictRules` names three of the checklist's verdicts, and holds the rules that lead to them.
+
+| Part | Meaning |
+| --- | --- |
+| `harmful`, `harmful_verdict` | One rule that is met is enough |
+| `harmless`, `harmless_verdict` | One pattern is met, no block is met, and every check that the pattern or a block needs ran in full |
+| `blocks` | What stops a harmless verdict |
+| `undecided_verdict` | Everything else |
+
+- **A `Rule` has a function `judge`**, which takes a `CaseFile` (the record and all results) and returns a `Proof` or `None`. `needs` names the checks it depends on.
+- **A `Proof` has a reason and at least one citation.** `checks` names the checks it rests on besides the cited records.
+- **Every citation must be part of the investigation**, and every named check must exist and apply. For a harmful rule, a named check must also have run in full. If not, the fault is in our code: a harmful rule then leads to the undecided verdict, and a pattern cannot lead to the harmless one.
+- **A rule that crashes makes the harmless verdict impossible.** Another harmful rule can still be met.
+
+### Running a checklist
+
+```python
+checklist = alert_checklist(read_surroundings(assets_file, surroundings_file))
+result = await investigate(record, checklist, retriever, access_labels, checked_at=now)
+```
+
+- **`investigate` is part of `knowledge_platform.agent`**, and works with every `Retriever`. The two functions in the first line belong to the Wazuh pack.
+- **The result is an `Investigation`:** `record`, `data_age`, `results`, the suggested `verdict`, `proofs`, `missing` (why no other verdict could be suggested) and `warnings`.
+- **`data_age` can be given**, for saved records that are old. Without it, the age is measured first.
+- **Failures are part of the result.** It raises an error only when the person may not see the record (`AccessLabelError`), or when the checklist or the given age does not fit (`ValueError`).
+- **All searches of one investigation share 60 seconds** (`TIME_LIMIT`, or the argument `time_limit`). A search that has no time left is a failed one. Without this limit, a Wazuh that does not answer would be waited for at every search.
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Not built yet: the names of the types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age and the results of checks are built, with the types `DataAge`, `AgeLimits`, `CheckResult` and `SearchOutcome`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -340,12 +376,13 @@ What a saved report must hold. The reasons are in [architecture.md](architecture
 | --- | --- |
 | `checked_at` | When the platform asked, before the first check |
 | `newest_visible` | `occurred_at` of the newest alert this person may see, or none |
-| `newest_on_machine` | The same, for the machine of the investigated alert |
+| `newest_in_place` | The same, for the machine of the investigated alert |
 
 - **Both come from `search_records`** with a limit of 1, newest first. The age is "not known" when there is no such alert, it cannot be read, or the search fails.
 - **A time more than 5 minutes after `checked_at` is "not known"** (decided on 2027-01-01), because one of the clocks is wrong.
 - **"Not known" counts as too long ago**, and no part of a result is then known.
-- **The limit is a setting**, 60 minutes by default (decided on 2027-01-01).
+- **The limit is a setting**, 60 minutes by default (decided on 2027-01-01). The warning appears when the newest alert is more than 60 minutes old. "Noise" is refused when the gap to the end of a range is 60 minutes or more, so 59 minutes is allowed.
+- **A search over all machines depends on two ages:** the newest alert of all, and the newest alert of the investigated machine. The older one decides. A machine that stopped sending could hide what happened on it. A search on another machine uses only the newest alert of all.
 
 ### Result of a check
 
@@ -355,9 +392,10 @@ The first row that fits is the result:
 | --- | --- |
 | Did not apply | The alert lacks the fields the check needs |
 | Failed | A search raised `RetrievalError`, the check crashed or returned the wrong type, or only unreadable alerts came back |
-| Found | Readable evidence or a count above 0 was returned, or the check reads only the alert itself |
+| Found | Readable evidence or a count above 0 was returned, or the check needs no search |
 | Nothing found | Every search ran in full, and nothing matched |
 
+- **The investigated alert is left out of what a search found.** It is known already, so it is never the answer to "what happened next". A count still includes it when its range does.
 - **A failed check still shows the evidence it has**, and that can prove "real".
 - **Each result holds its searches**: the filters, the time range, the count, whether the list was cut, and the number of unreadable alerts. A cut list or a number above 0 marks a found result as incomplete.
 - **A count includes unreadable alerts** and does not say how many there are. When a verdict depends on a count, the check also runs a search, which shows unreadable alerts.

@@ -1,0 +1,454 @@
+"""The searches of the Wazuh checklist: what each check asks about one alert."""
+
+from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta
+from functools import partial
+from itertools import batched
+
+from knowledge_platform.core import (
+    Check,
+    CheckInput,
+    CheckPlan,
+    Filter,
+    FilterOperator,
+    Record,
+    RecordCount,
+    RecordQuery,
+)
+from knowledge_platform.packs.wazuh.mapping import (
+    ACTIVITIES,
+    ALERT_KIND,
+    ALERTS,
+    UNKNOWN_ACCOUNT_RULES,
+)
+from knowledge_platform.packs.wazuh.surroundings import Account, Machine, Surroundings
+
+HISTORY = timedelta(days=30)
+NEAR = timedelta(minutes=60)
+# How long harm on the machine that someone came from still counts.
+ON_SOURCE = timedelta(hours=3)
+# From this level Wazuh itself finds an alert serious.
+SERIOUS_LEVEL = 8
+SERIOUS_ALERTS = "serious_alerts"
+# Wazuh reads the logs every two seconds, so two alerts of one moment can change places.
+READING_DELAY = timedelta(seconds=2)
+# The end of a range is not part of it, and Wazuh keeps whole milliseconds.
+_MOMENT = timedelta(milliseconds=1)
+# The most that the search contract allows: results, and values in one filter.
+_LIMIT = 100
+_MOST_VALUES = 100
+
+# The sign-in alerts of the SSH server. The login system reports the same attempts again as 5503
+# and 5551, so those would count twice.
+REAL_ACCOUNT_RULES = frozenset({"5760", "5763"})
+UNKNOWN_NAME_RULES = UNKNOWN_ACCOUNT_RULES
+FAILURE_ACTIVITIES = frozenset({"login_failed", "repeated_login_failures"})
+SIGN_IN = "login_succeeded"
+COMMAND = "administrator_command"
+NEW_ACCOUNT = "account_created"
+SOFTWARE = "software_changed"
+NEW_SERVICE = "service_added"
+FILE_ACTIVITIES = frozenset({"file_added", "file_changed", "file_deleted", NEW_SERVICE})
+# One search for each, so that many alerts of one kind never push out another kind.
+_KINDS_NEARBY = (
+    frozenset({COMMAND}),
+    frozenset({NEW_ACCOUNT}),
+    FILE_ACTIVITIES,
+    frozenset({SOFTWARE}),
+)
+
+
+def alert_checks(surroundings: Surroundings) -> tuple[Check, ...]:
+    """The checks in the order they run. Later ones use what earlier ones found."""
+
+    def check(
+        name: str, question: str, planner: Callable[[Surroundings, CheckInput], CheckPlan]
+    ) -> Check:
+        return Check(name=name, question=question, planner=partial(planner, surroundings))
+
+    return (
+        check("source_ip", "Inside or outside our network, and what else did it do?", _source),
+        check("rule", "What does the rule mean, and how serious is it?", _rule),
+        check("usual", "How often did this happen here in the 30 days before?", _usual),
+        check("target", "Which machine and which account are involved?", _target),
+        check("did_it_work", "Did the same source sign in afterwards?", _did_it_work),
+        check("what_next", "What happened on the machine in the next 60 minutes?", _what_next),
+        check(
+            "just_before",
+            "What happened on the machine 60 minutes before, with sign-ins of 2 hours?",
+            _just_before,
+        ),
+        check("unknown_names", "Which names that do not exist did it try?", _unknown_names),
+        check(
+            "earlier_unknown_names",
+            "Did the usual source of the account try such names in 30 days?",
+            _earlier_unknown_names,
+        ),
+        check("attempts", "Did the sign-ins nearby follow failures?", _attempts),
+        check("accounts", "Were the accounts involved used from elsewhere?", _accounts),
+        check(
+            SERIOUS_ALERTS,
+            f"How many alerts of level {SERIOUS_LEVEL} or higher were near, and how many are of"
+            " rules we know?",
+            _serious_alerts,
+        ),
+        check("on_source", "What happened on the source machine 3 hours before?", _on_source),
+        check(
+            "on_source_attempts",
+            "Did the sign-ins on the source machine follow failures?",
+            _on_source_attempts,
+        ),
+    )
+
+
+def person_of(record: Record) -> str | None:
+    """Who acted. In a sign-in alert that is the account, and in a command alert someone else."""
+    fields = record.fields
+    if fields.get("activity") == COMMAND:
+        return fields.get("acting_account")
+    if "source_ip" in fields and fields["rule_id"] not in UNKNOWN_NAME_RULES:
+        return fields.get("account")
+    return None
+
+
+def people_involved(
+    surroundings: Surroundings, record: Record, found: Iterable[Record]
+) -> frozenset[str]:
+    """The person of the alert. When it names nobody, the administrators at work near it."""
+    if (person := person_of(record)) is not None:
+        return frozenset({person}) if surroundings.account(person) else frozenset()
+    if "source_ip" in record.fields:
+        return frozenset()
+    machine = record.fields["machine"]
+    people = {
+        person_of(item)
+        for item in found
+        if item.fields.get("activity") == COMMAND
+        and item.fields["machine"] == machine
+        and is_near(item, record)
+    }
+    accounts = (surroundings.account(person) for person in people if person)
+    return frozenset(
+        account.name for account in accounts if account and account.is_administrator_on(machine)
+    )
+
+
+def is_near(item: Record, record: Record) -> bool:
+    return abs(item.occurred_at - record.occurred_at) <= NEAR
+
+
+def source_machines(
+    surroundings: Surroundings, record: Record, found: Iterable[Record]
+) -> frozenset[str]:
+    """Our machines that the activity came from, without the alert's own.
+
+    An alert without a source came from where the people who acted had signed in from.
+    """
+    own, moment = record.fields["machine"], record.occurred_at
+    if "source_ip" in record.fields:
+        addresses = {record.fields["source_ip"]}
+    else:
+        records = tuple(found)
+        people = people_involved(surroundings, record, records)
+        addresses = {
+            item.fields["source_ip"]
+            for item in records
+            if _is_sign_in(item)
+            and "source_ip" in item.fields
+            and item.fields["machine"] == own
+            and person_of(item) in people
+            # A command can be some minutes older than its alert, and the sign-in an hour more.
+            and moment - 2 * NEAR <= item.occurred_at <= moment + READING_DELAY
+        }
+    return frozenset(surroundings.machine_at(address) for address in addresses) - {None, own}
+
+
+def _source(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    address = given.record.fields.get("source_ip")
+    if address is None:
+        return CheckPlan()
+    everything = _query(given, _history_start(given), _until_now(given), source_ip=address)
+    return CheckPlan(
+        facts=(_place_of(surroundings, address),),
+        searches=(
+            _with(everything, rule_id=REAL_ACCOUNT_RULES),
+            _with(everything, activity=SIGN_IN),
+            RecordCount(query=everything),
+        ),
+    )
+
+
+def _place_of(surroundings: Surroundings, address: str) -> str:
+    if machine := surroundings.machine_at(address):
+        return f"{address} is our machine {machine}"
+    if surroundings.is_inside(address):
+        return f"{address} is inside our network, but not in the asset list"
+    return f"{address} is not in our network"
+
+
+def _rule(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    fields = given.record.fields
+    facts = [
+        f"Rule {fields['rule_id']}, level {fields['rule_level']}: {given.record.title}",
+        f"Groups: {', '.join(fields['rule_groups'])}",
+    ]
+    if techniques := fields.get("mitre_techniques"):
+        facts.append(f"MITRE techniques: {', '.join(techniques)}")
+    if tactics := fields.get("mitre_tactics"):
+        facts.append(f"Attack stages: {', '.join(tactics)}")
+    return CheckPlan(facts=tuple(facts))
+
+
+def _usual(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    fields = given.record.fields
+    start, end = _history_start(given), given.record.occurred_at
+    same = _query(given, start, end, rule_id=fields["rule_id"], machine=fields["machine"])
+    count = RecordCount(query=same)
+    person = fields.get("acting_account")
+    if fields.get("activity") != COMMAND or person is None:
+        return CheckPlan(searches=(count,))
+    # The command itself cannot be a filter, so a person compares them.
+    commands = _query(given, start, end, activity=COMMAND, acting_account=person)
+    return CheckPlan(searches=(count, commands))
+
+
+def _target(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    fields = given.record.fields
+    machine = fields["machine"]
+    facts = [_described(f"Machine {machine!r}", surroundings.machine(machine))]
+    names = (fields.get("acting_account"), fields.get("account"))
+    for name in dict.fromkeys(name for name in names if name):
+        account = surroundings.account(name)
+        facts.append(_described(f"Account {name!r}", account))
+        if account is None:
+            continue
+        right = "is" if account.is_administrator_on(machine) else "is not"
+        facts.append(f"Account {name!r} {right} an administrator of {machine}")
+    return CheckPlan(facts=tuple(facts))
+
+
+def _described(what: str, asset: Machine | Account | None) -> str:
+    if asset is None:
+        return f"{what} is not in the asset list"
+    importance = asset.importance or "not known"
+    return f"{what}: importance {importance}. {asset.description or 'No description'}"
+
+
+def _did_it_work(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    address = given.record.fields.get("source_ip")
+    if address is None:
+        return CheckPlan()
+    start, end = given.record.occurred_at, _until_now(given)
+    return CheckPlan(searches=(_query(given, start, end, source_ip=address, activity=SIGN_IN),))
+
+
+def _what_next(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    start = given.record.occurred_at
+    return CheckPlan(searches=_nearby(given, start, start + NEAR, signed_in_from=start))
+
+
+def _just_before(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    moment = given.record.occurred_at
+    # The rules also judge what happened an hour ago, by the sign-ins in the hour before that.
+    return CheckPlan(
+        searches=_nearby(given, moment - NEAR, moment + _MOMENT, signed_in_from=moment - 2 * NEAR)
+    )
+
+
+def _nearby(
+    given: CheckInput, start: datetime, end: datetime, *, signed_in_from: datetime
+) -> tuple[RecordQuery, ...]:
+    machine = given.record.fields["machine"]
+    everything = _query(given, start, end, machine=machine)
+    return (
+        _query(given, signed_in_from, end, machine=machine, activity=SIGN_IN),
+        *(_with(everything, activity=kinds) for kinds in _KINDS_NEARBY),
+        _with(everything, rule_id=REAL_ACCOUNT_RULES),
+    )
+
+
+def _unknown_names(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    """A check of its own, because one scan can fill the whole list."""
+    address = given.record.fields.get("source_ip")
+    if address is None:
+        return CheckPlan()
+    moment = given.record.occurred_at
+    search = _query(
+        given, moment - NEAR, moment + NEAR, source_ip=address, rule_id=UNKNOWN_NAME_RULES
+    )
+    return CheckPlan(searches=(search,))
+
+
+def _earlier_unknown_names(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    """Only where a typing mistake is possible, so that a long scan never fills this list."""
+    address, person = given.record.fields.get("source_ip"), person_of(given.record)
+    account = surroundings.account(person) if person else None
+    if (
+        address is None
+        or account is None
+        or surroundings.machine_at(address) not in account.usual_sources
+    ):
+        return CheckPlan()
+    start, end = _history_start(given), _until_now(given)
+    search = _query(given, start, end, source_ip=address, rule_id=UNKNOWN_NAME_RULES)
+    return CheckPlan(searches=(search,))
+
+
+def _attempts(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    """Failures on all machines, of the alert's own source and of the sources seen near it."""
+    moment, own = given.record.occurred_at, given.record.fields.get("source_ip")
+    signed_in = _sources_here(given, moment - 2 * NEAR, _is_sign_in)
+    failed = _sources_here(
+        given, moment - NEAR, lambda item: item.fields["rule_id"] in REAL_ACCOUNT_RULES
+    )
+    every_rule = REAL_ACCOUNT_RULES | UNKNOWN_NAME_RULES
+    # What happened an hour ago can follow a sign-in an hour earlier, and that one an hour of
+    # failures. Failures alone need only the hour around them.
+    groups = (
+        (
+            frozenset({own} - {None}),
+            3 * NEAR,
+            every_rule if own in signed_in else REAL_ACCOUNT_RULES,
+        ),
+        (signed_in - {own}, 3 * NEAR, every_rule),
+        (failed - signed_in - {own}, 2 * NEAR, REAL_ACCOUNT_RULES),
+    )
+    return CheckPlan(
+        searches=tuple(
+            _query(given, moment - back, moment + NEAR, source_ip=frozenset(some), rule_id=rules)
+            for sources, back, rules in groups
+            for some in batched(sorted(sources), _MOST_VALUES, strict=False)
+        )
+    )
+
+
+def _is_sign_in(item: Record) -> bool:
+    return item.fields.get("activity") == SIGN_IN
+
+
+def _sources_here(
+    given: CheckInput, start: datetime, fits: Callable[[Record], bool]
+) -> frozenset[str]:
+    """The sources of fitting alerts on the machine, from `start` to an hour after the alert."""
+    machine, end = given.record.fields["machine"], given.record.occurred_at + NEAR
+    return frozenset(
+        item.fields["source_ip"]
+        for item in given.earlier
+        if "source_ip" in item.fields
+        and item.fields["machine"] == machine
+        and start <= item.occurred_at <= end
+        and fits(item)
+    )
+
+
+def _accounts(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    people = people_involved(surroundings, given.record, given.earlier)
+    if not people:
+        return CheckPlan()
+    moment = given.record.occurred_at
+    history = _query(given, _history_start(given), _until_now(given), account=people)
+    return CheckPlan(
+        searches=(
+            _with(history, rule_id=REAL_ACCOUNT_RULES),
+            _with(history, activity=SIGN_IN),
+            _query(given, moment - NEAR, moment + NEAR, activity=COMMAND, acting_account=people),
+        )
+    )
+
+
+def _serious_alerts(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    """Counts, because a search cannot leave out the known rules and a scan would fill a list.
+
+    The known rules are counted first. An alert that arrives in between then gives a difference,
+    and never hides one.
+    """
+    moment, fields = given.record.occurred_at, given.record.fields
+    near = _query(given, moment - NEAR, moment + NEAR)
+    level = Filter(field="rule_level", operator=FilterOperator.AT_LEAST, value=SERIOUS_LEVEL)
+    serious = near.model_copy(update={"filters": (level,)})
+    machines = source_machines(surroundings, given.record, given.earlier) | {fields["machine"]}
+    places = [_with(serious, machine=machines)]
+    if "source_ip" in fields:
+        places.append(_with(serious, source_ip=fields["source_ip"]))
+    return CheckPlan(
+        searches=tuple(
+            RecordCount(query=query)
+            for place in places
+            for query in (_with(place, rule_id=frozenset(ACTIVITIES)), place)
+        )
+    )
+
+
+def _on_source(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    machines = source_machines(surroundings, given.record, given.earlier)
+    if not machines:
+        return CheckPlan()
+    moment = given.record.occurred_at
+    end = moment + _MOMENT
+    everything = _query(given, moment - ON_SOURCE, end, machine=machines)
+    return CheckPlan(
+        searches=(
+            # What happened three hours ago can follow a sign-in an hour earlier.
+            _query(given, moment - ON_SOURCE - NEAR, end, machine=machines, activity=SIGN_IN),
+            _with(everything, activity=frozenset({COMMAND, NEW_ACCOUNT})),
+            _with(everything, activity=FILE_ACTIVITIES),
+            _with(everything, rule_id=REAL_ACCOUNT_RULES | UNKNOWN_NAME_RULES),
+        )
+    )
+
+
+def _on_source_attempts(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    machines = source_machines(surroundings, given.record, given.earlier)
+    moment = given.record.occurred_at
+    start = moment - ON_SOURCE - NEAR
+    sources = {
+        item.fields["source_ip"]
+        for item in given.earlier
+        if _is_sign_in(item)
+        and "source_ip" in item.fields
+        and item.fields["machine"] in machines
+        and start <= item.occurred_at <= moment
+    }
+    rules = REAL_ACCOUNT_RULES | UNKNOWN_NAME_RULES
+    return CheckPlan(
+        searches=tuple(
+            _query(given, start - NEAR, moment, source_ip=frozenset(some), rule_id=rules)
+            for some in batched(sorted(sources), _MOST_VALUES, strict=False)
+        )
+    )
+
+
+def _history_start(given: CheckInput) -> datetime:
+    return given.record.occurred_at - HISTORY
+
+
+def _until_now(given: CheckInput) -> datetime:
+    # An alert can be newer than `checked_at` when the clocks differ.
+    return max(given.checked_at, given.record.occurred_at + _MOMENT)
+
+
+def _query(
+    given: CheckInput, start: datetime, end: datetime, **values: str | frozenset[str]
+) -> RecordQuery:
+    return RecordQuery(
+        access_labels=given.access_labels,
+        source=ALERTS.source,
+        kinds=frozenset({ALERT_KIND}),
+        occurred_from=start,
+        occurred_before=end,
+        filters=_filters(values),
+        limit=_LIMIT,
+    )
+
+
+def _with(query: RecordQuery, **values: str | frozenset[str]) -> RecordQuery:
+    return query.model_copy(update={"filters": (*query.filters, *_filters(values))})
+
+
+def _filters(values: dict[str, str | frozenset[str]]) -> tuple[Filter, ...]:
+    return tuple(
+        Filter(field=field, operator=FilterOperator.EQUALS, value=value)
+        if isinstance(value, str)
+        else Filter(field=field, operator=FilterOperator.ANY_OF, value=tuple(sorted(value)))
+        for field, value in values.items()
+    )

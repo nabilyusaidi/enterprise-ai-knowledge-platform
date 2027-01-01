@@ -32,8 +32,9 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
-    """A copy of the samples that a test may change."""
-    return Path(shutil.copytree(SAMPLES_FOLDER, tmp_path / "wazuh"))
+    """A copy of the samples that a test may change, without the test alerts."""
+    without_test_alerts = shutil.ignore_patterns("test-alerts")
+    return Path(shutil.copytree(SAMPLES_FOLDER, tmp_path / "wazuh", ignore=without_test_alerts))
 
 
 def connector_in(folder: Path, source: str) -> Connector:
@@ -230,12 +231,21 @@ HEADER = "type,name,address,importance,description\n"
     [
         "",
         f"type,name\nmachine,{SECRET}\n",
+        f"{HEADER.strip()},hours\nmachine,{SECRET},,high,a,\n",
         f"{HEADER}machine,{SECRET}\n",
         f"{HEADER}machine,{SECRET},,high,a,b\n",
         f'{HEADER}machine,"{SECRET}',
         f"{HEADER}machine,{SECRET},,high,a\nmachine,{SECRET},,low,b\n",
     ],
-    ids=["empty", "columns", "too few", "too many", "open quote", "same asset twice"],
+    ids=[
+        "empty",
+        "columns",
+        "some facts",
+        "too few",
+        "too many",
+        "open quote",
+        "same asset twice",
+    ],
 )
 async def test_a_broken_asset_list_is_an_error_without_its_content(
     tmp_path: Path, content: str
@@ -247,6 +257,15 @@ async def test_a_broken_asset_list_is_an_error_without_its_content(
         await connect(assets_file=str(path))["assets"].fetch(None)
 
     assert SECRET not in str(caught.value)
+
+
+async def test_an_asset_list_without_the_facts_still_loads(tmp_path: Path) -> None:
+    path = tmp_path / "assets.csv"
+    path.write_text(f"{HEADER}machine,web-01,,high,a\n", encoding="utf-8")
+
+    page = await connect(assets_file=str(path))["assets"].fetch(None)
+
+    assert [item.ref.source_id for item in page.items] == ["machine:web-01"]
 
 
 @pytest.mark.parametrize("source", ["wazuh", "runbooks", "assets"])

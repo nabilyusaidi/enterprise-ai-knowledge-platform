@@ -1,20 +1,17 @@
 """The pack contract: everything one use case supplies, so the engine needs no code for it."""
 
-from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
-from pathlib import Path
-from traceback import extract_tb
+from collections.abc import Callable, Mapping
 from typing import Annotated, Self
 
 from pydantic import Field, ValidationError, model_validator
 
 from knowledge_platform.core.actions import ActionSpec
-from knowledge_platform.core.base import ReadOnlyModel
+from knowledge_platform.core.base import ReadOnlyModel, describe_crash, reject_repeated
 from knowledge_platform.core.connector import Connector, RawItem
 from knowledge_platform.core.fields import FieldCheckError, FieldList, FieldName
+from knowledge_platform.core.investigation import Checklist
 from knowledge_platform.core.items import Document, Record, RequiredText, SourceRef
-from knowledge_platform.core.retrieval import DocumentQuery, RecordQuery
-from knowledge_platform.core.tools import AccessLabelError, Tool
+from knowledge_platform.core.tools import Tool
 
 _ID_WIDTH = 100
 
@@ -25,10 +22,6 @@ class UnknownPartError(LookupError):
 
 class PackSettingsError(ValueError):
     """The connectors of a pack could not be created. The message leaves out the settings."""
-
-
-class CheckError(Exception):
-    """One check could not be planned. The report says so, and the other checks still run."""
 
 
 class MappingError(ValueError):
@@ -62,7 +55,7 @@ class PackSource(ReadOnlyModel):
             raise MappingError(raw.ref, _describe_item_problem(error)) from None
         except Exception as error:  # noqa: BLE001
             # Source data decides what the mapping meets, so no odd item may stop the rest.
-            raise MappingError(raw.ref, f"the mapping failed: {_describe_crash(error)}") from None
+            raise MappingError(raw.ref, f"the mapping failed: {describe_crash(error)}") from None
         if not isinstance(item, self.item_type):
             raise MappingError(raw.ref, f"the mapping did not return a {self.item_type.__name__}")
         if item.ref != raw.ref:
@@ -87,79 +80,6 @@ def _describe_item_problem(error: ValidationError) -> str:
     found = {detail["loc"][0] for detail in error.errors(include_input=False) if detail["loc"]}
     names = sorted(str(name) for name in found & known)
     return f"wrong or missing: {', '.join(names) or 'a value'}"
-
-
-def _describe_crash(error: Exception) -> str:
-    """Name the error and where it happened. Its message is left out: it can hold content."""
-    frame = extract_tb(error.__traceback__)[-1]
-    return f"{type(error).__name__} at {Path(frame.filename).name}:{frame.lineno}"
-
-
-class RecordCount(ReadOnlyModel):
-    """Ask how many records match, without fetching them."""
-
-    query: RecordQuery
-
-
-type Search = RecordQuery | RecordCount | DocumentQuery
-
-
-class CheckPlan(ReadOnlyModel):
-    """What one check needs: facts read from the record itself, and searches to run."""
-
-    facts: tuple[RequiredText, ...] = ()
-    searches: tuple[Search, ...] = ()
-
-    @property
-    def applies(self) -> bool:
-        """False when the record lacks the fields this check needs. The report says so."""
-        return bool(self.facts or self.searches)
-
-
-class Check(ReadOnlyModel):
-    name: FieldName
-    question: RequiredText
-    planner: Callable[[Record, frozenset[str]], CheckPlan]
-
-    def plan(self, record: Record, access_labels: frozenset[str]) -> CheckPlan:
-        """Return the searches for this record.
-
-        Raises AccessLabelError when the record or a search has a label that was not given, and
-        CheckError when the planner fails.
-        """
-        if record.access_label not in access_labels:
-            raise AccessLabelError(f"{self.name} was given a record with a label not allowed")
-        try:
-            plan = self.planner(record, access_labels)
-        except Exception as error:  # noqa: BLE001
-            # Record content decides what the planner meets, and the other checks must still run.
-            raise CheckError(f"{self.name} failed: {_describe_crash(error)}") from None
-        for search in plan.searches:
-            query = search.query if isinstance(search, RecordCount) else search
-            if not query.access_labels <= access_labels:
-                raise AccessLabelError(f"{self.name} searches with a label not allowed")
-        return plan
-
-
-class Verdict(ReadOnlyModel):
-    name: FieldName
-    description: RequiredText
-
-
-class Checklist(ReadOnlyModel):
-    """How to investigate one kind of record. Every check always runs."""
-
-    source: RequiredText
-    kind: RequiredText
-    checks: Annotated[tuple[Check, ...], Field(min_length=1)]
-    verdicts: Annotated[tuple[Verdict, ...], Field(min_length=2)]
-    instructions: RequiredText
-
-    @model_validator(mode="after")
-    def _names_are_unique(self) -> Self:
-        _reject_repeated("check", (check.name for check in self.checks))
-        _reject_repeated("verdict", (verdict.name for verdict in self.verdicts))
-        return self
 
 
 class Pack(ReadOnlyModel):
@@ -199,12 +119,12 @@ class Pack(ReadOnlyModel):
             raise PackSettingsError(f"{self.name}: missing setting {error}") from None
         except Exception as error:  # noqa: BLE001
             # The original message can hold a password, for example from int(settings["port"]).
-            raise PackSettingsError(f"{self.name}: {_describe_crash(error)}") from None
+            raise PackSettingsError(f"{self.name}: {describe_crash(error)}") from None
         declared = {source.source for source in self.sources}
         unknown = sorted({connector.source for connector in created} - declared)
         if unknown:
             raise ValueError(f"connector for a source the pack does not have: {unknown}")
-        _reject_repeated("connector", ((item.source, item.instance) for item in created))
+        reject_repeated("connector", ((item.source, item.instance) for item in created))
         return created
 
 
@@ -215,7 +135,7 @@ class PackRegistry(ReadOnlyModel):
 
     @model_validator(mode="after")
     def _packs_do_not_clash(self) -> Self:
-        _reject_repeated("pack", (pack.name for pack in self.packs))
+        reject_repeated("pack", (pack.name for pack in self.packs))
         _reject_clashes(self.packs)
         return self
 
@@ -243,18 +163,12 @@ class PackRegistry(ReadOnlyModel):
         )
 
 
-def _reject_repeated(what: str, names: Iterable[object]) -> None:
-    repeated = [name for name, count in Counter(names).items() if count > 1]
-    if repeated:
-        raise ValueError(f"{what} used more than once: {repeated}")
-
-
 def _reject_clashes(packs: tuple[Pack, ...]) -> None:
-    _reject_repeated("source", (item.source for pack in packs for item in pack.sources))
-    _reject_repeated(
+    reject_repeated("source", (item.source for pack in packs for item in pack.sources))
+    reject_repeated(
         "checklist", ((item.source, item.kind) for pack in packs for item in pack.checklists)
     )
     # The model sees tools and actions side by side, so they share one set of names.
-    _reject_repeated(
+    reject_repeated(
         "tool or action", (item.name for pack in packs for item in (*pack.tools, *pack.actions))
     )
