@@ -1274,6 +1274,22 @@ def test_a_simulated_removal_removes_nothing(verb: str, option: str) -> None:
     assert not alert_text.hides_activity(f"/usr/bin/apt-get {verb} wazuh-agent {option}")
 
 
+@pytest.mark.parametrize("option", ["-s", "--just-print", "--recon"])
+def test_what_simulates_for_apt_does_not_for_dpkg(option: str) -> None:
+    """For dpkg `-s` shows the status, and it does not know the other two."""
+    order = f"/usr/bin/sh -c 'dpkg {option} wazuh-agent && apt-get -y remove \"$_\"'"
+    assert alert_text.hides_activity(order)
+
+
+@pytest.mark.parametrize("option", ["--simulate", "--dry-run", "--no-act"])
+def test_dpkg_can_simulate_a_removal(option: str) -> None:
+    assert not alert_text.hides_activity(f"/usr/bin/dpkg {option} --purge wazuh-agent")
+
+
+def test_dpkg_that_only_shows_the_status_hides_nothing() -> None:
+    assert not alert_text.hides_activity("/usr/bin/dpkg -s wazuh-agent")
+
+
 @pytest.mark.parametrize(
     "text",
     [

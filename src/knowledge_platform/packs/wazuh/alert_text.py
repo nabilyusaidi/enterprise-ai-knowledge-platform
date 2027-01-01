@@ -76,8 +76,9 @@ _PACKAGE_TOOLS = frozenset({"apt", "apt-get", "aptitude", "dpkg"})
 _REMOVES = frozenset({"remove", "purge", "-r", "-P", "--remove", "--purge"})
 # These also work without a name, so only a name in the same command counts.
 _REMOVES_UNUSED = frozenset({"autoremove", "auto-remove", "autopurge"})
-# With one of these apt only shows what it would do.
+# With one of these apt only shows what it would do. For dpkg `-s` shows the status of a package.
 _SIMULATES = frozenset({"-s", "--simulate", "--just-print", "--dry-run", "--recon", "--no-act"})
+_DPKG_SIMULATES = frozenset({"--simulate", "--dry-run", "--no-act"})
 # Only next to these. Another option can switch it off, and `$(...)` or `#` has words of its own.
 _PLAIN_OPTIONS = frozenset({"-y", "--yes", "--assume-yes", "-q", "-qq", "--purge"})
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:+=~-]*")
@@ -336,7 +337,9 @@ def _only_simulates(words: list[str]) -> bool:
     tool = _first_of(_PACKAGE_TOOLS, words)
     if tool is None:
         return False
-    others = [word for word in words[tool + 1 :] if word not in _SIMULATES]
+    is_dpkg = PurePosixPath(words[tool]).name == "dpkg"
+    simulates = _DPKG_SIMULATES if is_dpkg else _SIMULATES
+    others = [word for word in words[tool + 1 :] if word not in simulates]
     return len(others) < len(words[tool + 1 :]) and all(
         word in _PLAIN_OPTIONS or _PLAIN_NAME.fullmatch(word) for word in others
     )
