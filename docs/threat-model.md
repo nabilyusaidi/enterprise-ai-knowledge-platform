@@ -81,13 +81,12 @@ They want alerts and evidence, a person's Wazuh login, a false verdict or approv
 
 ### Embedding server
 
-Nothing in the platform calls it any more. It is removed by #125.
+The platform has no code that calls it any more. #125 removes the server too.
 
 | # | Kind | Threat | Today and missing | Result |
 | --- | --- | --- | --- | --- |
-| E1 | I | Document text leaves the machine | `the_server_is_optional_private_limited_and_keeps_its_files`, `a_proxy_from_the_environment_never_sees_the_text`. The server itself can reach the internet | Test, #125 |
+| E1 | I | Document text leaves the machine | `the_server_is_optional_private_limited_and_keeps_its_files`. The platform sends it nothing. The server itself can reach the internet | Test, #125 |
 | E2 | T | Another image or model is loaded | `the_image_and_the_model_have_a_fixed_version` | Test |
-| E3 | D, T | A bad answer fills the memory or our log | `a_wrong_answer_does_not_fill_the_memory`, `the_server_cannot_write_text_into_our_log` | Test |
 
 ### Language model
 
@@ -197,7 +196,7 @@ STRIDE is the "Kind" column. The [OWASP Top 10 for LLM Applications 2026](https:
 | LLM06 Unbounded consumption | M4, A6 |
 | LLM07 Misinformation | M2, P2 |
 | LLM08 Hidden context exposure | A8. Our instructions hold no secret |
-| LLM09 Vector and embedding weaknesses | E1 to E3, until #125 |
+| LLM09 Vector and embedding weaknesses | E1 and E2, until #125 |
 | LLM10 Improper output handling | P4, P5, D3 |
 
 ## New issues

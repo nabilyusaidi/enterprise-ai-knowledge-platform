@@ -20,7 +20,8 @@ from knowledge_platform.core import (
     ActionStateError,
     ActionStatus,
     ApprovalMode,
-    PassageEvidence,
+    Record,
+    RecordEvidence,
     SourceRef,
 )
 from knowledge_platform.core.actions import (
@@ -96,14 +97,14 @@ def new_case(
         arguments={"subject": subject, "weight": 1e16, "parts": {"b": [2, 1], "a": []}},
         reason="Login succeeded after failures",
         evidence=tuple(
-            PassageEvidence(
-                ref=SourceRef(source="runbooks", instance="repo", source_id=f"{label}.md"),
-                kind="runbook",
-                title="SSH brute force",
-                access_label=label,
-                passage=2,
-                text="Open a ticket.",
-                score=0.8,
+            RecordEvidence(
+                record=Record(
+                    ref=SourceRef(source="wazuh", instance="lab", source_id=f"alert-{label}"),
+                    kind="alert",
+                    title="SSH brute force",
+                    access_label=label,
+                    occurred_at=None,
+                )
             )
             for label in labels
         ),
@@ -1096,6 +1097,29 @@ async def test_a_refused_right_is_not_a_damaged_case(
 
     assert type(caught.value.orig).__name__ == "InsufficientPrivilege"
     assert "damaged" not in caplog.text
+
+
+@pytest.mark.parametrize("passage", ["null", "2"])
+async def test_a_case_that_an_older_version_stored_still_loads_and_goes_on(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, passage: str
+) -> None:
+    """Older versions cited a passage of a document by its number. Every citation has the name."""
+    statement, around = JSON_COLUMNS["citations"]
+    await store(app_engine, new_case())
+    await damage_case(owner_engine, statement, around.replace("VALUE", passage))
+
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=10)
+    loaded = await load(app_engine)
+    assert loaded is not None
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, loaded.approve(person="maria", at=LATER))
+
+    assert list(queue.cases) == [loaded]
+    assert [item.ref.source for item in loaded.citations] == ["runbooks"]
+    approved = await load(app_engine)
+    assert approved is not None
+    assert approved.status is ActionStatus.READY
 
 
 def _scans(node: dict) -> list[tuple[str | None, float]]:

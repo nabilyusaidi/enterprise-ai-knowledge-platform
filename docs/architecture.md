@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Last updated:** 2027-01-01
-- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step. The worker already reads no documents and makes no embeddings. The code and the tables for them still exist, but nothing runs them
+- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step. The code for the document search and the embeddings is gone. Their tables are still in the database, and nothing uses them (#125)
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -32,9 +32,7 @@ Two ways in:
 | Term | Meaning |
 | --- | --- |
 | Record | A structured item with fixed fields, such as an alert or a ticket. Searched mostly by exact filters. |
-| Document | Free text, such as a runbook, a knowledge article or an approved report. Split into chunks and searched by meaning. |
-| Chunk | A passage of a document, a few paragraphs long, stored with its number in the document and its embedding. |
-| Embedding | A list of numbers that captures the meaning of a piece of text. Texts with similar meaning have similar numbers. |
+| Document | Free text, such as a runbook or a knowledge article. Read from its file when it is needed, and not stored in the database. |
 | Top-k | The number of best-scoring results kept after a search (for example the top 5). |
 | Runbook | A short written set of steps for handling one kind of situation: what to check, how to decide, what to do. |
 | Pack | Everything specific to one use case: connector, mapping, field list, checklist, prompts, tools and actions. |
@@ -47,8 +45,8 @@ Two ways in:
 | --- | --- | --- | --- | --- |
 | 1 | Data sources | (outside the platform) | Their own data, through their own APIs | Not our code. Wazuh, the ITSM system, runbook files. |
 | 2 | Connectors | A source's API | Raw items, each tagged with its source id and the source instance it came from | Talking to the source. It logs in, pulls new and changed items, reports deleted ones, remembers where it stopped, and retries on timeouts. It also carries out approved actions that write to the source (for example creating a ticket). It does not change what an item means. |
-| 3 | Ingestion | Items in the common shape | Records and chunks, ready to store | Preparing. It skips duplicates, splits documents into chunks, and adds the embeddings after the text is stored. |
-| 4 | Storage | Records, chunks, approvals, jobs | The same, on request | Keeping data. It holds no logic about what the data means. |
+| 3 | Ingestion | Records in the common shape | Records, ready to store | Writing. It skips duplicates and saves the records together with the position of their source. |
+| 4 | Storage | Records, approvals, jobs | The same, on request | Keeping data. It holds no logic about what the data means. |
 | 5 | Retrieval | Filters and search text | Ranked pieces of evidence, each with its source id, or a count of matching records | Finding evidence. It never writes an answer. |
 | 6 | AI agent | A question or an alert | Drafts and proposed actions, waiting for a person | Proposing. It never makes anything final. |
 | 7 | App and API | Questions, investigation requests, approvals | Answers, reports and the approval queue | Showing and collecting. It does no searching and calls no model. |
@@ -62,8 +60,8 @@ Each layer is mostly engine, with a small part supplied by the pack.
 | Layer | Engine (built once) | Pack (one per use case) |
 | --- | --- | --- |
 | 2 Connectors | The connector contract (fetch, and optionally carry out an action); the runner that reads page by page and records where each connector stopped. The worker schedules it and retries | The connector for its source |
-| 3 Ingestion | Skipping duplicates, splitting into chunks, creating embeddings, writing to storage | The mapping from a raw item to the common shape |
-| 4 Storage | Tables for records, chunks, approvals, the action log, jobs and where each connector stopped; one index that covers the fields of every pack | Which extra fields exist |
+| 3 Ingestion | Skipping duplicates, writing to storage | The mapping from a raw item to the common shape |
+| 4 Storage | Tables for records, approvals, the action log, jobs and where each connector stopped; one index that covers the fields of every pack | Which extra fields exist |
 | 5 Retrieval | Exact filter, keyword search, search by meaning, merging results, top-k, permissions | Which fields can be filtered on |
 | 6 AI agent | Calling the model, the step-by-step tool loop, citation rules, the approval queue, the action log | Checklists, prompts, tools, possible verdicts, actions and the approval mode of each |
 | 7 App and API | Ask, investigate, the approval queue | How its records and reports are shown |
@@ -107,24 +105,17 @@ Every source fits one or both of two shapes:
 | The platform itself | Approvals, action log | Approved investigation reports |
 
 - **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) share one index for exact matches, because the investigation checklist filters on them with time ranges. "At least" and "at most" filters do not use it. A new filterable field needs no new index ([0007](decisions/0007-database-access.md)).
-- **Documents** are split into chunks: at the headings first, and a section of more than 1,500 characters at its paragraphs, with a short overlap. Each chunk keeps its number, its section and the name of the splitting rules that made it. Its embedding and the name of the embedding model are added later. The title and the section are embedded together with the text. It belongs to one stored document, which holds the source id, the access label and the metadata, so a citation can point back to the exact passage.
-- **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
+- **Documents** are not stored. The Wazuh pack reads its runbooks from their files when an investigation needs them.
 
-Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Every search filters on it. For live alerts it separates nobody, because Wazuh limits what each person sees. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search. A chunk always has the label of its document.
+Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Every search filters on it. For live alerts it separates nobody, because Wazuh limits what each person sees. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search.
 
-Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. A changed document gets all its new chunks, and the old ones are removed. A new date on a document is saved, but does not count as new content. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. A page is stored as a whole or not at all, because a connector may compare the source with its position and would never correct a page stored in part. A document with more than 500 chunks is refused and loses its older version.
+Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. A page is stored as a whole or not at all, because a connector may compare the source with its position and would never correct a page stored in part.
 
-The rest of this section describes code that nothing runs since the worker stopped reading documents (#125). Documents and embeddings that an older version stored stay as they are until their tables are removed.
+**What an older version left in the database** does not stop the worker:
 
-**Embeddings are added after the text is stored**, so a stopped embedding server holds back no new text, removal or access label. The order is:
-
-1. The page is stored in one transaction: full text, access label, chunks and position. Chunks of new or changed text have no embedding yet, and the old chunks are gone. A new title, other splitting rules or another embedding model also remove the old embeddings, once the document is read again. A new access label alone keeps them.
-2. `EmbeddingMaker` looks in the `documents` table for documents that wait, takes the one that has been due the longest, and makes its embeddings.
-3. Each batch is saved only if the document still has the same title and the same chunks.
-
-What waits is written in the document's own row and not in the job table, so it cannot disagree with the stored text, and it survives a restart. At the start and after a failure, the embedding server first has to embed a full batch of large test texts. While it cannot, no document uses up a try. A document that fails three times while the server works keeps its text, and is not tried again until its title or text changes or a person asks for a reread.
-
-The searches over documents are not built yet. When they are, a search by meaning will leave out chunks without an embedding, and keyword search will still find them. The embedding of an older text is never kept.
+- **Documents, chunks and embeddings** stay in their tables until a later migration removes the tables (#125). An embedding that was still to be made is a mark in the row of its document, not a job, so nothing tries to make it.
+- **A waiting job that reads the runbooks** is tried once, fails with `UnknownSource` in the log, and is removed after 30 days like other failed jobs.
+- **A waiting job of a kind that this version does not know** is never started, and it holds up no other job. It stays in the table.
 
 ## How a question is answered
 
@@ -135,7 +126,6 @@ Person types a question                                  (layer 7)
        plus free search text
   -> the person sees the filters and can edit them       (layer 7)
   -> records: exact filter                               (layer 5)
-     documents: keyword search + search by meaning
   -> results merged, permissions applied, top-k kept     (layer 5)
   -> the model writes the answer from the numbered evidence only,
      citing each piece by id, or says nothing was found  (layer 6)
@@ -143,8 +133,6 @@ Person types a question                                  (layer 7)
 ```
 
 The pack's field list becomes a typed form, and the model fills it in through a structured tool call. The code checks every field before the search runs. The filled form is shown to the person, who can edit the filters and then runs the search. A field that fails the check shows its error next to it, and the search waits until it is fixed. The model never writes database queries.
-
-The same embedding model is used for chunks at ingestion and for search text at retrieval; if they differ, the numbers do not match. A single shared embedder is used by both layers.
 
 ## How an alert is investigated
 
@@ -333,7 +321,7 @@ The rules for a report on one alert. The exact values are in [interfaces.md](int
 
 Code checks every claim before a person sees the report:
 
-1. The cited alert, passage or check is part of this investigation.
+1. The cited alert or check is part of this investigation.
 2. Every address, name, number and time that code recognises in the claim is somewhere in the cited evidence. Code does not know what a value stands for: see "What code cannot check".
 3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording. When it names several checks, all of them ran in full.
 
@@ -411,7 +399,7 @@ The code runs as two processes from one codebase (decision record [0002](decisio
 | API | Layers 5, 6 and 7 for requests a person is waiting for: questions, approvals | Must answer in seconds |
 | Worker | Layers 2 and 3: pulling records from sources. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as the first read of a source |
 
-The embedding model runs in a server of its own, on the GPU ([0008](decisions/0008-embedding-model.md)). Neither process calls it, and #125 removes it.
+The embedding model runs in a server of its own, on the GPU ([0008](decisions/0008-embedding-model.md)). Neither process can call it, and #125 removes it.
 
 Both share PostgreSQL (layer 4), which also holds the job table. The API hands work to the worker by adding a job; no message broker is used. Job claiming must be safe when more than one worker runs.
 
@@ -423,15 +411,14 @@ The API keeps the login of each signed-in person in its own memory and nowhere e
 
 ## Code layout and import rules
 
-One Python package, `knowledge_platform`. This extends the layout in decision record 0002 with `embedding`, `packs` and `worker`:
+One Python package, `knowledge_platform`. This extends the layout in decision record 0002 with `packs` and `worker`:
 
 | Package | Contents |
 | --- | --- |
 | `core` | Shared types and contracts: the common record and document shapes, the connector contract, the pack contract |
 | `connectors` | The connector runner |
-| `embedding` | The shared embedder: the client of the embedding server, its settings and its errors |
 | `storage` | Database access and migrations |
-| `ingestion` | Duplicate checks, splitting, embedding, writing |
+| `ingestion` | Writing records together with the position of their source |
 | `retrieval` | Searches, merging, permissions |
 | `agent` | Runs checklists and suggests the verdict. Later also model calls, tool loop and approvals |
 | `packs` | One subpackage per use case, for example `packs.wazuh` |
@@ -445,7 +432,7 @@ api, worker                        entry points; the only code that loads packs
 packs                              may use any package on a lower row; packs never import each other
 agent
 retrieval, ingestion
-storage, connectors, embedding
+storage, connectors
 core                               imports nothing from the platform
 ```
 
@@ -464,10 +451,8 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - Python 3.14 ([0004](decisions/0004-python-3-14.md)); FastAPI, pytest, uv, Ruff, GitHub Actions ([0001](decisions/0001-language-and-tooling.md))
 - Modular monolith with an API process and a worker process ([0002](decisions/0002-modular-monolith.md))
 - PostgreSQL for storage and the job table, run with Docker Compose ([0002](decisions/0002-modular-monolith.md))
-- PostgreSQL 18 with pgvector for embeddings, SQLAlchemy Core with psycopg 3, and Alembic for migrations ([0007](decisions/0007-database-access.md))
+- PostgreSQL 18, SQLAlchemy Core with psycopg 3, and Alembic for migrations ([0007](decisions/0007-database-access.md)). The database image still has pgvector, and the Python library stays, because older migrations need both
 - Engine and use-case packs; AI prepares, a person decides; review after only for small changes that are easy to undo; the model fills in the search form ([0003](decisions/0003-engine-and-packs.md))
-- `Qwen3-Embedding-0.6B` for embeddings, run on the GPU by Text Embeddings Inference ([0008](decisions/0008-embedding-model.md))
-- A shared `embedding` package used by ingestion and retrieval
 - Wazuh 4.14.12 as the first data source ([0005](decisions/0005-wazuh-4-14.md))
 - Test data comes from our own Wazuh lab, with no public security datasets for now ([0006](decisions/0006-public-datasets.md))
 - Ingestion in small batches: each source is checked every 60 seconds, which can be changed per source
@@ -477,7 +462,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 **Proposed:**
 
 - A hosted language model for answers and the AI agent. The data is lab data only: no company or client data goes to it
-- No embeddings for raw alerts
 - An access label on every record and document from the start
 - Investigations and approved outside actions run as worker jobs, and each action has a unique key so a retry is safe
 - Volume: one Wazuh instance in a lab, thousands of alerts a day at most, kept for at least 90 days

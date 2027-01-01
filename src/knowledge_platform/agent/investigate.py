@@ -17,12 +17,10 @@ from knowledge_platform.core import (
     Citation,
     Conclusion,
     DataAge,
-    DocumentQuery,
     Evidence,
     Filter,
     FilterOperator,
     Investigation,
-    PassageEvidence,
     Record,
     RecordCount,
     RecordEvidence,
@@ -40,7 +38,7 @@ logger = logging.getLogger(__name__)
 # For all searches of one investigation together, so a silent source is not waited for each time.
 TIME_LIMIT = timedelta(seconds=60)
 
-type Search = RecordQuery | RecordCount | DocumentQuery
+type Search = RecordQuery | RecordCount
 
 _REFUSED = "The search was refused"
 _TRY_AGAIN = "The search did not finish. Try again later"
@@ -209,16 +207,11 @@ class _Runner:
             if type(count) is not int or count < 0:
                 return SearchOutcome(search=search, problem=_WRONG_TYPE)
             return SearchOutcome(search=search, count=count)
-        if isinstance(search, DocumentQuery):
-            found = await self._retriever.search_documents(search)
-            return self._outcome(search, found, PassageEvidence)
-        return self._outcome(search, await self._retriever.search_records(search), RecordEvidence)
+        return self._outcome(search, await self._retriever.search_records(search))
 
-    def _outcome(
-        self, search: Search, found: object, expected: type[RecordEvidence | PassageEvidence]
-    ) -> SearchOutcome:
+    def _outcome(self, search: Search, found: object) -> SearchOutcome:
         if not isinstance(found, SearchResults) or not all(
-            isinstance(item, expected) for item in found.evidence
+            isinstance(item, RecordEvidence) for item in found.evidence
         ):
             return SearchOutcome(search=search, problem=_WRONG_TYPE)
         evidence: tuple[Evidence, ...] = found.evidence
@@ -238,8 +231,6 @@ class _Runner:
 
     def _reach(self, search: Search) -> dict[str, object]:
         """Up to what time the result is known, and whether that is far enough."""
-        if isinstance(search, DocumentQuery):
-            return {"known_until": None, "in_time": True}
         query = search.query if isinstance(search, RecordCount) else search
         checked_at = self._age.checked_at
         newest = self._newest_for(query)
@@ -306,7 +297,7 @@ def _status(searches: tuple[SearchOutcome, ...], *, applies: bool) -> CheckStatu
 
 
 def _known_until(searches: tuple[SearchOutcome, ...]) -> datetime | None:
-    times = [item.known_until for item in searches if not isinstance(item.search, DocumentQuery)]
+    times = [item.known_until for item in searches]
     known = [time for time in times if time is not None]
     return min(known) if known and len(known) == len(times) else None
 

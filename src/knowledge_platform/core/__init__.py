@@ -64,11 +64,9 @@ from knowledge_platform.core.pack import (
 )
 from knowledge_platform.core.retrieval import (
     Citation,
-    DocumentQuery,
     Evidence,
     Filter,
     FilterOperator,
-    PassageEvidence,
     RecordEvidence,
     RecordQuery,
     RetrievalError,
@@ -113,7 +111,6 @@ __all__ = [
     "ConnectorError",
     "DataAge",
     "Document",
-    "DocumentQuery",
     "Evidence",
     "FetchPage",
     "FieldCheckError",
@@ -132,7 +129,6 @@ __all__ = [
     "PackRegistry",
     "PackSettingsError",
     "PackSource",
-    "PassageEvidence",
     "PositionMovedError",
     "Proof",
     "RawItem",

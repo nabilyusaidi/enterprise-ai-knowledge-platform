@@ -16,10 +16,8 @@ from knowledge_platform.core import (
     CheckResult,
     CheckStatus,
     Citation,
-    Evidence,
     FieldValue,
     Investigation,
-    PassageEvidence,
     ReadOnlyModel,
     Record,
     RecordCount,
@@ -150,7 +148,7 @@ class _Support:
             )
         )
         self._by_citation: dict[Citation, frozenset[str]] = {
-            item.citation: _values_of_evidence(item)
+            item.citation: _values_of_record(item.record)
             for result in investigation.results
             for search in result.searches
             for item in search.evidence
@@ -178,9 +176,8 @@ class _Support:
             return False
         if not citations and not checks:
             return False
-        # Only an alert can carry a claim next to a check that is not full. A passage cannot.
-        cites_alert = any(citation.passage is None for citation in citations)
-        if not cites_alert and not checks <= self._by_full_check.keys():
+        # Only an alert can carry a claim next to a check that is not full.
+        if not citations and not checks <= self._by_full_check.keys():
             return False
         # A check that is not full lends no values, also next to an alert.
         values = frozenset[str]().union(
@@ -226,14 +223,6 @@ class _Support:
         return parts.isdisjoint(self._suspect_words)
 
 
-def _values_of_evidence(item: Evidence) -> frozenset[str]:
-    if isinstance(item, PassageEvidence):
-        return frozenset(
-            {item.title, item.ref.source_id, *_words_of_source(f"{item.title} {item.text}")}
-        )
-    return _values_of_record(item.record)
-
-
 def _values_of_record(record: Record) -> frozenset[str]:
     """Only whole values. Someone else chose a part of a text, such as a number in a username."""
     ref = record.ref
@@ -251,7 +240,7 @@ def _values_of_record(record: Record) -> frozenset[str]:
 def _values_of_check(result: CheckResult, phrases: tuple[str, ...]) -> frozenset[str]:
     """What a full check found. Numbers in its question or filters are left out: they are not
     results, and a wrong count could match them."""
-    found = (_values_of_evidence(item) for search in result.searches for item in search.evidence)
+    found = (_values_of_record(record) for record in result.records)
     counts = (str(search.count) for search in result.searches if search.count is not None)
     queries = tuple(
         query

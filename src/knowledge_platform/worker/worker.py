@@ -242,12 +242,7 @@ class Worker:
         return await read_source(
             state.readable.connector,
             state.readable.source,
-            DatabasePageStore(
-                self._engine,
-                # Counts only for documents, and load_sources refuses a source of those.
-                embedding_model="",
-                keep_claim=keep_claim,
-            ),
+            DatabasePageStore(self._engine, keep_claim=keep_claim),
             from_start=from_start,
             remove_missing=from_start and payload.remove_missing,
             fetch_limit_seconds=FETCH_LIMIT_SECONDS,
