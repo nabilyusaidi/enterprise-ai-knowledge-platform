@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 from collections.abc import Mapping
 
@@ -244,6 +245,43 @@ def test_a_receipt_shortens_an_id_that_is_too_long() -> None:
     assert long.ref != other.ref
     assert receipt("7" * 513) == long
     assert ActionReceipt.model_validate_json(long.model_dump_json()) == long
+
+
+LEFT_OUT = {"size_bytes": 600_000, "sha256": "0" * 64}
+
+
+def test_a_receipt_with_nothing_left_out_is_written_as_before() -> None:
+    # Exactly these keys: an older version refuses a receipt with a key that it does not know.
+    receipt = ActionReceipt(ref=ref("1"), already_done=False, previous={"a": 1})
+
+    expected = {
+        "ref": {"source": "tickets", "instance": "lab", "source_id": "1"},
+        "already_done": False,
+        "previous": {"a": 1},
+    }
+    assert receipt.model_dump(mode="json") == expected
+    assert json.loads(receipt.model_dump_json()) == expected
+
+
+def test_old_values_win_over_the_note_that_they_were_left_out() -> None:
+    receipt = ActionReceipt.model_validate(
+        {
+            "ref": ref("1"),
+            "already_done": False,
+            "previous": {"a": 1},
+            "previous_left_out": LEFT_OUT,
+        }
+    )
+
+    assert receipt == ActionReceipt(ref=ref("1"), already_done=False, previous={"a": 1})
+
+
+def test_a_note_without_old_values_is_kept() -> None:
+    receipt = ActionReceipt.model_validate(
+        {"ref": ref("1"), "already_done": False, "previous": None, "previous_left_out": LEFT_OUT}
+    )
+
+    assert receipt.model_dump()["previous_left_out"] == LEFT_OUT
 
 
 @pytest.mark.parametrize("wrong", [" ", " " * 600, 7, None])

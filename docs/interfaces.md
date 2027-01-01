@@ -109,7 +109,8 @@ Acting:
 
 - **Every command has a unique key and names its target** (`source` and `instance`). The connector looks for the key in the source before acting, so a retry never creates the same ticket twice.
 - **The receipt says which item was created or changed.** When the action edited an item, `previous` holds the old values, so a person can restore them.
-- **A receipt is never refused for its size**, because the action already ran. An id in `ref` that is too long for a `SourceRef` is shortened, and its text then ends with `[shortened, sha256 ...]`. For this, a connector gives `ref` as a dict when its source may return a long id: `SourceRef(...)` itself refuses one. Old values that are too large are left out when the receipt is logged, see [Limits of a saved action](#limits-of-a-saved-action).
+- **A receipt is never refused for its size**, because the action already ran. An id in `ref` that is too long for a `SourceRef` is shortened, and its text then ends with `[shortened, sha256 ...]`. Old values that are too large are left out when the receipt is logged, see [Limits of a saved action](#limits-of-a-saved-action).
+- **Rule for a connector that acts: give the receipt its `ref` as a dict**, `{"source": ..., "instance": ..., "source_id": ...}`, with the id as the source returned it. Never build a `SourceRef(...)` for it. Only a dict is shortened: `SourceRef(...)` raises an error for an id that is too long, and the result of an action that already ran is then lost.
 - **Not every connector can act.** `isinstance(connector, ActionConnector)` tells which have a `perform` method. It does not check the method's arguments.
 
 Failures:
@@ -313,7 +314,7 @@ An `ActionSpec` describes an action a pack offers: its name, the source it chang
 
 ### Limits of a saved action
 
-The limits are constants in `core/actions.py`.
+Most limits are constants in `core/actions.py`. Three others are older and also used elsewhere: the action name in `core/fields.py` (`FieldName`), and the access label (`AccessLabel`) and the item in a receipt (`SourceRef`) in `core/items.py`.
 
 | Part | Limit | Over the limit |
 | --- | --- | --- |
@@ -333,9 +334,9 @@ The limits are constants in `core/actions.py`.
 - **The case id, source, instance and person are counted in bytes**, because the case id is part of a database index, and that has a limit in bytes. An item id in a receipt or citation is in no index of these tables and keeps the limit of `SourceRef`, in characters. JSON is counted as it is stored: a letter outside ASCII, such as é, takes 6 bytes, and an emoji takes 12.
 - **A part over its limit raises `InputError`** when an action is proposed or a person decides. It names each part and its limit, and never repeats the text. Nothing is logged.
 - **A result is never refused for its size**, because the action already ran or was already tried. A shortened text keeps its start and ends with `[shortened, sha256 ...]`.
-- **`previous_left_out` in the receipt shows that the old values were left out.** It holds their size and their SHA-256. `previous` is then `None`, so a person cannot use the receipt to undo the action. Without `previous_left_out`, a `previous` of `None` means that the connector gave no old values.
+- **`previous_left_out` in the receipt shows that the old values were left out.** It holds their size and their SHA-256. `previous` is then `None`, so a person cannot use the receipt to undo the action. Without `previous_left_out`, a `previous` of `None` means that the connector gave no old values. When nothing was left out, the stored receipt does not have the key `previous_left_out`. Old values with a whole number of more than 4,300 digits are left out too, because Python cannot write it as JSON.
 - **Old values over 100,000 bytes are kept, but cannot be put back with a correction**, because they are over the limit for arguments. A person restores them in the source.
-- **The same result is always made smaller in the same way**, so it is still recognised when it is delivered again, and saving it twice still counts as saved. The hash keeps two large results apart.
+- **The same result is always made smaller in the same way**, so it is still recognised when it is delivered again, and saving it twice still counts as saved. The hash keeps two large results apart. After a change of the limit for comments or for `previous`, of the lengths in `SourceRef`, or of the length of the hash, a result that was made smaller before is no longer recognised.
 - **A stored case over a limit still loads** and can get new steps. Only the new step is checked.
 - **The number of steps has no limit**, so a case can keep growing.
 

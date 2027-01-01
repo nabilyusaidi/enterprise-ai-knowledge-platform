@@ -30,6 +30,9 @@ from knowledge_platform.core.tools import UNKNOWN, InputError, check_input
 
 # The limits of a saved action, also listed in docs/interfaces.md. They apply to a new proposal and
 # a new step only, so a stored case that is larger still loads.
+# The limits of a comment and of `previous` also decide how a result is made smaller. With another
+# value, a result that was made smaller before the change is not recognised when it is sent again,
+# and could then close a case that was corrected since.
 # The case id is part of database indexes, which refuse an entry of about 2,700 bytes.
 MAX_CASE_ID_BYTES = 200
 # As many bytes as a SourceRef takes characters, so the names always fit in the receipt.
@@ -396,7 +399,7 @@ def _refuse_too_large(sizes: Mapping[str, _Size]) -> None:
         raise InputError(problems)
 
 
-def _stored_json(value: Mapping[str, object]) -> str:
+def _stored_json(value: object) -> str:
     """The JSON in the size the database stores it. It is ASCII, so its length is in bytes."""
     return json.dumps(thaw(value), sort_keys=True)
 
@@ -411,11 +414,29 @@ def _made_smaller(result: ActionLogEntry) -> ActionLogEntry:
 def _without_large_previous(receipt: ActionReceipt) -> ActionReceipt:
     if receipt.previous is None:
         return receipt
-    stored = _stored_json(receipt.previous)
-    if len(stored) <= MAX_PREVIOUS_BYTES:
-        return receipt
+    try:
+        stored = _stored_json(receipt.previous)
+    except ValueError:
+        # Python does not write a whole number of thousands of digits, so it cannot be saved.
+        stored = _stored_json(_with_long_numbers_as_hex(receipt.previous))
+    else:
+        if len(stored) <= MAX_PREVIOUS_BYTES:
+            return receipt
     left_out = LeftOut(size_bytes=len(stored), sha256=sha256(stored.encode()).hexdigest())
     return receipt.model_copy(update={"previous": None, "previous_left_out": left_out})
+
+
+def _with_long_numbers_as_hex(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _with_long_numbers_as_hex(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_with_long_numbers_as_hex(item) for item in value]
+    if isinstance(value, int):
+        try:
+            str(value)
+        except ValueError:
+            return hex(value)
+    return value
 
 
 def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:

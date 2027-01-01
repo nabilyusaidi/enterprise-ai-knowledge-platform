@@ -858,6 +858,17 @@ async def test_the_saved_receipt_shows_that_the_old_values_were_left_out(
     assert saved["previous_left_out"]["size_bytes"] > MAX_PREVIOUS_BYTES
 
 
+async def test_a_saved_receipt_with_nothing_left_out_has_no_new_key(
+    app_engine: AsyncEngine,
+) -> None:
+    await store(app_engine, new_case(spec=SET_SUBJECT).done(RECEIPT, at=NOW))
+
+    async with app_engine.connect() as connection:
+        saved = await connection.scalar(text("SELECT receipt FROM action_log WHERE step = 2"))
+
+    assert set(saved) == {"ref", "already_done", "previous"}
+
+
 async def test_a_shortened_failure_is_saved_once_and_recognised(app_engine: AsyncEngine) -> None:
     proposed = new_case(spec=SET_SUBJECT)
     await store(app_engine, proposed)

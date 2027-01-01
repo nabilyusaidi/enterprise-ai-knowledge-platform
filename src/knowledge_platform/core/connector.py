@@ -3,6 +3,7 @@
 import math
 from collections.abc import Mapping
 from hashlib import sha256
+from types import MappingProxyType
 from typing import Annotated, Protocol, Self, runtime_checkable
 
 from pydantic import BeforeValidator, Field, model_validator
@@ -72,6 +73,12 @@ class ActionCommand(ReadOnlyModel):
     arguments: JsonObject = Field(repr=False)
 
 
+# A result is recognised by its shortened text. With another length here, a result that was
+# shortened before the change is not recognised when it is sent again, and could then close a case
+# that was corrected since.
+_HASH_LENGTH = 16
+
+
 def shorten(text: str, max_length: int) -> str:
     """Return a text that is too long as its start and a note that says so.
 
@@ -80,17 +87,20 @@ def shorten(text: str, max_length: int) -> str:
     """
     if len(text) <= max_length:
         return text
-    digest = sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    digest = sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:_HASH_LENGTH]
     note = f" [shortened, sha256 {digest}]"
     return text[: max_length - len(note)] + note
 
 
-_MAX_REF_LENGTHS = {
-    name: max_length
-    for name, field in SourceRef.model_fields.items()
-    for constraint in field.metadata
-    if (max_length := getattr(constraint, "max_length", None)) is not None
-}
+# A change of these lengths in SourceRef has the same effect as one of _HASH_LENGTH.
+_MAX_REF_LENGTHS = MappingProxyType(
+    {
+        name: max_length
+        for name, field in SourceRef.model_fields.items()
+        for constraint in field.metadata
+        if (max_length := getattr(constraint, "max_length", None)) is not None
+    }
+)
 
 
 def _shorten_ref(value: object) -> object:
@@ -106,7 +116,10 @@ def _shorten_ref(value: object) -> object:
 
 
 class LeftOut(ReadOnlyModel):
-    """Values that were too large to keep: their size as JSON, and the SHA-256 of that JSON."""
+    """Values that were too large to keep: their size as JSON, and the SHA-256 of that JSON.
+
+    A whole number with too many digits for JSON is counted in hexadecimal.
+    """
 
     size_bytes: int = Field(ge=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -117,16 +130,25 @@ class ActionReceipt(ReadOnlyModel):
 
     `previous` holds the old values when the action edited an item, so a person can restore them.
     When they were too large to save, it is None and `previous_left_out` is set. A person then
-    cannot undo the action with this receipt.
+    cannot undo the action with this receipt. When both are given, the old values are kept.
 
-    The action already ran, so an id that is too long is shortened and never refused. Give `ref`
-    as a dict when the source may return one, because `SourceRef(...)` itself refuses it.
+    An id that is too long is shortened, but only when `ref` is a dict: see
+    `ActionConnector.perform`.
     """
 
     ref: Annotated[SourceRef, BeforeValidator(_shorten_ref)]
     already_done: bool
     previous: JsonObject | None = Field(default=None, repr=False)
-    previous_left_out: LeftOut | None = None
+    # Not written when empty, so a version without this field can still read the receipt.
+    previous_left_out: LeftOut | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _keep_old_values_over_the_note(cls, data: object) -> object:
+        # Not an error, because the action already ran.
+        if isinstance(data, Mapping) and data.get("previous") is not None:
+            return {name: value for name, value in data.items() if name != "previous_left_out"}
+        return data
 
 
 class Connector(Protocol):
@@ -156,6 +178,10 @@ class ActionConnector(Connector, Protocol):
 
         The connector looks for the key in the source before acting, because an earlier attempt
         may have worked although its answer was lost.
+
+        Give the receipt its `ref` as a dict: `ActionReceipt(ref={"source": ..., "instance": ...,
+        "source_id": ...}, ...)`. An id that is too long is then shortened. `SourceRef(...)` raises
+        an error for it, and the result of an action that already ran would be lost.
         """
         ...
 

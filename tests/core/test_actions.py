@@ -741,6 +741,28 @@ def test_old_values_with_any_character_can_be_measured() -> None:
     assert receipt.previous_left_out is not None
 
 
+@pytest.mark.parametrize("padding", ["", "x" * MAX_PREVIOUS_BYTES])
+def test_old_values_with_a_number_too_long_for_json_are_left_out(padding: str) -> None:
+    def large(number: int) -> ActionReceipt:
+        return _receipt_with({"rows": [{"number": number, "text": padding}], "seen": True})
+
+    corrected = _corrected(category_case().done(large(10**4300), at=NOW))
+
+    saved = corrected.log[1].receipt
+    assert saved is not None
+    assert (saved.ref, saved.previous) == (TICKET, None)
+    assert saved.previous_left_out is not None
+    with pytest.raises(ActionStateError, match="already in the log"):
+        corrected.done(large(10**4300), at=NOW)
+    assert corrected.done(large(10**4300 + 1), at=NOW).status is ActionStatus.FINISHED
+
+
+def test_the_longest_number_that_json_can_hold_is_kept() -> None:
+    receipt = _receipt_with({"number": 10**4300 - 1})
+
+    assert category_case().done(receipt, at=NOW).log[-1].receipt == receipt
+
+
 @pytest.mark.parametrize("report", ["failed", "done"])
 def test_the_long_comment_of_a_result_is_shortened_and_says_so(report: str) -> None:
     case = category_case()
