@@ -46,6 +46,7 @@ def test_every_check_runs_in_its_order() -> None:
         "attempts",
         "accounts",
         "serious_alerts",
+        "agent_stopped",
         "on_source",
         "on_source_attempts",
     ]
@@ -280,6 +281,32 @@ def test_a_long_scan_leaves_the_count_of_serious_alerts_complete() -> None:
     result = result_of("serious_alerts", scan[0], *scan)
     assert [item.count for item in result.searches] == [150] * 4
     assert result.supports_harmless
+
+
+@pytest.mark.parametrize("rule", ["504", "506"])
+@pytest.mark.parametrize(
+    ("seconds", "machine", "found"),
+    [
+        (-3601, FILES, False),
+        (-3600, FILES, True),
+        (0, FILES, True),
+        (3599, FILES, True),
+        (3600, FILES, False),
+        (300, MAIL, False),
+    ],
+)
+def test_a_stopped_agent_is_searched_on_the_machine_within_the_hour(
+    rule: str, seconds: int, machine: str, found: bool
+) -> None:
+    record = sign_in(NOON, FILES, WS_TOMAS, "tomas")
+    stop = alert(rule, after(NOON, seconds), machine, level=3)
+    assert found_by("agent_stopped", record, stop) == ([stop] if found else [])
+
+
+def test_other_alerts_of_the_agent_are_not_a_stop() -> None:
+    record = sign_in(NOON, FILES, WS_TOMAS, "tomas")
+    others = [alert(rule, after(NOON, 300), FILES, level=3) for rule in ("501", "503", "505")]
+    assert result_of("agent_stopped", record, *others).status is CheckStatus.NOTHING_FOUND
 
 
 @pytest.mark.parametrize("source", [OUTSIDE, "10.20.30.99", "10.20.30.12"])

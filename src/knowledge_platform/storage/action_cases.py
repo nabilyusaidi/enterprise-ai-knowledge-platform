@@ -142,9 +142,12 @@ async def save_action_case(connection: AsyncConnection, case: ActionCase) -> Non
     try:
         await _add_steps(connection, case, first=len(stored.log) + 1)
     except _StepTakenError:
-        # Someone was faster. When it was a retry of this same save, all is well.
-        if not _begins_with(await _load_stored(connection, case), case):
-            raise _outdated(case) from None
+        pass
+    else:
+        return
+    # Someone was faster. When it was a retry of this same save, all is well.
+    if not _begins_with(await _load_stored(connection, case), case):
+        raise _outdated(case)
 
 
 async def load_action_case(
@@ -281,9 +284,10 @@ def _to_case(rows: Sequence[RowMapping]) -> ActionCase:
                 )
             }
         )
-    except ValidationError as error:
-        raise problem from error
-    if not case.status == row["status"] == rows[-1][f"{_STEP}status"]:
+    except ValidationError:
+        case = None
+    # Raised out here, because an error raised above would carry the first one with stored text.
+    if case is None or not case.status == row["status"] == rows[-1][f"{_STEP}status"]:
         raise problem
     return case
 
