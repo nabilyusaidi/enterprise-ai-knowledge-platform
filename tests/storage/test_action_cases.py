@@ -15,6 +15,7 @@ from knowledge_platform.core import (
     ActionCase,
     ActionReceipt,
     ActionSpec,
+    ActionStateError,
     ActionStatus,
     ApprovalMode,
     PassageEvidence,
@@ -156,6 +157,42 @@ async def test_an_early_result_reads_back_with_both_times(
         )
         assert [tuple(row) for row in times] == [(LATER, None), (LATER, LATER - early)]
         assert await connection.scalar(text("SELECT changed_at FROM action_cases")) == LATER
+
+
+async def test_an_early_failure_reads_back_with_both_times(app_engine: AsyncEngine) -> None:
+    approved = new_case().approve(person="maria", at=LATER)
+    await store(app_engine, approved)
+    failed = approved.failed(at=NOW, comment="Timeout")
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, failed)
+
+    found = await load(app_engine)
+
+    assert found == failed
+    assert found is not None
+    assert (found.log[-1].at, found.log[-1].reported_at) == (LATER, NOW)
+
+
+@pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
+async def test_a_result_delivered_again_is_recognised_in_a_stored_case(
+    app_engine: AsyncEngine, early: timedelta
+) -> None:
+    corrected = (
+        new_case(spec=SET_SUBJECT)
+        .done(RECEIPT, at=NOW - early)
+        .correct(
+            SET_SUBJECT,
+            person="maria",
+            at=NOW + timedelta(minutes=2),
+            arguments={"subject": "New"},
+        )
+    )
+    await store(app_engine, corrected)
+    found = await load(app_engine)
+
+    assert found is not None
+    with pytest.raises(ActionStateError, match="already in the log"):
+        found.done(RECEIPT, at=NOW - early)
 
 
 async def test_saving_the_same_early_result_again_changes_nothing(app_engine: AsyncEngine) -> None:

@@ -161,7 +161,7 @@ def test_review_after_correction_runs_again_as_a_new_command() -> None:
     assert corrected.status is ActionStatus.READY
     assert corrected.command().arguments == {"category": "hardware"}
     assert corrected.command().key != category_case().command().key
-    assert corrected.done(RECEIPT, at=NOW).status is ActionStatus.FINISHED
+    assert corrected.done(RECEIPT, at=NOW + timedelta(seconds=1)).status is ActionStatus.FINISHED
 
 
 def test_an_action_that_already_ran_is_corrected_not_rejected() -> None:
@@ -360,6 +360,48 @@ def test_early_results_do_not_add_up_past_the_limit() -> None:
 
     with pytest.raises(ActionStateError, match="more than 5 minutes earlier"):
         failed.done(RECEIPT, at=NOW - LIMIT - MICROSECOND)
+
+
+def _corrected(ran: ActionCase) -> ActionCase:
+    return ran.correct(
+        SET_CATEGORY,
+        person="user-7",
+        at=NOW + timedelta(minutes=2),
+        arguments={"category": "hardware"},
+    )
+
+
+@pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
+def test_a_result_delivered_again_does_not_close_a_corrected_case(early: timedelta) -> None:
+    corrected = _corrected(category_case().done(RECEIPT, at=NOW - early))
+
+    with pytest.raises(ActionStateError, match="already in the log"):
+        corrected.done(RECEIPT, at=NOW - early, comment="Sent again")
+
+    assert corrected.status is ActionStatus.READY
+
+
+@pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
+def test_a_failure_delivered_again_is_not_logged_for_a_corrected_case(early: timedelta) -> None:
+    failed = category_case().failed(at=NOW - early, comment="Timed out")
+    corrected = _corrected(failed.done(RECEIPT, at=NOW))
+
+    with pytest.raises(ActionStateError, match="already in the log"):
+        corrected.failed(at=NOW - early, comment="Timed out")
+
+
+def test_a_failure_with_the_time_and_comment_of_the_approval_is_logged() -> None:
+    approved = ticket_case().approve(person="user-7", at=NOW, comment="Second try")
+
+    assert approved.failed(at=NOW, comment="Second try").log[-1].event is ActionEvent.FAILED
+
+
+def test_another_result_at_the_same_time_is_logged() -> None:
+    failed = category_case().failed(at=NOW, comment="Timed out").failed(at=NOW, comment="Refused")
+    corrected = _corrected(failed.done(RECEIPT, at=NOW))
+    other = RECEIPT.model_copy(update={"previous": {"category": "network"}})
+
+    assert corrected.done(other, at=NOW).status is ActionStatus.FINISHED
 
 
 STEPS: list[Callable[[datetime, Clock], ActionCase]] = [

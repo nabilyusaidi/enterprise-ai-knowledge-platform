@@ -106,7 +106,8 @@ class ActionLogEntry(ReadOnlyModel):
 
     `person` is set for decisions, `arguments` when they were set or changed, and `receipt` when
     the action was carried out. `reported_at` is set for a result that came in with a time before
-    the last step, from a machine whose clock is behind. `at` is then the time of that last step.
+    the last step, because the clocks of two machines differ. `at` is then the time of that last
+    step.
     """
 
     event: ActionEvent
@@ -255,6 +256,8 @@ class ActionCase(ReadOnlyModel):
             comment=comment,
         )
         _refuse_future(entry, clock)
+        if event in _RESULTS and any(_is_same_result(entry, logged) for logged in self.log):
+            raise ActionStateError("this result is already in the log")
         last = self.log[-1]
         if event in _RESULTS and entry.at < last.at:
             entry = entry.model_copy(update={"at": last.at, "reported_at": entry.at})
@@ -332,6 +335,17 @@ class ActionSpec(ReadOnlyModel):
 def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:
     if entry.at - clock() > _CLOCK_DIFFERENCE:
         raise ActionStateError("a step cannot be more than 5 minutes ahead of the clock")
+
+
+def _is_same_result(new: ActionLogEntry, logged: ActionLogEntry) -> bool:
+    """Whether `new` was delivered before. It could close a case that was corrected since."""
+    return (
+        new.event is logged.event
+        and new.at == (logged.reported_at or logged.at)
+        and new.receipt == logged.receipt
+        # The receipt tells two done steps apart. A failed step has only its comment.
+        and (new.event is ActionEvent.DONE or new.comment == logged.comment)
+    )
 
 
 def _check_order(earlier: ActionLogEntry, entry: ActionLogEntry) -> None:
