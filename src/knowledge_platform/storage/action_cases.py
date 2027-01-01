@@ -28,6 +28,7 @@ from sqlalchemy import (
     or_,
     select,
     tuple_,
+    union_all,
 )
 from sqlalchemy import case as case_when
 from sqlalchemy.dialects.postgresql import ARRAY, JSON, insert
@@ -224,23 +225,31 @@ async def load_approval_queue(
 def _waiting(
     access_labels: Set[str], after: RowMapping | None, *, count: int
 ) -> Select[tuple[str, str | None]]:
-    # As text, because the place to go on from can be a time that Python cannot read.
-    query = select(
-        action_cases.c.case_id, cast(action_cases.c.changed_at, Text).label("changed_at")
-    ).where(_IS_WAITING, action_cases.c.access_labels.contained_by(sorted(access_labels)))
-    if after is not None:
-        query = query.where(_comes_after(after))
-    return query.order_by(action_cases.c.changed_at, action_cases.c.case_id).limit(count)
-
-
-def _comes_after(last: RowMapping) -> ColumnElement[bool]:
     changed_at, case_id = action_cases.c.changed_at, action_cases.c.case_id
-    # A damaged case can have no time. PostgreSQL sorts those last, and a
-    # comparison with them is never true.
-    if last["changed_at"] is None:
-        return and_(changed_at.is_(None), case_id > last["case_id"])
-    time = cast(literal(last["changed_at"], Text), DateTime(timezone=True))
-    return or_(tuple_(changed_at, case_id) > tuple_(time, last["case_id"]), changed_at.is_(None))
+    waiting = (
+        select(case_id, changed_at)
+        .where(_IS_WAITING, action_cases.c.access_labels.contained_by(sorted(access_labels)))
+        .order_by(changed_at, case_id)
+        .limit(count)
+    )
+    if after is None:
+        page = waiting.subquery()
+    elif after["changed_at"] is None:
+        page = waiting.where(changed_at.is_(None), case_id > after["case_id"]).subquery()
+    else:
+        time = cast(literal(after["changed_at"], Text), DateTime(timezone=True))
+        # A damaged case can have no time. PostgreSQL sorts those last, and a comparison with them
+        # is never true. In one condition with OR, each page would read all earlier ones again.
+        page = union_all(
+            waiting.where(tuple_(changed_at, case_id) > tuple_(time, after["case_id"])),
+            waiting.where(changed_at.is_(None)),
+        ).subquery()
+    # As text, because the place to go on from can be a time that Python cannot read.
+    return (
+        select(page.c.case_id, cast(page.c.changed_at, Text).label("changed_at"))
+        .order_by(page.c.changed_at, page.c.case_id)
+        .limit(count)
+    )
 
 
 async def _add_steps(connection: AsyncConnection, case: ActionCase, *, first: int) -> None:

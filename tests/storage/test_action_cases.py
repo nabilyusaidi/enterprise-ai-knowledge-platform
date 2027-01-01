@@ -1074,6 +1074,62 @@ async def test_a_refused_right_is_not_a_damaged_case(
     assert "damaged" not in caplog.text
 
 
+def _scans(node: dict) -> list[tuple[str | None, float]]:
+    """The index and the number of rows read, for each time the plan reads a table."""
+    below = [found for child in node.get("Plans", []) for found in _scans(child)]
+    if "Relation Name" not in node:
+        return below
+    read = node["Actual Rows"] + node.get("Rows Removed by Filter", 0)
+    return [(node.get("Index Name"), read), *below]
+
+
+async def test_a_later_page_does_not_read_the_earlier_ones_again(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    async with owner_engine.begin() as connection:
+        # Cases without steps are damaged, so the queue needs all of their pages.
+        await connection.execute(
+            text(
+                """
+                INSERT INTO action_cases
+                SELECT 'damaged-' || number, 'tickets', 'lab', 'create_ticket', 'approve_before',
+                       'r', '[]', '{soc}', 1, 'waiting_for_approval',
+                       now() + number * interval '1 second'
+                FROM generate_series(1, 2000) AS number
+                """
+            )
+        )
+    async with owner_engine.connect() as connection:
+        await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await connection.execute(text("VACUUM ANALYZE action_cases"))
+
+    pages: list[tuple[str, object]] = []
+
+    def remember(
+        _connection: Connection, _cursor: object, statement: str, parameters: object, *_: object
+    ) -> None:
+        if "action_log" not in statement:
+            pages.append((statement, parameters))
+
+    event.listen(app_engine.sync_engine, "before_cursor_execute", remember)
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=100)
+        event.remove(app_engine.sync_engine, "before_cursor_execute", remember)
+        plans = [
+            (
+                await connection.exec_driver_sql(
+                    f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", parameters
+                )
+            ).scalar_one()[0]["Plan"]
+            for statement, parameters in pages
+        ]
+
+    assert len(queue.damaged) == 2000
+    assert len(pages) == 20
+    for plan in plans:
+        assert sum(read for _, read in _scans(plan)) <= 101
+
+
 async def test_the_queue_reads_only_waiting_cases(
     owner_engine: AsyncEngine, app_engine: AsyncEngine
 ) -> None:
@@ -1111,15 +1167,8 @@ async def test_the_queue_reads_only_waiting_cases(
         )
         top = plan.scalar_one()[0]["Plan"]
 
-    def scans(node: dict) -> list[tuple[str | None, float]]:
-        below = [found for child in node.get("Plans", []) for found in scans(child)]
-        if "Relation Name" not in node:
-            return below
-        read = node["Actual Rows"] + node.get("Rows Removed by Filter", 0)
-        return [(node.get("Index Name"), read), *below]
-
     assert queue.cases == tuple(waiting)
-    assert scans(top) == [("ix_action_cases_waiting", 10)]
+    assert _scans(top) == [("ix_action_cases_waiting", 10)]
     # The index is in the order of the queue, so nothing has to be sorted.
     assert "'Sort'" not in str(top)
 
