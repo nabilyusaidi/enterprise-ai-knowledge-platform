@@ -62,7 +62,7 @@ Each layer is mostly engine, with a small part supplied by the pack.
 | 2 Connectors | The connector contract (fetch, and optionally carry out an action); the runner that reads page by page and records where each connector stopped. The worker schedules it and retries | The connector for its source |
 | 3 Ingestion | Skipping duplicates, writing to storage | The mapping from a raw item to the common shape |
 | 4 Storage | Tables for records, approvals, the action log, jobs and where each connector stopped; one index that covers the fields of every pack | Which extra fields exist |
-| 5 Retrieval | Exact filter, keyword search, search by meaning, merging results, top-k, permissions | Which fields can be filtered on |
+| 5 Retrieval | Exact filter, top-k, permissions | Which fields can be filtered on |
 | 6 AI agent | Calling the model, the step-by-step tool loop, citation rules, the approval queue, the action log | Checklists, prompts, tools, possible verdicts, actions and the approval mode of each |
 | 7 App and API | Ask, investigate, the approval queue | How its records and reports are shown |
 
@@ -107,7 +107,7 @@ Every source fits one or both of two shapes:
 - **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) share one index for exact matches, because the investigation checklist filters on them with time ranges. "At least" and "at most" filters do not use it. A new filterable field needs no new index ([0007](decisions/0007-database-access.md)).
 - **Documents** are not stored. The Wazuh pack reads its runbooks from their files when an investigation needs them.
 
-Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Every search filters on it. For live alerts it separates nobody, because Wazuh limits what each person sees. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search.
+Every record also carries an access label from the start (proposed), even while there is only one group of users. Every search filters on it. For live alerts it separates nobody, because Wazuh limits what each person sees. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search.
 
 Ingestion stores each item once. A fingerprint of its content (a hash) detects an item that was already stored, so a rerun does not create duplicates. A changed item (same source id, new content) replaces the stored version. An item the source reports as deleted is removed from search. Each unit of work is written in one transaction. A page is stored as a whole or not at all, because a connector may compare the source with its position and would never correct a page stored in part.
 
@@ -123,10 +123,9 @@ Ingestion stores each item once. A fingerprint of its content (a hash) detects a
 Person types a question                                  (layer 7)
   -> the model fills in a search form                    (layer 6)
        fields come from the pack: IP, rule, machine, time range, category ...
-       plus free search text
   -> the person sees the filters and can edit them       (layer 7)
   -> records: exact filter                               (layer 5)
-  -> results merged, permissions applied, top-k kept     (layer 5)
+  -> permissions applied, top-k kept                     (layer 5)
   -> the model writes the answer from the numbered evidence only,
      citing each piece by id, or says nothing was found  (layer 6)
   -> answer shown with its citations                     (layer 7)
@@ -295,7 +294,7 @@ Rules 5503 and 5551 name no account when the account does not exist. The 5710 al
 
 ## Reports a person can trust
 
-The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). The age of the data, failed and incomplete searches, and the citations of our own rules are built (#113). Saved reports and withdrawing (#114), the model's text (#115) and actions on changed evidence (#117) are not. The other sections still describe approved reports as documents that are searched by meaning. That goes away with record [0009](decisions/0009-ask-wazuh-directly.md).
+The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). The age of the data, failed and incomplete searches, and the citations of our own rules are built (#113). Saved reports and withdrawing (#114), the model's text (#115) and actions on changed evidence (#117) are not.
 
 ### Age of the data
 
@@ -388,7 +387,7 @@ The platform produces four kinds of output:
 - The pack sets which mode each of its actions uses.
 - Every approval, rejection and correction is stored with who made it, when, and what they changed. Corrections are also the data for measuring how often the AI agent was right.
 
-**The loop:** an approved report goes back in through ingestion as a document. Check 7 then finds it in later investigations. Only verdicts a person has confirmed are ever stored as past cases.
+**The loop:** an approved report is saved, and check 7 finds it in later investigations. This is not built yet (#114). Only verdicts a person has confirmed are ever stored as past cases.
 
 ## Processes
 

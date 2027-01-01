@@ -53,6 +53,8 @@ FIELDS = FieldList(
 FIRST, SECOND = 10, 11
 LONG_AGO = NOW - timedelta(minutes=120)
 AGE = DataAge(checked_at=NOW, newest_visible=NOW, newest_in_place=NOW)
+# The whole text, because a crash also says "unexpectedly".
+WRONG_TYPE = "The search returned something unexpected"
 COVERED = "This covers only records that this person may see."
 
 
@@ -450,17 +452,17 @@ def test_a_failed_search_does_not_stop_the_others_of_its_check() -> None:
         (query(), RetrievalError("secret-value"), "refused"),
         (query(), TemporaryRetrievalError("secret-value"), "Try again later"),
         (query(), RuntimeError("secret-value"), "RuntimeError"),
-        (query(), ["secret-value"], "unexpected"),
+        (query(), ["secret-value"], WRONG_TYPE),
         (
             query(),
             SearchResults.model_construct(evidence=("secret-value",), has_more=False),
-            "unexpected",
+            WRONG_TYPE,
         ),
         (query(), results(reading("secret-value", label="hr")), "may not see"),
-        (RecordCount(query=query()), True, "unexpected"),
-        (RecordCount(query=query()), -1, "unexpected"),
-        (RecordCount(query=query()), "3", "unexpected"),
-        (RecordCount(query=query()), None, "unexpected"),
+        (RecordCount(query=query()), True, WRONG_TYPE),
+        (RecordCount(query=query()), -1, WRONG_TYPE),
+        (RecordCount(query=query()), "3", WRONG_TYPE),
+        (RecordCount(query=query()), None, WRONG_TYPE),
     ],
 )
 def test_a_failed_search_says_why_without_any_content(

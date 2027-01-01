@@ -144,9 +144,8 @@ Rules:
 - **The time range includes `occurred_from` and stops before `occurred_before`**, so two ranges side by side never count an item twice.
 - **A record without a time never matches a time range.** In a search without a range it comes last, whether the order is newest or oldest first. PostgreSQL puts empty times first in a newest-first search, so the query has to ask for them last.
 - **Records with the same time have a fixed order.** In our own database, the one stored first counts as the oldest, also among records without a time. In a live search, the lower alert id does.
-- **`kinds` narrows the search** to any of the kinds listed, for example `runbook`. Left empty, it means all kinds.
+- **`kinds` narrows the search** to any of the kinds listed, for example `alert`. Left empty, it means all kinds.
 - **A record must match every filter.** A record without the field does not match.
-- **`score` only compares results of the same search.** It is not a percentage.
 
 A record query names one `source`, because field names belong to the pack for that source.
 
@@ -551,7 +550,7 @@ checked.claims, checked.removed
 - **The search has to supply the hash of the source.** Today `search_records` returns mapped records only, and `fetch_alerts` returns the hash too. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
 - **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids). Nothing uses it yet. #114 and #117 will.
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
-- **Runbooks and assets are saved the same way.** Their file is read again to compare.
+- **Assets are saved the same way.** Their file is read again to compare. A runbook cannot be saved as evidence now, because evidence is always a record.
 
 Storing it is built. The functions are in `knowledge_platform.storage`, and nothing uses them yet. Each one that reads or writes uses the caller's transaction.
 
