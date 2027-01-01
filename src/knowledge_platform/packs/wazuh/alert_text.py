@@ -412,7 +412,9 @@ def _first_of(tools: frozenset[str], words: list[str]) -> int | None:
 
 def _parts(command: str) -> list[str]:
     """The single commands of a line, without what they redirect."""
-    return re.split(r"[;|&\n]+", _REDIRECTED.sub(" ", command))
+    # A backslash at the end of a line continues the command on the next one.
+    one_line = command.replace("\\\n", " ")
+    return re.split(r"[;|&\n]+", _REDIRECTED.sub(" ", one_line))
 
 
 def _words(command: str) -> list[str]:

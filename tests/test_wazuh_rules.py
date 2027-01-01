@@ -1480,6 +1480,8 @@ def test_a_word_for_removing_counts_only_with_a_package_tool(
         'dpkg -s wazuh-agent && dpkg -P "$_"',
         "dpkg -l | grep wazuh-agent | xargs dpkg -r",
         "echo wazuh-agent | xargs apt-get -y remove",
+        # One command on two lines.
+        "apt-get -y \\\n  remove wazuh-agent",
     ],
 )
 def test_a_removal_next_to_the_name_of_the_monitoring_counts(order: str) -> None:
