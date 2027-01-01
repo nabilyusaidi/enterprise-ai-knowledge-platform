@@ -86,6 +86,6 @@ def _is_from_own_page(scope: Scope) -> bool:
 
 async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, detail: str) -> None:
     if scope["type"] == "websocket":
-        await WebSocketClose(code=WS_1008_POLICY_VIOLATION)(scope, receive, send)
+        await WebSocketClose(code=WS_1008_POLICY_VIOLATION, reason=detail)(scope, receive, send)
         return
     await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send)

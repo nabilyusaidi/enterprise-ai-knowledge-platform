@@ -276,14 +276,14 @@ Two checks in `api/request_checks.py` are around the whole app, so a new route, 
 | A request that changes something must come from our own page | 403 |
 | The request needs a valid session | 401 `{"detail": "Sign in first."}` |
 
-- **`OPEN_ROUTES` lists the routes that need no session**, as method and exact path. Today it holds only `GET /health`. The sign-in route joins it.
+- **`OPEN_ROUTES` lists the routes that need no session**, as method and exact path. Today it holds only `GET /health`. The sign-in route joins it. Uvicorn's `--root-path` changes the path, so with that option the health check is closed too.
 - **The 401 is the same for every address**, also one that does not exist, and for a missing, unknown or ended session.
 - **A route reads the login from `request.state.login`.**
-- **A change is every method except `GET`, `HEAD` and `OPTIONS`.** A route for one of these three must not change anything, because this check does not cover it. A websocket counts as a change.
+- **A change is every method except `GET`, `HEAD` and `OPTIONS`.** A route for one of these three must not change anything, because this check does not cover it. A websocket counts as a change. Its session is checked only when it opens. The server has no websocket library yet, so websockets are tested only with the test client.
 - **`Origin` must be exactly our own scheme, name and port**, compared with the `Host` header. `null` is refused. When `Sec-Fetch-Site` is there, it must be `same-origin`.
 - **When both headers are missing, a change is refused.** Current browsers send at least one of them with a change, so nothing then says where the request comes from. A script that has a session must send `Origin` itself.
 - **A page must send changes with `fetch`, not with a plain HTML form.** Our `Referrer-Policy: no-referrer` makes the browser send `Origin: null` with a form. This was seen in Chromium.
-- **Behind a proxy that adds HTTPS, the API must know the outside address.** The proxy passes on `Host` and sets `X-Forwarded-Proto`, and uvicorn trusts the proxy through `--forwarded-allow-ips`. Without this every change is refused.
+- **Behind a proxy that adds HTTPS, the API must know the outside address.** The proxy passes on `Host` and sets `X-Forwarded-Proto`, and uvicorn trusts the proxy through `--forwarded-allow-ips` or `FORWARDED_ALLOW_IPS`. Without this every change is refused. This was not tried with a real proxy.
 
 ### The session cookie
 
@@ -296,12 +296,14 @@ Two checks in `api/request_checks.py` are around the whole app, so a new route, 
 | Path | `/` | One cookie for the whole platform |
 | Domain | not set | Other names under the same domain do not get it |
 | `HttpOnly` | yes | Scripts in the page cannot read it |
-| `SameSite` | `Strict` | Another site cannot use it. A person who follows a link from another site arrives without the cookie, also when signed in |
+| `SameSite` | `Strict` | The browser does not send it with a request from another site. Another port of the same machine is the same site, so there only the check of `Origin` helps. A person who follows a link from another site arrives without the cookie, also when signed in |
 | End date | not set | The store decides when a session ends |
+
+**Reading it:** two cookies with this name, or a name with odd characters around it, count as no cookie.
 
 **Without HTTPS:** the [guide for the image](setup/image.md) opens the platform at `http://127.0.0.1:8000`. Chromium treats `127.0.0.1` and `localhost` as safe and keeps a `Secure` cookie there. This was tried. It did not keep the cookie at another address of the same machine over `http`. Safari is reported to refuse it on `localhost` as well. Firefox and Safari were not tried. Any address other than these two needs HTTPS.
 
-**Other programs on the same machine:** a browser does not separate cookies by port. A cookie for `localhost` also goes to the Wazuh dashboard at `localhost:8443`. Opening the platform at `127.0.0.1` keeps the two apart.
+**Other programs on the same machine:** a browser does not separate cookies by port. A cookie for `localhost` also goes to the Wazuh dashboard at `localhost:8443`. To keep the two apart, open the platform at `127.0.0.1` and the dashboard at `localhost`.
 
 ### Invalid requests
 
@@ -313,6 +315,8 @@ An invalid request gets a 422 that says which part is wrong and why, without any
 
 - **`place`** is `path`, `query`, `header`, `cookie` or `body`. **`problem`** is the name that pydantic gives the error.
 - **The name of the field and the message are left out**, because both can hold what was sent.
+- **A body that cannot be read as text gets a 400** with a fixed message.
+- **An answer of our own that does not fit its `response_model` gets a 500.** The log names the route and the kind of problem, not the data. Other errors in a route go into the log with their message, so a model that checks private data must hide its input, as `ReadOnlyModel` does.
 - **A mounted FastAPI app needs `hide_invalid_input(mounted_app)`**, because it has its own error handlers. A test fails without it.
 - **The log of the server has the path of each request and not the query.** So nothing secret may be part of a path.
 

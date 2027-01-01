@@ -1,8 +1,17 @@
 import secrets
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
-from app_routes import COOKIE, REFUSAL, WEBSITE, Address, fastapi_of, open_without_session
+from app_routes import (
+    COOKIE,
+    REFUSAL,
+    WEBSITE,
+    Address,
+    fastapi_of,
+    open_without_session,
+    start_session,
+)
 from fastapi import APIRouter, FastAPI, Request, WebSocket
 from fastapi.testclient import TestClient
 from httpx2 import Response
@@ -14,7 +23,6 @@ from starlette.types import ASGIApp
 from starlette.websockets import WebSocketDisconnect
 
 from knowledge_platform.api.app import create_app
-from knowledge_platform.packs.wazuh import WazuhLogin
 
 HEALTH = Address("GET", "/health")
 
@@ -27,8 +35,7 @@ def app(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> ASGI
 
 
 def sign_in(app: ASGIApp, name: str = "analyst") -> str:
-    login = WazuhLogin(name=name, password=SecretStr(secrets.token_urlsafe(24)))
-    return fastapi_of(app).state.sessions.start(login).get_secret_value()
+    return start_session(app, name)["Cookie"].removeprefix(f"{COOKIE}=")
 
 
 def with_session(session_id: str) -> dict[str, str]:
@@ -93,6 +100,21 @@ def add_websocket(app: FastAPI) -> Address:
     return Address("WEBSOCKET", "/live")
 
 
+def add_websocket_with_a_parameter(app: FastAPI) -> Address:
+    @app.websocket("/live")
+    async def live(socket: WebSocket, page: int) -> None:
+        await socket.accept()
+
+    return Address("WEBSOCKET", "/live")
+
+
+def add_mount_through_a_router(app: FastAPI) -> Address:
+    router = APIRouter()
+    router.mount("/mounted", PlainTextResponse("open"))
+    app.include_router(router, prefix="/v1")
+    return Address("GET", "/v1/mounted")
+
+
 WAYS_TO_ADD = [
     add_route,
     add_through_nested_routers,
@@ -101,6 +123,8 @@ WAYS_TO_ADD = [
     add_mounted_starlette,
     add_mounted_app_without_a_list,
     add_websocket,
+    add_websocket_with_a_parameter,
+    add_mount_through_a_router,
 ]
 
 
@@ -136,6 +160,19 @@ def test_the_check_above_finds_a_route_put_around_the_protection(app: ASGIApp) -
     around.mount("/", app)
 
     assert open_without_session(around) == {HEALTH, address}
+
+
+def test_the_check_above_stops_at_a_kind_of_route_that_it_does_not_know(tmp_path: Path) -> None:
+    direct, through_router, with_host = FastAPI(), FastAPI(), FastAPI()
+    direct.frontend("/", directory=tmp_path)
+    router = APIRouter()
+    router.frontend("/", directory=tmp_path)
+    through_router.include_router(router, prefix="/v1")
+    with_host.host("other.test", FastAPI())
+
+    for app in (direct, through_router, with_host):
+        with pytest.raises(AssertionError, match="does not know"):
+            open_without_session(app)
 
 
 @pytest.mark.parametrize("method", ["GET", "POST", "DELETE", "OPTIONS", "MADE-UP"])

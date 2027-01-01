@@ -1,15 +1,11 @@
-import secrets
-
 import pytest
-from app_routes import COOKIE, fastapi_of
+from app_routes import fastapi_of, start_session
 from fastapi import Response
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from starlette.types import ASGIApp
 
 from knowledge_platform.api.app import create_app
 from knowledge_platform.api.settings import ApiSettingsError
-from knowledge_platform.packs.wazuh import WazuhLogin
 
 DOCS_PAGES = ("/docs", "/redoc", "/openapi.json")
 SECURITY_HEADERS = {
@@ -29,11 +25,7 @@ def make_client(monkeypatch: pytest.MonkeyPatch, docs: str | None = None) -> Tes
 
 
 def signed_in_client(app: ASGIApp) -> TestClient:
-    login = WazuhLogin(name="analyst", password=SecretStr(secrets.token_urlsafe(24)))
-    session_id = fastapi_of(app).state.sessions.start(login).get_secret_value()
-    return TestClient(
-        app, headers={"Cookie": f"{COOKIE}={session_id}"}, raise_server_exceptions=False
-    )
+    return TestClient(app, headers=start_session(app), raise_server_exceptions=False)
 
 
 @pytest.mark.parametrize("path", DOCS_PAGES)

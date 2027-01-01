@@ -4,28 +4,32 @@ import re
 import secrets
 import subprocess
 import sys
-from collections.abc import Iterator
 from http.client import HTTPConnection
+from threading import Timer
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 import pytest
-from app_routes import COOKIE, WEBSITE, fastapi_of
-from fastapi import FastAPI, Header, Query, WebSocket
-from fastapi.exception_handlers import (
-    request_validation_exception_handler,
-    websocket_request_validation_exception_handler,
+from app_routes import WEBSITE, apps_of, fastapi_of, start_session
+from fastapi import APIRouter, FastAPI, Header, Query, WebSocket
+from fastapi.exceptions import (
+    RequestValidationError,
+    ResponseValidationError,
+    WebSocketRequestValidationError,
 )
-from fastapi.exceptions import RequestValidationError, WebSocketRequestValidationError
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from starlette.applications import Starlette
 from starlette.routing import Mount
 from starlette.types import ASGIApp
 from starlette.websockets import WebSocketDisconnect
 
 from knowledge_platform.api.app import create_app
-from knowledge_platform.packs.wazuh import WazuhLogin
+from knowledge_platform.api.invalid_requests import hide_invalid_input
+from knowledge_platform.api.security_headers import SecurityHeaders
+
+START_LIMIT_SECONDS = 30
 
 
 class ByName(BaseModel):
@@ -73,9 +77,7 @@ def app() -> ASGIApp:
 
 @pytest.fixture
 def client(app: ASGIApp) -> TestClient:
-    login = WazuhLogin(name="analyst", password=SecretStr(secrets.token_urlsafe(24)))
-    session_id = fastapi_of(app).state.sessions.start(login).get_secret_value()
-    return TestClient(app, headers={"Cookie": f"{COOKIE}={session_id}", "Origin": WEBSITE})
+    return TestClient(app, headers=start_session(app) | {"Origin": WEBSITE})
 
 
 def send_wrong(client: TestClient, case: str, secret: str) -> Response:
@@ -147,8 +149,8 @@ def test_neither_the_answer_nor_the_log_repeats_a_password(
     client: TestClient, caplog: pytest.LogCaptureFixture, case: str
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    # The test client logs its own requests, which a browser would not do here.
-    logging.getLogger("httpx2").setLevel(logging.WARNING)
+    # The test client logs its own requests, and those are not in the log of the platform.
+    caplog.set_level(logging.WARNING, logger="httpx2")
     secret = secrets.token_urlsafe(24)
 
     answer = send_wrong(client, case, secret)
@@ -189,26 +191,75 @@ def test_a_refused_websocket_does_not_repeat_what_was_sent(client: TestClient) -
     ):
         pass
 
-    assert closed.value.code == 1008
-    assert secret not in str(closed.value.reason)
+    # Without a reason, so neither the session nor the website was refused.
+    assert (closed.value.code, closed.value.reason) == (1008, "")
 
 
-def apps_in(app: FastAPI) -> Iterator[FastAPI]:
-    yield app
-    for route in app.routes:
-        if isinstance(route, Mount) and isinstance(route.app, FastAPI):
-            yield from apps_in(route.app)
+def test_an_answer_that_does_not_fit_its_model_is_not_in_the_log(
+    app: ASGIApp, client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    @fastapi_of(app).post("/echo", response_model=ByName)
+    def echo(body: dict[str, str]) -> dict[str, str]:
+        return body
+
+    secret = secrets.token_urlsafe(24)
+
+    answer = client.post("/echo", json={"kind": secret})
+
+    assert answer.status_code == 500
+    assert "echo does not fit its model" in caplog.text
+    assert "literal_error" in caplog.text
+    assert secret not in answer.text + caplog.text
 
 
-def test_no_app_has_the_standard_error(app: ASGIApp) -> None:
+def has_standard_errors(app: ASGIApp) -> bool:
     """A mounted FastAPI app brings its own handlers, so it needs the replacement as well."""
-    for found in apps_in(fastapi_of(app)):
-        handlers = found.exception_handlers
-        assert handlers[RequestValidationError] is not request_validation_exception_handler
-        assert (
-            handlers[WebSocketRequestValidationError]
-            is not websocket_request_validation_exception_handler
-        )
+    replaced = FastAPI()
+    hide_invalid_input(replaced)
+    kinds = (RequestValidationError, ResponseValidationError, WebSocketRequestValidationError)
+    return any(
+        found.exception_handlers.get(kind) is not replaced.exception_handlers[kind]
+        for _, found in apps_of(app)
+        if isinstance(found, FastAPI)
+        for kind in kinds
+    )
+
+
+def test_no_app_has_the_standard_errors(app: ASGIApp) -> None:
+    assert not has_standard_errors(app)
+
+
+def test_the_check_above_finds_a_mounted_app_with_them() -> None:
+    def mount_through_a_router(app: FastAPI, mounted: FastAPI) -> None:
+        router = APIRouter()
+        router.mount("/mounted", mounted)
+        app.include_router(router)
+
+    for mount in (
+        lambda app, mounted: app.mount("/mounted", mounted),
+        lambda app, mounted: app.mount("/mounted", SecurityHeaders(mounted)),
+        lambda app, mounted: app.mount("/a", Starlette(routes=[Mount("/b", mounted)])),
+        mount_through_a_router,
+    ):
+        app, mounted = FastAPI(), FastAPI()
+        hide_invalid_input(app)
+        mount(app, mounted)
+        assert has_standard_errors(app)
+        hide_invalid_input(mounted)
+        assert not has_standard_errors(app)
+
+
+def test_the_address_of_a_websocket_is_logged_without_its_query(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """uvicorn has no websocket library here, so this writes the line that it would write."""
+    create_app()
+    caplog.set_level(logging.INFO)
+    logger = logging.getLogger("uvicorn.error")
+
+    logger.info('%s - "WebSocket %s" 403', "127.0.0.1:1", "/live?password=secret")
+
+    assert caplog.messages == ['127.0.0.1:1 - "WebSocket /live" 403']
 
 
 def test_the_log_of_the_server_leaves_out_the_query() -> None:
@@ -222,6 +273,9 @@ def test_the_log_of_the_server_leaves_out_the_query() -> None:
         stderr=subprocess.STDOUT,
         text=True,
     ) as server:
+        # Without it, a server that never says it has started would hold up the tests for ever.
+        stop = Timer(START_LIMIT_SECONDS, server.kill)
+        stop.start()
         try:
             log = ""
             while not (started := re.search(r"http://127\.0\.0\.1:(\d+)", log)):
@@ -233,6 +287,7 @@ def test_the_log_of_the_server_leaves_out_the_query() -> None:
             assert connection.getresponse().status == 401
             connection.close()
         finally:
+            stop.cancel()
             server.terminate()
             log += server.communicate(timeout=10)[0]
 

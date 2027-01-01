@@ -26,5 +26,13 @@ def set_session_cookie(response: Response, session_id: SecretStr) -> None:
 
 def read_session_id(connection: HTTPConnection) -> SecretStr | None:
     """The only way to a session id. An id in the address or the body never counts."""
-    value = connection.cookies.get(COOKIE_NAME)
-    return SecretStr(value) if value else None
+    # Not connection.cookies: it also takes a name with odd spaces around it, which a browser does
+    # not protect as a "__Host-" name.
+    pairs = [
+        pair.strip(" \t").partition("=")
+        for header in connection.headers.getlist("cookie")
+        for pair in header.split(";")
+    ]
+    values = [value for name, _, value in pairs if name == COOKIE_NAME]
+    # A browser keeps one cookie with this name. Two would mean that somebody added one.
+    return SecretStr(values[0]) if len(values) == 1 and values[0] else None

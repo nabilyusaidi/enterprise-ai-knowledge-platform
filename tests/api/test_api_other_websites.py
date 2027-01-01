@@ -1,15 +1,11 @@
-import secrets
-
 import pytest
-from app_routes import COOKIE, fastapi_of
+from app_routes import fastapi_of, start_session
 from fastapi import WebSocket
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from starlette.types import ASGIApp
 from starlette.websockets import WebSocketDisconnect
 
 from knowledge_platform.api.app import create_app
-from knowledge_platform.packs.wazuh import WazuhLogin
 
 OWN = "http://127.0.0.1:8000"
 SAME = "same-origin"
@@ -61,9 +57,7 @@ def app() -> ASGIApp:
 
 @pytest.fixture
 def cookie(app: ASGIApp) -> dict[str, str]:
-    login = WazuhLogin(name="analyst", password=SecretStr(secrets.token_urlsafe(24)))
-    session_id = fastapi_of(app).state.sessions.start(login)
-    return {"Cookie": f"{COOKIE}={session_id.get_secret_value()}"}
+    return start_session(app)
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])

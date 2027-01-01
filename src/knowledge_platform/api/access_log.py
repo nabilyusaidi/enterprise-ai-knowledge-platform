@@ -7,7 +7,9 @@ import logging
 def leave_out_queries() -> None:
     """A person or a program can put a password into the query by mistake."""
     # Adding the same filter again changes nothing.
-    logging.getLogger("uvicorn.access").addFilter(_without_query)
+    # uvicorn writes the addresses of websockets into its other log.
+    for name in ("uvicorn.access", "uvicorn.error"):
+        logging.getLogger(name).addFilter(_without_query)
 
 
 def _without_query(record: logging.LogRecord) -> logging.LogRecord:
