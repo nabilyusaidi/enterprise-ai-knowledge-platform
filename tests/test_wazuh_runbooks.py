@@ -23,7 +23,11 @@ from knowledge_platform.core import (
 )
 from knowledge_platform.packs.wazuh import alert_checklist, read_surroundings
 from knowledge_platform.packs.wazuh.runbook_settings import RunbookSettings
-from knowledge_platform.packs.wazuh.runbooks import RunbooksByRule, read_runbooks_by_rule
+from knowledge_platform.packs.wazuh.runbooks import (
+    RunbooksByRule,
+    _link,
+    read_runbooks_by_rule,
+)
 
 FOLDER = SAMPLES_FOLDER / "runbooks"
 BUILDING = SAMPLES_FOLDER / "test-alerts" / "building"
@@ -469,6 +473,13 @@ def test_a_file_name_is_encoded_and_stays_under_the_address(
     # Pydantic reads an address as a browser does, which would take out a part such as "..".
     assert str(AnyHttpUrl(link)) == link
     assert unquote(urlsplit(link).path) == f"/a/{file_name}"
+
+
+def test_a_slash_in_a_file_name_is_encoded() -> None:
+    # No file on Linux has such a name, so the function is called directly.
+    link = _link("https://wiki.internal/a", "../b/x.md")
+
+    assert link == "https://wiki.internal/a/..%2Fb%2Fx.md"
 
 
 def test_a_file_name_that_is_not_utf_8_is_a_problem_and_not_a_crash(folder: Path) -> None:

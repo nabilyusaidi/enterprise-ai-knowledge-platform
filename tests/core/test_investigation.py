@@ -154,6 +154,56 @@ def test_a_guide_can_have_a_link_and_needs_none() -> None:
         GUIDE.model_copy(update={"link": " "})
 
 
+@pytest.mark.parametrize(
+    "link",
+    [
+        "http://wiki",
+        "https://wiki.internal:8443/a%20b/warm.md?page=1#steps",
+        "https://[::1]/user@home.md",
+    ],
+)
+def test_a_guide_accepts_an_http_link(link: str) -> None:
+    guide = Guide(name="Too warm", steps="Open a window.", file_name="warm.md", link=link)
+
+    assert guide.link == link
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "javascript:alert('secret')",
+        "javascript://host/%0aalert('secret')",
+        "data:text/html,secret",
+        "ftp://host/secret",
+        "//host/secret",
+        "secret.md",
+        "https:///secret",
+        "https://:443/secret",
+        "https://host:99999/secret",
+        "https://user:secret@host/x",
+        "https://secret@host/x",
+        "https://@host/secret",
+        "https://host\\@other/secret",
+        "https://host/secret word",
+        " https://host/secret",
+        "https://host/secret\n",
+        "https://host/\r\nsecret",
+        "java\nscript:alert('secret')",
+        "https://host/\tsecret",
+        "https://host/secret\x7f",
+        "https://host/secret\u00a0",
+        "https://host/\u202esecret",
+    ],
+)
+def test_a_guide_refuses_another_link_without_showing_it(link: str) -> None:
+    with pytest.raises(ValidationError, match="must be an http or https address") as caught:
+        Guide(name="Too warm", steps="Open a window.", file_name="warm.md", link=link)
+
+    assert "secret" not in str(caught.value) + repr(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
 def test_a_checklist_without_a_conclusion_has_none() -> None:
     assert make_checklist(rules()).conclusion_for(reading("1")) is None
 
