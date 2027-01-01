@@ -533,6 +533,7 @@ NEEDED_CHECKS = {
     "harmful_on_source": {"on_source", "on_source_attempts"},
     "unknown_serious_alert": {"serious_alerts"},
     "stopped_agent": {"agent_stopped"},
+    "sign_of_takeover": {"takeover_signs"},
     "unexplained_activity": {"just_before", "what_next", "accounts"},
 }
 
@@ -582,6 +583,27 @@ def serious(level: int = 12, machine: str = FILES, rule: str = "99999", **data: 
 
 def stopped(seconds: float = 300, machine: str = FILES, rule: str = "506") -> Record:
     return alert(rule, after(NOON, seconds), machine, level=3)
+
+
+ISO_START, OLD_START = "2026-10-06T12:05:00.403734+00:00 files-02", "Oct  6 12:05:00 files-02"
+OPENED = "session opened for user"
+# The lines that `su` and `su -` of Ubuntu 24.04 wrote.
+SU_TO_ROOT = f"{ISO_START} su[3661]: pam_unix(su:session): {OPENED} root(uid=0) by tomas(uid=1001)"
+SU_DASH_TO_ROOT = SU_TO_ROOT.replace("su:session", "su-l:session")
+SU_TO_INES = SU_TO_ROOT.replace("root(uid=0)", "ines(uid=1002)")
+SSH_OF_ROOT = f"{ISO_START} sshd[7]: pam_unix(sshd:session): {OPENED} root(uid=0) by root(uid=0)"
+SUDO = f"{ISO_START} sudo: pam_unix(sudo:session): {OPENED} root(uid=0) by tomas(uid=1001)"
+
+
+def sign(rule: str, seconds: float = 300, machine: str = FILES, *, log: str = "") -> Record:
+    return alert(rule, after(NOON, seconds), machine, level=3, log=log)
+
+
+def session(
+    log: str, seconds: float = 300, machine: str = FILES, *, account: str = "root"
+) -> Record:
+    data = {"dstuser": account}
+    return alert("5501", after(NOON, seconds), machine, level=3, log=log, data=data)
 
 
 def with_install(*others: Record) -> Scene:
@@ -655,6 +677,21 @@ BLOCKED = {
         outside_scan(stopped(machine=MAIL, rule="504")),
         ordinary(stopped(-3600)),
         ordinary(stopped(3599)),
+    ],
+    "sign_of_takeover": [
+        *(ordinary(sign(rule)) for rule in ("5555", "2832", "5303", "510")),
+        *(ordinary(sign(rule, -3600)) for rule in ("5555", "2832", "5303", "510")),
+        *(ordinary(sign(rule, 3599)) for rule in ("5555", "2832", "5303", "510")),
+        outside_scan(sign("5555", machine=MAIL)),
+        ordinary(session(SU_TO_ROOT)),
+        ordinary(session(SU_DASH_TO_ROOT, -3600)),
+        ordinary(session(SU_TO_ROOT, 3599)),
+        outside_scan(session(SU_DASH_TO_ROOT, machine=MAIL)),
+        ordinary(sign("5305", log=f"{OLD_START} su: tomas to root on /dev/pts/1")),
+        ordinary(sign("5305", log=SU_TO_ROOT)),
+        # What cannot be read.
+        ordinary(sign("5305")),
+        ordinary(session("")),
     ],
     "harmful_on_source": [
         ordinary(new_account(after(NOON, -10_800), "ws-tomas", "x", uid=0)),
@@ -749,6 +786,33 @@ NOT_BLOCKED = {
     "an agent that stopped an hour later": ordinary(stopped(3600)),
     "an agent that stopped on another machine": ordinary(stopped(machine=MAIL)),
     "an agent that stopped on the laptop of the person": ordinary(stopped(machine="ws-tomas")),
+    **{
+        f"rule {rule}, {name}": ordinary(sign(rule, seconds, machine))
+        for rule in ("5555", "2832", "5303", "510")
+        for name, seconds, machine in (
+            ("more than an hour before", -3601, FILES),
+            ("an hour later", 3600, FILES),
+            ("on another machine", 300, MAIL),
+        )
+    },
+    "su to root more than an hour before": ordinary(session(SU_TO_ROOT, -3601)),
+    "su to root an hour later": ordinary(session(SU_TO_ROOT, 3600)),
+    "su to root on another machine": ordinary(session(SU_TO_ROOT, machine=MAIL)),
+    "changed open ports": ordinary(sign("533")),
+    "su to another account": ordinary(sign("5304", log=f"{OLD_START} su: tomas to ines on pts/1")),
+    "a first su to another account": ordinary(
+        sign("5305", log=f"{OLD_START} su: tomas to ines on pts/1")
+    ),
+    "a session of su for another account": ordinary(session(SU_TO_INES, account="ines")),
+    # Wazuh cuts this name at the dot.
+    "a session of su for an account like root": ordinary(
+        session(SU_TO_ROOT.replace("root(uid=0)", "root.x(uid=1006)"))
+    ),
+    "a session of sudo": ordinary(session(SUDO)),
+    "a sign-in of root": ordinary(session(SSH_OF_ROOT)),
+    "100 sessions of root with sudo": ordinary(
+        *(session(SUDO, number) for number in range(1, 101))
+    ),
     "a serious alert elsewhere": ordinary(serious(12, MAIL)),
     "a serious alert of a rule we know": ordinary(serious(10, rule="5712", srcip=OUTSIDE)),
     "a scan of 150 serious alerts of a known rule": first(
@@ -830,6 +894,107 @@ def test_a_failed_search_for_a_stopped_agent_stops_noise(monkeypatch: pytest.Mon
         "needs_a_person",
         ("The check agent_stopped failed",),
     )
+
+
+@pytest.mark.parametrize(
+    ("found", "what"),
+    [
+        (sign("5555"), "a password was changed"),
+        (sign("2832"), "the crontab of a user was changed"),
+        (sign("5303"), "someone became root with su"),
+        (sign("510"), "the rootkit check of Wazuh found something"),
+        (session(SU_TO_ROOT), "someone became root with su, or a line about it cannot be read"),
+    ],
+    ids=["5555", "2832", "5303", "510", "5501"],
+)
+def test_the_reason_names_the_sign_of_takeover(found: Record, what: str) -> None:
+    suggestion = suggest(*ordinary(found))
+    rule = found.fields["rule_id"]
+    assert suggestion.missing == (
+        f"Nearby, {what}: alert {found.ref.source_id} of rule {rule} on {FILES}",
+    )
+    assert [citation.ref for citation in suggestion.proof.citations] == [found.ref]
+
+
+@pytest.mark.parametrize("rule", ["5555", "5501"])
+def test_a_failed_search_for_signs_of_takeover_stops_noise(
+    rule: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    search = FakeRetriever.search_records
+
+    async def refuse(self: FakeRetriever, query: RecordQuery) -> SearchResults[RecordEvidence]:
+        if any(item.field == "rule_id" and rule in item.value for item in query.filters):
+            raise RetrievalError("Wazuh did not answer")
+        return await search(self, query)
+
+    monkeypatch.setattr(FakeRetriever, "search_records", refuse)
+    found = suggest(*ordinary())
+    assert (found.verdict, found.missing) == (
+        "needs_a_person",
+        ("The check takeover_signs failed",),
+    )
+
+
+def test_too_many_sessions_of_root_for_one_list_stop_noise() -> None:
+    sessions = [session(SUDO, number) for number in range(1, 102)]
+    found = suggest(*ordinary(*sessions))
+    assert (found.verdict, found.missing) == (
+        "needs_a_person",
+        ("The check takeover_signs is incomplete",),
+    )
+
+
+@pytest.mark.parametrize("start", [ISO_START, OLD_START])
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"su[1]: pam_unix(su:session): {OPENED} root(uid=0) by tomas(uid=1001)",
+        f"su[1]: pam_unix(su-l:session): {OPENED} root(uid=0) by (uid=0)",
+        f"su[1]: pam_unix(su:session): {OPENED} root by tomas(uid=1001)",
+        f"su[1]: pam_unix(su:session): {OPENED} toor(uid=0) by tomas(uid=1001)",
+        f"su[1]: {OPENED} root by tomas(uid=1001)",
+        "su: tomas to root on /dev/pts/1",
+        "su[1]: + pts/5 tomas:root",
+        "su[1]: + pts/5 tomas-root",
+        # A name after `by` looks like another session.
+        f"su[1]: pam_unix(su:session): {OPENED} root(uid=0) by x for user ines(uid=1002)",
+        # Someone started `su` under the name of another program, or under a whole line.
+        f"sshd[1]: pam_unix(su:session): {OPENED} root(uid=0) by (uid=0)",
+        f"a: pam_unix(sudo:session): {OPENED} ines(uid=1002) by b[1]:"
+        f" pam_unix(su:session): {OPENED} root(uid=0) by (uid=0)",
+        # Cannot be read.
+        "",
+        f"su[1]: pam_unix(su:session): {OPENED} a b(uid=1002) by tomas(uid=1001)",
+        f"su[1]: pam_unix(su:session): {OPENED}",
+        f"some words su[1]: pam_unix(sudo:session): {OPENED} root(uid=0) by tomas(uid=1001)",
+        "su: something else about ines",
+        # Older forms for another account, which are not read.
+        "su: 'su ines' succeeded for tomas on /dev/pts/1",
+        "su: SU 01/01 12:00 + pts/1 tomas-ines",
+    ],
+)
+def test_a_line_that_may_be_su_to_root(start: str, text: str) -> None:
+    assert alert_text.may_be_su_to_root(f"{start} {text}")
+
+
+@pytest.mark.parametrize("start", [ISO_START, OLD_START])
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"su[1]: pam_unix(su:session): {OPENED} ines(uid=1002) by tomas(uid=1001)",
+        f"su[1]: pam_unix(su-l:session): {OPENED} ines(uid=1002) by root(uid=0)",
+        f"su[1]: pam_unix(su:session): {OPENED} root-x(uid=1007) by root(uid=0)",
+        f"su[1]: {OPENED} ines by tomas(uid=1001)",
+        "su: root to ines on /dev/pts/1",
+        "su[1]: + pts/5 root:ines",
+        f"sshd[1]: pam_unix(sshd:session): {OPENED} root(uid=0) by root(uid=0)",
+        f"sudo: pam_unix(sudo:session): {OPENED} root(uid=0) by tomas(uid=1001)",
+        f"sudo: pam_unix(sudo-i:session): {OPENED} root(uid=0) by a b(uid=1004)",
+        f"(systemd)[1]: pam_unix(systemd-user:session): {OPENED} root(uid=0) by root(uid=0)",
+    ],
+)
+def test_a_line_that_is_not_su_to_root(start: str, text: str) -> None:
+    assert not alert_text.may_be_su_to_root(f"{start} {text}")
 
 
 def test_a_cut_list_about_the_source_machine_stops_noise_only_when_it_matters() -> None:
@@ -1274,6 +1439,60 @@ def test_a_simulated_removal_removes_nothing(verb: str, option: str) -> None:
     assert not alert_text.hides_activity(f"/usr/bin/apt-get {verb} wazuh-agent {option}")
 
 
+@pytest.mark.parametrize("option", ["-s", "--just-print", "--recon"])
+def test_what_simulates_for_apt_does_not_for_dpkg(option: str) -> None:
+    """For dpkg `-s` shows the status, and it does not know the other two."""
+    order = f"/usr/bin/sh -c 'dpkg {option} wazuh-agent && apt-get -y remove \"$_\"'"
+    assert alert_text.hides_activity(order)
+
+
+@pytest.mark.parametrize("option", ["--simulate", "--dry-run", "--no-act"])
+def test_dpkg_can_simulate_a_removal(option: str) -> None:
+    assert not alert_text.hides_activity(f"/usr/bin/dpkg {option} --purge wazuh-agent")
+
+
+@pytest.mark.parametrize("look", ["dpkg -s", "dpkg -l", "dpkg --status", "apt-cache policy"])
+@pytest.mark.parametrize("link", [" && ", "; ", " | "])
+@pytest.mark.parametrize(
+    "other",
+    [
+        "rm -r /tmp/build",
+        "grep -P Version",
+        "grep remove",
+        "git remote remove old",
+        "echo purge",
+        "tool --remove x",
+        "tool --purge x",
+    ],
+)
+def test_a_word_for_removing_counts_only_with_a_package_tool(
+    look: str, link: str, other: str
+) -> None:
+    assert not alert_text.hides_activity(f"/usr/bin/sh -c '{look} wazuh-agent{link}{other}'")
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        "dpkg -s wazuh-agent && apt-get remove nginx",
+        # Looks the same as the first one, so it counts too.
+        "dpkg -s rsyslog; apt-get -y remove nano",
+        'dpkg -s wazuh-agent && dpkg -P "$_"',
+        "dpkg -l | grep wazuh-agent | xargs dpkg -r",
+        "echo wazuh-agent | xargs apt-get -y remove",
+        # One command on two lines.
+        "apt-get -y \\\n  remove wazuh-agent",
+    ],
+)
+def test_a_removal_next_to_the_name_of_the_monitoring_counts(order: str) -> None:
+    """The name can reach the removal through `$_` or `xargs`, which the text does not show."""
+    assert alert_text.hides_activity(f"/usr/bin/sh -c '{order}'")
+
+
+def test_dpkg_that_only_shows_the_status_hides_nothing() -> None:
+    assert not alert_text.hides_activity("/usr/bin/dpkg -s wazuh-agent")
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -1434,7 +1653,7 @@ def test_no_rule_trips_over_an_alert_with_few_fields() -> None:
     bare = [
         alert(rule, NOON, MAIL)
         for rule in ("99999", "5402", "5902", "550", "554", "2902", "5715", "5760", "5710")
-    ]
+    ] + [sign(rule) for rule in ("5501", "5305", "5555")]
     for record in bare:
         case = run_checks(record, bare)
         rules = CHECKLIST.rules
@@ -1452,6 +1671,7 @@ def test_no_rule_trips_over_an_alert_with_few_fields() -> None:
         alert_text.makes_access_easier,
         alert_text.changes_only_comments,
         alert_text.hides_activity,
+        alert_text.may_be_su_to_root,
     ],
 )
 @pytest.mark.parametrize(
@@ -1468,6 +1688,8 @@ def test_no_rule_trips_over_an_alert_with_few_fields() -> None:
         "/usr/bin/cat /var/log/a " + "1" * 50_000,
         "/usr/bin/perl -" + "n" * 50_000 + "! /var/log/a",
         "/usr/bin/sh -c 'ln /dev/null /var/log/a" + "; ln" * 20_000,
+        f"{OLD_START} su: + pts/5 " + "a-" * 50_000 + ":",
+        f"{OLD_START} su[1]: pam_unix(su:session): " + f"{OPENED} a " * 5_000,
     ],
 )
 def test_a_long_odd_text_is_read_quickly(read: object, text: str) -> None:

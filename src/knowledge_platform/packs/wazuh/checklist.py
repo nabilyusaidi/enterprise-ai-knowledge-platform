@@ -119,6 +119,12 @@ _BLOCKS = (
         ("agent_stopped",),
     ),
     (
+        "sign_of_takeover",
+        "A changed password or crontab, a root shell with su, or a rootkit finding within an hour",
+        harmless.sign_of_takeover,
+        ("takeover_signs",),
+    ),
+    (
         "unexplained_activity",
         "A command, account, file or removal nearby that no pattern explains",
         harmless.unexplained_activity,
