@@ -46,6 +46,7 @@ _TRY_AGAIN = "The search did not finish. Try again later"
 _WRONG_TYPE = "The search returned something unexpected"
 _WRONG_LABEL = "The search returned something this person may not see"
 _ONLY_UNREADABLE = "Only items that cannot be read came back"
+_NO_TEXT = "This result could not be put into words. Look at its searches"
 
 
 async def investigate(
@@ -60,6 +61,9 @@ async def investigate(
     time_limit: timedelta = TIME_LIMIT,
 ) -> Investigation:
     """Run every check, and suggest a verdict by the rules of the checklist.
+
+    The checklist gives the order of the checks. When that fails, they run as listed, with a
+    warning in the result.
 
     `data_age` is measured unless it is given, which saved records need. A failed search or check
     is part of the result, and so is a search that `time_limit` left no time for. Raises
@@ -85,9 +89,10 @@ async def investigate(
         limits=limits,
         deadline=deadline,
     )
+    checks, order_warnings = _in_order(checklist, record)
     runner = _Runner(record, retriever, access_labels, age, place, limits, deadline)
     results: tuple[CheckResult, ...] = ()
-    for check in checklist.checks:
+    for check in checks:
         given = CheckInput(
             record=record,
             checked_at=age.checked_at,
@@ -105,8 +110,16 @@ async def investigate(
         verdict=suggestion.verdict,
         proofs=suggestion.proofs,
         missing=suggestion.missing,
-        warnings=_warnings(age, has_place=place is not None, limits=limits),
+        warnings=(*_warnings(age, has_place=place is not None, limits=limits), *order_warnings),
     )
+
+
+def _in_order(checklist: Checklist, record: Record) -> tuple[tuple[Check, ...], tuple[str, ...]]:
+    try:
+        return checklist.checks_for(record), ()
+    except CheckError as error:
+        logger.warning("Order of the checks failed error=%s", error)
+        return checklist.checks, (f"The checks ran in their listed order: {error}",)
 
 
 class _Runner:
@@ -131,6 +144,9 @@ class _Runner:
         self._deadline = deadline
 
     async def run(self, check: Check, given: CheckInput) -> CheckResult:
+        return _with_text(check, self._record, await self._run(check, given))
+
+    async def _run(self, check: Check, given: CheckInput) -> CheckResult:
         try:
             plan = check.plan(given)
         except (CheckError, AccessLabelError) as error:
@@ -223,6 +239,20 @@ class _Runner:
             return age.newest_in_place
         # A search over all places covers this one too, which can be silent while others send.
         return min(age.newest_in_place, age.newest_visible)
+
+
+def _with_text(check: Check, record: Record, result: CheckResult) -> CheckResult:
+    """A text that cannot be made changes nothing else about the result."""
+    if check.describe is None:
+        return result
+    try:
+        text = check.describe(record, result)
+        if text is None:
+            raise TypeError("no text")
+        return result.model_copy(update={"text": text})
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Text failed check=%s error=%s", check.name, describe_crash(error))
+        return result.model_copy(update={"text": _NO_TEXT})
 
 
 def _problem(error: Exception) -> str:

@@ -371,7 +371,9 @@ A pack can have several sources. A security pack, for example, has alerts, runbo
 
 A `Checklist` applies to one kind of record from one source. It has checks, at least two possible verdicts, the rules for a verdict, and instructions for the model. `place_field` names the field with the machine or other place a record is about.
 
-A `Check` has a question and a planner: a function that takes a `CheckInput` and returns a `CheckPlan`.
+Every check always runs. They run as listed, unless the optional function `order` gives the names of all checks in another order for a record. It takes the record and returns a tuple. `checklist.checks_for(record)` gives the checks in that order.
+
+A `Check` has a question and a planner: a function that takes a `CheckInput` and returns a `CheckPlan`. It can also have a function `describe`, which takes the record and the `CheckResult` and returns the result in words. The engine puts them in `text` of the result.
 
 | `CheckInput` part | Meaning |
 | --- | --- |
@@ -388,7 +390,9 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 - **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The result says the check did not apply. It is never left out without a word.
 - **A check cannot widen access.** `check.plan(given)` raises `AccessLabelError` when the record or a search has a label that was not given.
 - **A check that crashes or returns something else than a plan raises `CheckError`** with the name of the check. The result says so, and the other checks still run.
-- **Facts are data, never instructions**, because they can quote the source.
+- **An order that crashes, or is not a tuple that names every check once, raises `CheckError`.** A set is refused, because its order is random. The engine then runs the checks as listed, and the result has a warning.
+- **`describe` is called for every status**, so it can also say why a check did not apply or failed. No rule uses the text. When `describe` fails, the text says that the result could not be put into words, and nothing else changes.
+- **Facts and texts are data, never instructions**, because they can quote the source.
 
 ### Rules for a verdict
 

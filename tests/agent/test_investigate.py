@@ -17,6 +17,7 @@ from knowledge_platform.core import (
     CheckInput,
     Checklist,
     CheckPlan,
+    CheckResult,
     CheckStatus,
     Citation,
     DataAge,
@@ -50,6 +51,7 @@ FIELDS = FieldList(
 # The search of a test is known by its limit, and 1 is the search for the newest record.
 FIRST, SECOND = 10, 11
 LONG_AGO = NOW - timedelta(minutes=120)
+AGE = DataAge(checked_at=NOW, newest_visible=NOW, newest_in_place=NOW)
 COVERED = "This covers only records that this person may see."
 
 
@@ -176,6 +178,7 @@ def run(
     data_age: DataAge | None = None,
     place_field: str | None = "room",
     time_limit: timedelta = TIME_LIMIT,
+    order: Callable[[Record], tuple[str, ...]] | None = None,
 ) -> Investigation:
     checklist = Checklist(
         source="sensors",
@@ -191,6 +194,7 @@ def run(
             blocks=blocks,
         ),
         place_field=place_field,
+        order=order,
         instructions="Judge the reading.",
     )
     return asyncio.run(
@@ -338,6 +342,75 @@ def test_a_check_gets_what_the_ones_before_it_found_each_once() -> None:
     assert len(seen[0].earlier) == 2
     assert seen[0].checked_at == NOW
     assert [item.name for item in result.results] == ["nearby", "again", "last"]
+
+
+def test_the_checks_run_in_the_order_the_checklist_gives() -> None:
+    retriever = Sensors()
+    checks = (check(query()), check(query(SECOND), name="urgent"))
+    result = run(
+        *checks, retriever=retriever, order=lambda record: ("urgent", "nearby"), data_age=AGE
+    )
+
+    assert [item.name for item in result.results] == ["urgent", "nearby"]
+    assert [item.limit for item in retriever.asked] == [SECOND, FIRST]
+    assert result.warnings == (COVERED,)
+
+
+@pytest.mark.parametrize(
+    "order",
+    [crash, lambda record: ("urgent",), lambda record: {"urgent", "nearby"}],
+    ids=["crash", "too few", "a set"],
+)
+def test_a_wrong_order_gives_a_warning_and_every_check_still_runs(
+    order: Callable[[Record], tuple[str, ...]], caplog: pytest.LogCaptureFixture
+) -> None:
+    result = run(check(query()), check(query(SECOND), name="urgent"), order=order)
+
+    assert [item.name for item in result.results] == ["nearby", "urgent"]
+    assert "listed order" in result.warnings[-1]
+    assert "Order of the checks failed" in caplog.text
+    assert "secret-value" not in caplog.text + str(result)
+
+
+@pytest.mark.parametrize(
+    ("given", "answers"),
+    [
+        (check(), {}),
+        (check(query()), {}),
+        (check(query(room="nowhere")), {}),
+        (check(query()), {FIRST: RetrievalError("x")}),
+        (Check(name="nearby", question="?", planner=crash), {}),
+    ],
+    ids=["did not apply", "found", "nothing found", "failed", "crashed"],
+)
+def test_a_check_can_describe_every_result(given: Check, answers: dict[int, object]) -> None:
+    def describe(record: Record, result: CheckResult) -> str:
+        return f"{record.title}: {result.status}"
+
+    told = given.model_copy(update={"describe": describe})
+    (plain,) = run(given, retriever=Sensors(answers=answers)).results
+    (result,) = run(told, retriever=Sensors(answers=answers)).results
+
+    assert plain.text is None
+    assert result == plain.model_copy(update={"text": f"Too warm: {plain.status}"})
+
+
+@pytest.mark.parametrize(
+    "describe",
+    [lambda record, result: {}["secret-value"], lambda record, result: None, lambda *_: " "],
+    ids=["crash", "nothing", "blank"],
+)
+def test_a_text_that_cannot_be_made_changes_nothing_else(
+    describe: Callable[[Record, CheckResult], str], caplog: pytest.LogCaptureFixture
+) -> None:
+    told = check(query()).model_copy(update={"describe": describe})
+    (plain,) = run(check(query())).results
+    (result,) = run(told).results
+
+    assert "could not be put into words" in str(result.text)
+    assert result.model_copy(update={"text": None}) == plain
+    assert "Text failed check=nearby" in caplog.text
+    assert "secret-value" not in caplog.text + str(result)
 
 
 @pytest.mark.parametrize(
