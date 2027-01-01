@@ -19,7 +19,7 @@ from pydantic import SecretStr
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
 from knowledge_platform.api.app import create_app
@@ -221,6 +221,21 @@ def test_a_route_gets_the_login_of_its_own_person(app: ASGIApp) -> None:
     }
 
     assert names == {"first": "first", "second": "second"}
+
+
+def test_a_route_still_gets_the_state_from_outside_the_checks(app: ASGIApp) -> None:
+    """The server puts there what the app made at its start."""
+
+    @fastapi_of(app).get("/state")
+    def state(request: Request) -> list[str]:
+        return [request.state.made_at_start, request.state.login.name]
+
+    async def with_state(scope: Scope, receive: Receive, send: Send) -> None:
+        await app({**scope, "state": {"made_at_start": "kept"}}, receive, send)
+
+    answer = TestClient(with_state).get("/state", headers=with_session(sign_in(app)))
+
+    assert answer.json() == ["kept", "analyst"]
 
 
 def test_a_websocket_opens_with_a_session(app: ASGIApp) -> None:

@@ -10,6 +10,10 @@ from knowledge_platform.api.app import create_app
 OWN = "http://127.0.0.1:8000"
 SAME = "same-origin"
 
+READS = ["GET", "HEAD", "OPTIONS"]
+# Every other method counts as a change, also one that nobody knows.
+CHANGES = ["POST", "PUT", "PATCH", "DELETE", "TRACE", "MADE-UP"]
+
 ACCEPTED = [
     pytest.param({"Origin": OWN}, id="same website, older browser or no https"),
     pytest.param({"Origin": OWN, "Sec-Fetch-Site": SAME}, id="same website"),
@@ -41,7 +45,7 @@ REFUSED = [
 def app() -> ASGIApp:
     app = create_app()
 
-    @fastapi_of(app).api_route("/thing", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    @fastapi_of(app).api_route("/thing", methods=READS + CHANGES)
     def thing() -> str:
         changes.append("changed")
         return "done"
@@ -60,7 +64,7 @@ def cookie(app: ASGIApp) -> dict[str, str]:
     return start_session(app)
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+@pytest.mark.parametrize("method", CHANGES)
 @pytest.mark.parametrize("headers", ACCEPTED)
 def test_a_change_from_the_same_website_is_accepted(
     app: ASGIApp, cookie: dict[str, str], method: str, headers: dict[str, str]
@@ -70,7 +74,7 @@ def test_a_change_from_the_same_website_is_accepted(
     assert answer.status_code == 200
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+@pytest.mark.parametrize("method", CHANGES)
 @pytest.mark.parametrize("headers", REFUSED)
 def test_a_change_from_anywhere_else_is_refused(
     app: ASGIApp, cookie: dict[str, str], method: str, headers: dict[str, str]
@@ -88,6 +92,15 @@ def test_two_origins_are_refused(app: ASGIApp, cookie: dict[str, str]) -> None:
     assert TestClient(app, base_url=OWN).post("/thing", headers=headers).status_code == 403
 
 
+@pytest.mark.parametrize("sites", [(SAME, "cross-site"), ("cross-site", SAME)])
+def test_every_sec_fetch_site_header_counts(
+    app: ASGIApp, cookie: dict[str, str], sites: tuple[str, str]
+) -> None:
+    headers = [*cookie.items(), ("Origin", OWN), *(("Sec-Fetch-Site", site) for site in sites)]
+
+    assert TestClient(app, base_url=OWN).post("/thing", headers=headers).status_code == 403
+
+
 def test_an_address_behind_https_is_compared_with_https(
     app: ASGIApp, cookie: dict[str, str]
 ) -> None:
@@ -99,11 +112,12 @@ def test_an_address_behind_https_is_compared_with_https(
     assert (own.status_code, plain.status_code) == (200, 403)
 
 
-def test_reading_needs_no_origin(app: ASGIApp, cookie: dict[str, str]) -> None:
+@pytest.mark.parametrize("method", READS)
+def test_reading_needs_no_origin(app: ASGIApp, cookie: dict[str, str], method: str) -> None:
     client = TestClient(app, base_url=OWN)
 
     # A browser sends no Origin when a person opens an address.
-    assert client.get("/thing", headers=cookie).status_code == 200
+    assert client.request(method, "/thing", headers=cookie).status_code == 200
 
 
 def test_the_open_list_does_not_switch_the_check_off(app: ASGIApp) -> None:
@@ -132,4 +146,19 @@ def test_a_websocket_from_the_same_website_is_accepted(
     headers = cookie | {"Host": "127.0.0.1:8000", "Origin": OWN}
 
     with client.websocket_connect("/live", headers=headers):
+        pass
+
+
+def test_a_websocket_behind_https_is_compared_with_https(
+    app: ASGIApp, cookie: dict[str, str]
+) -> None:
+    client = TestClient(app)
+    address = "wss://platform.test/live"
+
+    with client.websocket_connect(address, headers=cookie | {"Origin": "https://platform.test"}):
+        pass
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(address, headers=cookie | {"Origin": "http://platform.test"}),
+    ):
         pass

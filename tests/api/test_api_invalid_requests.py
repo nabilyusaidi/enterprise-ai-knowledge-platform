@@ -5,6 +5,7 @@ import secrets
 import subprocess
 import sys
 from http.client import HTTPConnection
+from importlib.resources import files
 from threading import Timer
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -260,6 +261,35 @@ def test_the_address_of_a_websocket_is_logged_without_its_query(
     logger.info('%s - "WebSocket %s" 403', "127.0.0.1:1", "/live?password=secret")
 
     assert caplog.messages == ['127.0.0.1:1 - "WebSocket /live" 403']
+
+
+def test_an_error_message_of_the_server_keeps_its_question_mark(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    create_app()
+    logger = logging.getLogger("uvicorn.error")
+
+    logger.error("Error loading ASGI app factory: %s", "is /etc/app?x=1 there? no")
+    logger.error("ASGI callable should return None, but returned '%s'.", "/a?b")
+
+    assert caplog.messages == [
+        "Error loading ASGI app factory: is /etc/app?x=1 there? no",
+        "ASGI callable should return None, but returned '/a?b'.",
+    ]
+
+
+def test_uvicorn_logs_the_address_of_a_websocket_only_in_the_known_form() -> None:
+    """The filter knows these lines by their text, so an update must not change it unnoticed."""
+    folder = files("uvicorn") / "protocols" / "websockets"
+    code = [file.read_text() for file in folder.iterdir() if file.name.endswith("_impl.py")]
+    known = re.compile(
+        r"""'%s - "WebSocket %s" [^']*',\s+get_client_addr\(self\.scope\),"""
+        r"""\s+get_path_with_query_string\(self\.scope\)"""
+    )
+
+    for text in code:
+        assert len(known.findall(text)) == text.count("get_path_with_query_string(") > 0
+    assert code
 
 
 def test_the_log_of_the_server_leaves_out_the_query() -> None:
