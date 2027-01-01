@@ -8,7 +8,7 @@ from knowledge_platform.core import Connector, Pack
 from knowledge_platform.packs.wazuh.alert_search import AlertSearch
 from knowledge_platform.packs.wazuh.checklist import alert_checklist
 from knowledge_platform.packs.wazuh.file_connector import FileConnector
-from knowledge_platform.packs.wazuh.files import read_alerts, read_assets, read_runbooks
+from knowledge_platform.packs.wazuh.files import read_alerts, read_assets
 from knowledge_platform.packs.wazuh.indexer import Indexer, IndexerSettings, WazuhLogin
 from knowledge_platform.packs.wazuh.mapping import ALERTS, ASSETS, RUNBOOKS
 from knowledge_platform.packs.wazuh.surroundings import Surroundings
@@ -30,7 +30,7 @@ def _connect(settings: Mapping[str, str]) -> tuple[Connector, ...]:
     """Read everything from files, until the live connector is built.
 
     `alerts_instance` names the Wazuh server that the alerts came from, and `files_instance` the
-    place that the runbooks and the asset list came from.
+    place that the asset list came from.
     """
     alerts_instance = _setting(settings, "alerts_instance")
     files_instance = _setting(settings, "files_instance")
@@ -39,11 +39,6 @@ def _connect(settings: Mapping[str, str]) -> tuple[Connector, ...]:
             source=ALERTS.source,
             instance=alerts_instance,
             read=partial(read_alerts, Path(_setting(settings, "alerts_folder"))),
-        ),
-        FileConnector(
-            source=RUNBOOKS.source,
-            instance=files_instance,
-            read=partial(read_runbooks, Path(_setting(settings, "runbooks_folder"))),
         ),
         FileConnector(
             source=ASSETS.source,

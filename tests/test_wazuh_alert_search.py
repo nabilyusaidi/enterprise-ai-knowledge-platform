@@ -6,6 +6,7 @@ import re
 import threading
 from collections.abc import AsyncIterator, Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import PurePosixPath
 
 import httpx2
@@ -19,8 +20,11 @@ from knowledge_platform.core import (
     RecordQuery,
     RetrievalError,
     Retriever,
+    SourceRef,
+    TemporaryRetrievalError,
 )
 from knowledge_platform.packs.wazuh import AlertSearch, Indexer, IndexerSettings, WazuhLogin
+from knowledge_platform.packs.wazuh.alert_search import MAX_FETCHED_IDS, AlertCopy, FetchedAlert
 from knowledge_platform.packs.wazuh.mapping import SERVICE_PATH
 
 pytestmark = pytest.mark.anyio
@@ -419,3 +423,232 @@ async def test_a_filter_that_does_not_fit_is_refused(name: str) -> None:
     with pytest.raises(FieldCheckError, match=name):
         await search_on(server).count_records(make_query((name, "equals", "x")))
     assert server.bodies == []
+
+
+# Alerts by their ids
+
+
+def make_ref(source_id: str, **changes: str) -> SourceRef:
+    values = {"source": "wazuh", "instance": "lab", "source_id": source_id}
+    return SourceRef.model_validate(values | changes)
+
+
+def hash_of(alert: Mapping[str, object]) -> bytes:
+    """Written out here as docs/interfaces.md describes it."""
+    return sha256(json.dumps(alert, sort_keys=True).encode()).digest()
+
+
+async def test_alerts_by_id_come_with_their_content_and_hash_in_one_request() -> None:
+    first, second = RAW_ALERTS[:2]
+    server = Server(first, second)
+    refs = [make_ref(second["id"]), make_ref("gone"), make_ref(first["id"])]
+
+    found = await search_on(server).fetch_alerts([*refs, refs[0]])
+
+    records = {record.ref.source_id: record for record in ALERT_RECORDS}
+    assert [item.ref for item in found] == refs
+    assert [item.cannot_be_read for item in found] == [False, True, False]
+    for item, alert in ((found[0], second), (found[2], first)):
+        (copy,) = item.copies
+        assert copy.evidence.record == records[alert["id"]]
+        assert copy.source_hash == hash_of(alert)
+    assert found[1] == FetchedAlert(ref=refs[1])
+    (body,) = server.bodies
+    assert body["size"] == 2 * MAX_FETCHED_IDS
+    assert body["query"] == {
+        "bool": {"filter": [{"terms": {"id": [second["id"], "gone", first["id"]]}}]}
+    }
+
+
+async def test_the_hash_depends_on_the_whole_source_and_not_on_its_order() -> None:
+    alert = RAW_ALERTS[0]
+    turned = dict(reversed(alert.items()))
+    # A part that the mapping does not use.
+    changed = alert | {"not_mapped": 1}
+    # The mapping removes this character, so only the hash shows the difference.
+    odd = alert | {"full_log": alert["full_log"] + "\ud800"}
+    ref = make_ref(alert["id"])
+
+    found = [
+        (await search_on(Server(source)).fetch_alerts([ref]))[0].copies[0]
+        for source in (alert, turned, changed, odd)
+    ]
+
+    assert len({copy.evidence.record.model_dump_json() for copy in found}) == 1
+    assert found[0].source_hash == found[1].source_hash
+    assert len({copy.source_hash for copy in found}) == 3
+
+
+async def test_the_hash_of_a_fixed_alert_never_changes() -> None:
+    """Saved evidence keeps this hash, so another form would make all of it look changed."""
+    alert = {
+        "timestamp": "2026-12-24T12:00:00.000+0000",
+        "rule": {"level": 5, "id": "5760", "description": "Example", "groups": ["sshd", "login"]},
+        "agent": {"name": "web-01"},
+        "id": "1790000000.1",
+        "full_log": 'Grüße "admin"',
+        "data": {"share": 0.5, "large": 10**24},
+    }
+
+    (found,) = await search_on(Server(alert)).fetch_alerts([make_ref(alert["id"])])
+
+    # Made with sha256sum from the JSON text, so not with the code that is tested.
+    expected = bytes.fromhex("5f190a3f7c074c7d60790ec62a75f39d4ea0358a734af29f0f9e1982f2239403")
+    assert found.copies[0].source_hash == expected
+    assert found.confirms(expected)
+
+
+@pytest.mark.parametrize("copies", [0, 1])
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (bytes.hex, TypeError),
+        (bytearray, TypeError),
+        (lambda _: None, TypeError),
+        (lambda value: value[:-1], ValueError),
+        (lambda value: value + b"0", ValueError),
+        (lambda value: value.hex().encode(), ValueError),
+        (lambda _: b"", ValueError),
+    ],
+)
+async def test_a_value_that_is_no_hash_is_an_error_and_not_a_difference(
+    copies: int, change: Callable[[bytes], object], error: type[Exception]
+) -> None:
+    alert = RAW_ALERTS[0]
+    (found,) = await search_on(Server(*[alert] * copies)).fetch_alerts([make_ref(alert["id"])])
+
+    with pytest.raises(error, match="32 bytes"):
+        found.confirms(change(hash_of(alert)))
+    assert found.confirms(hash_of(alert)) is bool(copies)
+    assert found.confirms(bytes(32)) is False
+
+
+async def test_an_id_with_two_alerts_gives_both() -> None:
+    alert = RAW_ALERTS[0]
+    other = alert | {"full_log": "another line"}
+
+    (found,) = await search_on(Server(alert, other)).fetch_alerts([make_ref(alert["id"])])
+
+    assert [copy.source_hash for copy in found.copies] == [hash_of(alert), hash_of(other)]
+
+
+async def test_another_alert_with_the_same_id_does_not_confirm_a_hidden_one() -> None:
+    hidden = RAW_ALERTS[0]
+    visible = hidden | {"full_log": PRIVATE}
+
+    (found,) = await search_on(Server(visible)).fetch_alerts([make_ref(hidden["id"])])
+
+    assert not found.cannot_be_read
+    assert found.confirms(hash_of(visible))
+    assert not found.confirms(hash_of(hidden))
+    assert PRIVATE not in repr(found)
+
+
+async def test_an_alert_that_cannot_be_mapped_cannot_be_read(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    good, bad = RAW_ALERTS[0], RAW_ALERTS[1] | {"timestamp": PRIVATE}
+    half = good | {"timestamp": PRIVATE}
+    refs = [make_ref(good["id"]), make_ref(bad["id"])]
+
+    found = await search_on(Server(good, half, bad)).fetch_alerts(refs)
+
+    assert [(len(item.copies), item.unreadable) for item in found] == [(1, 1), (0, 1)]
+    assert [item.cannot_be_read for item in found] == [False, True]
+    assert PRIVATE not in caplog.text
+
+
+@pytest.mark.parametrize("odd_id", [["wanted", "other"], {"a": 1}, 5, None, "other"])
+async def test_an_answer_with_another_id_confirms_nothing(odd_id: object) -> None:
+    """The indexer also finds an alert whose id is a list with the id in it."""
+    server = Server(RAW_ALERTS[0] | {"id": odd_id})
+
+    (found,) = await search_on(server).fetch_alerts([make_ref("wanted")])
+
+    assert found.cannot_be_read
+
+
+async def test_an_alert_of_another_wazuh_is_not_confirmed_by_this_one() -> None:
+    alert = RAW_ALERTS[0]
+    server = Server(alert)
+    elsewhere, here = make_ref(alert["id"], instance="other"), make_ref(alert["id"])
+
+    found = await search_on(server).fetch_alerts([elsewhere, here])
+
+    assert [item.cannot_be_read for item in found] == [True, False]
+    assert (await search_on(server).fetch_alerts([elsewhere]))[0].cannot_be_read
+    # Nothing to ask here, so the second call sent no request.
+    assert len(server.bodies) == 1
+
+
+async def test_only_alerts_can_be_fetched() -> None:
+    server = Server()
+
+    with pytest.raises(RetrievalError, match="alerts"):
+        await search_on(server).fetch_alerts([make_ref("1"), make_ref("2", source="assets")])
+    assert server.bodies == []
+
+
+async def test_the_number_of_ids_has_a_limit() -> None:
+    server = Server()
+    refs = [make_ref(str(number)) for number in range(MAX_FETCHED_IDS + 1)]
+
+    with pytest.raises(RetrievalError, match=f"at most {MAX_FETCHED_IDS}"):
+        await search_on(server).fetch_alerts(refs)
+    assert server.bodies == []
+    # The same id twice counts once.
+    assert len(await search_on(server).fetch_alerts([*refs[:-1], refs[0]])) == MAX_FETCHED_IDS
+    assert await search_on(server).fetch_alerts([]) == ()
+    assert len(server.bodies) == 1
+
+
+@pytest.mark.parametrize("total", [0, 3, 5000])
+async def test_an_answer_that_leaves_out_alerts_is_an_error(total: int) -> None:
+    """The one left out could be the alert that fits the saved hash."""
+    server = Server(*RAW_ALERTS[:2], total=total)
+
+    with pytest.raises(RetrievalError, match="fewer"):
+        await search_on(server).fetch_alerts([make_ref(RAW_ALERTS[0]["id"])])
+
+
+@pytest.mark.parametrize(("status", "temporary"), [(401, False), (403, False), (503, True)])
+async def test_a_wazuh_that_refuses_is_an_error_and_not_an_answer(
+    status: int, temporary: bool
+) -> None:
+    search = search_on(lambda _: httpx2.Response(status, stream=httpx2.ByteStream(b"{}")))
+
+    with pytest.raises(RetrievalError) as caught:
+        await search.fetch_alerts([make_ref("1")])
+    assert isinstance(caught.value, TemporaryRetrievalError) is temporary
+
+
+async def test_a_list_that_changes_meanwhile_does_not_change_the_answer() -> None:
+    alert = RAW_ALERTS[0]
+    refs = [make_ref(alert["id"])]
+    server = Server(alert)
+
+    def change(request: httpx2.Request) -> httpx2.Response:
+        refs[0] = make_ref("another")
+        return server(request)
+
+    (found,) = await search_on(change).fetch_alerts(refs)
+
+    assert (found.ref.source_id, found.cannot_be_read) == (alert["id"], False)
+
+
+async def test_fetched_alerts_are_mapped_in_another_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    threads = []
+    convert = AlertSearch._to_copy
+
+    def watched(search: AlertSearch, hit: object) -> AlertCopy | None:
+        threads.append(threading.current_thread())
+        return convert(search, hit)
+
+    monkeypatch.setattr(AlertSearch, "_to_copy", watched)
+
+    await search_on(Server(RAW_ALERTS[0])).fetch_alerts([make_ref(RAW_ALERTS[0]["id"])])
+
+    assert threads
+    assert threads[0] is not threading.main_thread()

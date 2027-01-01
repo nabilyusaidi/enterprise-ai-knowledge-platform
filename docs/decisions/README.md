@@ -24,3 +24,4 @@ A record is not edited after it is accepted. To change a decision, write a new r
 | [0008](0008-embedding-model.md) | Qwen3-Embedding-0.6B on Text Embeddings Inference | Replaced by 0009 |
 | [0009](0009-ask-wazuh-directly.md) | Ask Wazuh directly, and show the tool's verdict last | Accepted |
 | [0010](0010-sessions-in-memory.md) | Keep the sessions of signed-in people in the memory of the server | Accepted |
+| [0011](0011-outside-lists.md) | Do not check addresses and files against outside lists for now | Accepted |

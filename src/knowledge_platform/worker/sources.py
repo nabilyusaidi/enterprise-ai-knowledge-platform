@@ -1,10 +1,18 @@
 """Loads the enabled packs and creates their connectors."""
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import import_module
 
-from knowledge_platform.core import Connector, Pack, PackRegistry, PackSettingsError, PackSource
+from knowledge_platform.core import (
+    Connector,
+    Document,
+    Pack,
+    PackRegistry,
+    PackSettingsError,
+    PackSource,
+)
 from knowledge_platform.worker.settings import (
     WorkerSettings,
     WorkerSettingsError,
@@ -13,6 +21,8 @@ from knowledge_platform.worker.settings import (
 )
 
 _PACKS = "knowledge_platform.packs"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -36,7 +46,9 @@ def load_sources(environment: Mapping[str, str]) -> tuple[ReadableSource, ...]:
     settings = load_worker_settings(environment)
     registry = PackRegistry(packs=tuple(_load_pack(name) for name in settings.packs))
     connectors = _create_connectors(registry, environment)
-    _check_intervals(settings, {connector.source for connector in connectors})
+    read = {connector.source for connector in connectors}
+    _refuse_documents(registry, read)
+    _check_intervals(settings, registry, read)
     return tuple(
         ReadableSource(
             connector=connector,
@@ -77,7 +89,24 @@ def _load_pack(name: str) -> Pack:
     return module.PACK
 
 
-def _check_intervals(settings: WorkerSettings, sources: set[str]) -> None:
-    unknown = sorted(settings.source_intervals.keys() - sources)
+def _refuse_documents(registry: PackRegistry, read: set[str]) -> None:
+    """The worker reads records only, so a source of documents would never be stored in full."""
+    documents = sorted(name for name in read if registry.source(name).item_type is Document)
+    if documents:
+        raise WorkerSettingsError(
+            f"ENABLED_PACKS: the worker does not read documents, but a pack connects {documents}"
+        )
+
+
+def _check_intervals(settings: WorkerSettings, registry: PackRegistry, read: set[str]) -> None:
+    declared = {source.source for pack in registry.packs for source in pack.sources}
+    unknown = sorted(settings.source_intervals.keys() - declared)
     if unknown:
         raise WorkerSettingsError(f"WORKER_SOURCE_INTERVALS: no enabled source {unknown}")
+    # An older settings file can still name a source that the worker used to read.
+    unused = sorted(settings.source_intervals.keys() - read)
+    if unused:
+        logger.warning(
+            "WORKER_SOURCE_INTERVALS: the worker does not read %s, so its interval is not used",
+            ", ".join(unused),
+        )

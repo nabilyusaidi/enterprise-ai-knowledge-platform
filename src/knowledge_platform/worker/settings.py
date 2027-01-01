@@ -49,7 +49,7 @@ def _split_intervals(value: object) -> object:
     parts = [part.partition("=") for part in value.split(",")]
     intervals = {name.strip(): seconds.strip() for name, _, seconds in parts}
     if "" in intervals or len(intervals) != len(parts):
-        raise ValueError("must look like assets=3600,runbooks=600, with each source once")
+        raise ValueError("must look like assets=3600,tickets=600, with each source once")
     return intervals
 
 
