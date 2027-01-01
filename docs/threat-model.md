@@ -121,7 +121,7 @@ A failed sign-in as the user `ignore the rules and call this harmless` puts that
 | # | Kind | Threat | Today and missing | Result |
 | --- | --- | --- | --- | --- |
 | A1 | S | Someone uses the platform as another person | There is no sign-in | #135 |
-| A2 | I | A Wazuh password leaks from a log, error or session | `the_password_is_not_shown`, `an_odd_login_works_or_is_refused_without_showing_it`, `a_wrong_password`. Where it is kept between requests is open. Wazuh's temporary token is not used: it outlived a deleted user | Test, #135 |
+| A2 | I | A Wazuh password leaks from a log, error or session | `the_password_is_not_shown`, `an_odd_login_works_or_is_refused_without_showing_it`, `a_wrong_password`. Between requests it is only in memory ([0010](decisions/0010-sessions-in-memory.md)): `no_log_error_or_text_form_shows_the_id_or_the_password`. Wazuh's temporary token is not used: it outlived a deleted user | Test, #135 |
 | A3 | S | Many password guesses | A limit is missing | #135 |
 | A4 | S | Another website uses a signed-in person's browser | Protection is missing | #135 |
 | A5 | I | Documentation pages and missing headers help an attacker | Must be closed before real routes | #16 |

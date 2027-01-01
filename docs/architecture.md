@@ -89,7 +89,7 @@ The Wazuh pack can also search alerts directly in Wazuh ([0009](decisions/0009-a
 - **Each search uses the login of the person who asked.** Wazuh decides which alerts that person sees. There is no shared account that sees everything.
 - **It follows the same contract as the search in our database**, so a checklist works with either. The differences are in [interfaces.md](interfaces.md#live-alerts-from-wazuh).
 - **A search that Wazuh refuses, cuts short or does not answer is an error**, never an empty result.
-- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Where a login is kept between requests is decided with the login screen.
+- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Between two requests, a login is kept [in the memory of the API](#sessions).
 
 ## Records and documents
 
@@ -383,6 +383,10 @@ Both share PostgreSQL (layer 4), which also holds the job table. The API hands w
 
 An approved or automatic action that calls an outside system (for example creating an ITSM ticket) is added as a job and carried out by the worker through the pack's connector (proposed). A failed call can then be retried without a person approving it again. Each action carries a unique key, and the connector checks for it before acting, so a retry never creates the same ticket twice.
 
+### Sessions
+
+The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process. The store is built (`api/sessions.py`), but no route uses it yet (#135).
+
 ## Code layout and import rules
 
 One Python package, `knowledge_platform`. This extends the layout in decision record 0002 with `embedding`, `packs` and `worker`:
@@ -454,4 +458,4 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
-| How logins work | During app and API work |
+| How a person signs in: the route, the cookie and the limits on attempts. Where the login is kept is decided in [0010](decisions/0010-sessions-in-memory.md) | #135 |

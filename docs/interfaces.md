@@ -217,6 +217,31 @@ Differences from an exact search over mapped alerts:
 - **One closed index stops every search**, also one for other days. Leaving it out would give a count that is too low without a word.
 - **An alert that cannot be read** is written to the log with its index and document id only.
 
+## Sessions
+
+`SessionStore` in `knowledge_platform.api.sessions` keeps the login of each signed-in person in memory. No route uses it yet. The reasons are in [0010](decisions/0010-sessions-in-memory.md).
+
+```python
+store = SessionStore[WazuhLogin](settings)
+session_id = store.start(login)  # after Wazuh accepted the login
+login = store.find(session_id)  # at each request
+store.end(session_id)  # sign-out, or when Wazuh refuses the login
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `API_SESSION_IDLE_MINUTES` | A session ends after this time without use. 1 to 30, 30 by default |
+| `API_SESSION_TOTAL_HOURS` | A session ends after this time in total. 1 to 8, 8 by default |
+| `API_SESSION_LIMIT` | Sessions at the same time. 1 to 1,000, 100 by default |
+
+- **The store does not check the login.** Call `start` only after Wazuh has accepted it.
+- **`find` counts as use.** It raises `NoSessionError` for a session that has ended and for one that never existed, without saying which.
+- **`start` raises `TooManySessionsError` when no place is free.** Nobody else is signed out.
+- **`end` accepts a session that has already ended**, so signing out twice is no error.
+- **Ids are `SecretStr`.** A log line shows asterisks. Only the code that writes the cookie reads the value.
+- **Call `remove_ended` on a timer.** The other methods also remove ended sessions, but they do not run while nobody uses the API.
+- **One store for the whole API process.** It is safe to use from several threads. A second process does not know its sessions.
+
 ## Tools and actions
 
 The model can use two things. A **tool** only reads, so it runs straight away. An **action** changes something outside the platform, so a person is always involved.

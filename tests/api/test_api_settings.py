@@ -22,3 +22,50 @@ def test_refuses_a_wrong_value_without_showing_it(value: str) -> None:
     # An attached error would still hold the value.
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+def test_the_session_limits_are_the_decided_ones_by_default() -> None:
+    settings = load_api_settings({"API_SESSION_IDLE_MINUTES": ""})
+
+    assert settings.session_idle_minutes == 30
+    assert settings.session_total_hours == 8
+    assert settings.session_limit == 100
+
+
+def test_the_session_limits_can_be_stricter() -> None:
+    settings = load_api_settings(
+        {
+            "API_SESSION_IDLE_MINUTES": "10",
+            "API_SESSION_TOTAL_HOURS": "4",
+            "API_SESSION_LIMIT": "5",
+        }
+    )
+
+    assert settings.session_idle_minutes == 10
+    assert settings.session_total_hours == 4
+    assert settings.session_limit == 5
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        # Longer than the project owner decided.
+        ("API_SESSION_IDLE_MINUTES", "31"),
+        ("API_SESSION_TOTAL_HOURS", "9"),
+        ("API_SESSION_LIMIT", "1001"),
+        *(
+            (variable, value)
+            for variable in (
+                "API_SESSION_IDLE_MINUTES",
+                "API_SESSION_TOTAL_HOURS",
+                "API_SESSION_LIMIT",
+            )
+            for value in ("0", "-1", "1_0", " 5", "5.0", "five")
+        ),
+    ],
+)
+def test_refuses_a_wrong_session_limit(variable: str, value: str) -> None:
+    with pytest.raises(ApiSettingsError, match=variable) as caught:
+        load_api_settings({variable: value})
+
+    assert caught.value.__context__ is None
