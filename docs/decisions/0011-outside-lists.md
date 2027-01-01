@@ -1,6 +1,6 @@
 # 0011: Do not check addresses and files against outside lists for now
 
-- **Status:** Proposed. This is a draft, and the project owner decides in #130
+- **Status:** Accepted
 - **Date:** 2027-01-01
 
 ## Context

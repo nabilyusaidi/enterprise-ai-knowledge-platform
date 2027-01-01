@@ -23,4 +23,4 @@ A record is not edited after it is accepted. To change a decision, write a new r
 | [0007](0007-database-access.md) | PostgreSQL 18 with SQLAlchemy Core, Alembic and one shared index for pack fields | Accepted; indexes for alerts and embeddings replaced by 0009 |
 | [0008](0008-embedding-model.md) | Qwen3-Embedding-0.6B on Text Embeddings Inference | Replaced by 0009 |
 | [0009](0009-ask-wazuh-directly.md) | Ask Wazuh directly, and show the tool's verdict last | Accepted |
-| [0011](0011-outside-lists.md) | Do not check addresses and files against outside lists for now | Proposed (draft) |
+| [0011](0011-outside-lists.md) | Do not check addresses and files against outside lists for now | Accepted |
