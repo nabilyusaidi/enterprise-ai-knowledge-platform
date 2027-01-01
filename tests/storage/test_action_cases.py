@@ -1,12 +1,13 @@
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from app_rights import app_rights
 from attached_errors import text_of_error_and_attached
 from pydantic import BaseModel
-from sqlalchemy import Connection, event, text
+from sqlalchemy import Connection, event, insert, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -21,13 +22,17 @@ from knowledge_platform.core import (
 )
 from knowledge_platform.storage import (
     ActionCaseExistsError,
+    DatabaseSettings,
     OutdatedActionCaseError,
     StoredActionCaseError,
     add_action_case,
+    create_database_engine,
     load_action_case,
     load_approval_queue,
     save_action_case,
 )
+from knowledge_platform.storage.action_cases import action_cases, action_log
+from knowledge_platform.storage.migrate import migrate
 
 pytestmark = pytest.mark.anyio
 
@@ -69,6 +74,7 @@ def new_case(
     spec: ActionSpec = CREATE_TICKET,
     labels: tuple[str, ...] = ("soc",),
     at: datetime = NOW,
+    clock: Callable[[], datetime] = lambda: LATER,
     subject: str = "SSH attack",
 ) -> ActionCase:
     return spec.propose(
@@ -89,6 +95,7 @@ def new_case(
             for label in labels
         ),
         at=at,
+        clock=clock,
     )
 
 
@@ -133,6 +140,101 @@ async def test_a_long_history_reads_back_unchanged(app_engine: AsyncEngine) -> N
         assert await load(app_engine) == case
 
     assert case.status is ActionStatus.FINISHED
+
+
+@pytest.mark.parametrize("early", [timedelta(seconds=1), timedelta(minutes=5)])
+async def test_an_early_result_reads_back_with_both_times(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, early: timedelta
+) -> None:
+    case = new_case(spec=SET_SUBJECT, at=LATER).done(RECEIPT, at=LATER - early)
+    await store(app_engine, case)
+
+    assert await load(app_engine) == case
+    async with owner_engine.connect() as connection:
+        times = await connection.execute(
+            text("SELECT at, reported_at FROM action_log ORDER BY step")
+        )
+        assert [tuple(row) for row in times] == [(LATER, None), (LATER, LATER - early)]
+        assert await connection.scalar(text("SELECT changed_at FROM action_cases")) == LATER
+
+
+async def test_saving_the_same_early_result_again_changes_nothing(app_engine: AsyncEngine) -> None:
+    approved = new_case().approve(person="maria", at=LATER)
+    await store(app_engine, approved)
+
+    for _ in range(2):
+        # Worked out again each time, as by a worker that did not hear the first save succeed.
+        ran = approved.done(RECEIPT, at=NOW)
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, ran)
+
+    assert await load(app_engine) == ran
+
+
+async def test_the_same_early_result_twice_at_the_same_moment_counts_once(
+    app_engine: AsyncEngine,
+) -> None:
+    approved = new_case().approve(person="maria", at=LATER)
+    await store(app_engine, approved)
+    ran = approved.done(RECEIPT, at=NOW)
+
+    await _decide_at_the_same_moment(app_engine, ran, ran, first_commits=True)
+
+    assert await load(app_engine) == ran
+
+
+async def test_results_with_another_reported_time_are_different(app_engine: AsyncEngine) -> None:
+    approved = new_case().approve(person="maria", at=LATER)
+    await store(app_engine, approved.done(RECEIPT, at=NOW))
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(OutdatedActionCaseError):
+            await save_action_case(
+                connection, approved.done(RECEIPT, at=NOW + timedelta(seconds=1))
+            )
+
+
+async def test_a_stored_case_loads_after_the_clock_was_set_back(app_engine: AsyncEngine) -> None:
+    future = datetime.now(UTC) + timedelta(days=365)
+    case = new_case(at=future, clock=lambda: future)
+    await store(app_engine, case)
+
+    assert await load(app_engine) == case
+    async with app_engine.connect() as connection:
+        assert (await load_approval_queue(connection, SOC, limit=10)).cases == (case,)
+
+
+async def test_a_case_from_before_the_reported_time_still_loads(
+    empty_database: DatabaseSettings,
+) -> None:
+    # A migration starts an event loop of its own, so it cannot run inside this one.
+    await asyncio.to_thread(migrate, empty_database, revision="0010")
+    case = new_case().approve(person="maria", at=LATER).done(RECEIPT, at=LATER)
+    engine = create_database_engine(empty_database)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                insert(action_cases).values(
+                    **case.model_dump(mode="json", exclude={"log", "access_labels"}),
+                    access_labels=sorted(case.access_labels),
+                )
+            )
+            for step, entry in enumerate(case.log, start=1):
+                await connection.execute(
+                    insert(action_log).values(
+                        **entry.model_dump(mode="json", exclude={"at", "reported_at"}),
+                        at=entry.at,
+                        case_id=case.case_id,
+                        step=step,
+                        status=case.model_copy(update={"log": case.log[:step]}).status,
+                    )
+                )
+
+        await asyncio.to_thread(migrate, empty_database)
+
+        assert await load(engine) == case
+    finally:
+        await engine.dispose()
 
 
 async def test_several_steps_can_be_saved_together(app_engine: AsyncEngine) -> None:
@@ -362,6 +464,25 @@ async def test_an_infinite_time_is_refused(app_engine: AsyncEngine, time: str) -
                     "INSERT INTO action_log (case_id, step, event, at, comment, status)"
                     " VALUES ('case-1', 2, 'approved', CAST(CAST(:time AS text) AS timestamptz),"
                     " '', 'waiting_for_approval')"
+                ),
+                {"time": time},
+            )
+
+
+# Python cannot read such a time, and one such row would stop the whole queue.
+@pytest.mark.parametrize("time", ["infinity", "-infinity", "0001-01-01 BC", "2026-12-29 03:00+00"])
+async def test_a_reported_time_that_is_not_before_the_step_or_unreadable_is_refused(
+    app_engine: AsyncEngine, time: str
+) -> None:
+    await store(app_engine, new_case())
+
+    async with app_engine.connect() as connection:
+        with pytest.raises(IntegrityError, match="reported_time"):
+            await connection.execute(
+                text(
+                    "INSERT INTO action_log (case_id, step, event, at, reported_at, comment,"
+                    " status) VALUES ('case-1', 2, 'failed', '2026-12-29 03:00+00',"
+                    " CAST(CAST(:time AS text) AS timestamptz), '', 'ready')"
                 ),
                 {"time": time},
             )

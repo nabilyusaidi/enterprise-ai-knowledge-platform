@@ -1,7 +1,7 @@
 """The action contract: the platform proposes, a person decides, and every step is logged."""
 
-from collections.abc import Mapping
-from datetime import datetime
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from itertools import pairwise
 from types import MappingProxyType
@@ -45,11 +45,20 @@ type _Storable = (
     | dict[VisibleText, _Storable]
     | None
 )
+type Clock = Callable[[], datetime]
+
+# How far two clocks may differ. Stored cases are checked with it too, so a lower value would
+# make some of them unreadable.
+_CLOCK_DIFFERENCE = timedelta(minutes=5)
 _STORABLE = TypeAdapter[dict[str, object]](dict[VisibleText, _Storable])
 
 
 class ActionStateError(Exception):
     """The step is not allowed at this point, for example running a rejected action."""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class ApprovalMode(StrEnum):
@@ -75,6 +84,7 @@ class ActionEvent(StrEnum):
 
 
 _DECISIONS = frozenset({ActionEvent.APPROVED, ActionEvent.REJECTED, ActionEvent.CORRECTED})
+_RESULTS = frozenset({ActionEvent.DONE, ActionEvent.FAILED})
 _WITH_ARGUMENTS = frozenset({ActionEvent.PROPOSED, ActionEvent.CORRECTED})
 
 # DONE is missing: where it leads depends on whether a person has decided yet.
@@ -95,11 +105,13 @@ class ActionLogEntry(ReadOnlyModel):
     """One step.
 
     `person` is set for decisions, `arguments` when they were set or changed, and `receipt` when
-    the action was carried out.
+    the action was carried out. `reported_at` is set for a result that came in with a time before
+    the last step, from a machine whose clock is behind. `at` is then the time of that last step.
     """
 
     event: ActionEvent
     at: UtcDatetime
+    reported_at: UtcDatetime | None = None
     person: ReadableText | None = None
     arguments: JsonObject | None = Field(default=None, repr=False)
     receipt: ActionReceipt | None = None
@@ -113,6 +125,11 @@ class ActionLogEntry(ReadOnlyModel):
             raise ValueError("arguments belong to a proposal or a correction only")
         if (self.event is ActionEvent.DONE) != (self.receipt is not None):
             raise ValueError("a receipt belongs to a done action only")
+        if self.reported_at is not None:
+            if self.event not in _RESULTS:
+                raise ValueError("a reported time belongs to a result only")
+            if self.reported_at >= self.at:
+                raise ValueError("a reported time must be before the time of the step")
         return self
 
 
@@ -121,6 +138,9 @@ class ActionCase(ReadOnlyModel):
 
     The status is worked out from the log, so the two can never disagree. A person needs every
     label in `access_labels` to see the case, because its text may quote the evidence.
+
+    Every new step is compared with `clock`, the platform's own, and refused when it is more than
+    5 minutes ahead. Loading a stored case never looks at the clock.
     """
 
     case_id: RequiredText
@@ -145,12 +165,16 @@ class ActionCase(ReadOnlyModel):
     def status(self) -> ActionStatus:
         return _status_after(self.approval, self.log)
 
-    def approve(self, *, person: str, at: datetime, comment: str = "") -> Self:
-        return self._add(ActionEvent.APPROVED, at=at, person=person, comment=comment)
+    def approve(
+        self, *, person: str, at: datetime, comment: str = "", clock: Clock = _utc_now
+    ) -> Self:
+        return self._add(ActionEvent.APPROVED, at=at, clock=clock, person=person, comment=comment)
 
-    def reject(self, *, person: str, at: datetime, comment: str = "") -> Self:
+    def reject(
+        self, *, person: str, at: datetime, comment: str = "", clock: Clock = _utc_now
+    ) -> Self:
         """Refuse the action, or stop one that is approved but has not run."""
-        return self._add(ActionEvent.REJECTED, at=at, person=person, comment=comment)
+        return self._add(ActionEvent.REJECTED, at=at, clock=clock, person=person, comment=comment)
 
     def correct(
         self,
@@ -160,6 +184,7 @@ class ActionCase(ReadOnlyModel):
         at: datetime,
         arguments: Mapping[str, object],
         comment: str = "",
+        clock: Clock = _utc_now,
     ) -> Self:
         """Approve with other arguments. If the action already ran, it runs again with them."""
         if spec.name != self.action:
@@ -168,14 +193,28 @@ class ActionCase(ReadOnlyModel):
         if freeze(checked) == self._versions[-1]:
             raise ActionStateError("the arguments are the same, so approve instead")
         return self._add(
-            ActionEvent.CORRECTED, at=at, person=person, arguments=checked, comment=comment
+            ActionEvent.CORRECTED,
+            at=at,
+            clock=clock,
+            person=person,
+            arguments=checked,
+            comment=comment,
         )
 
-    def done(self, receipt: ActionReceipt, *, at: datetime, comment: str = "") -> Self:
-        return self._add(ActionEvent.DONE, at=at, receipt=receipt, comment=comment)
+    def done(
+        self,
+        receipt: ActionReceipt,
+        *,
+        at: datetime,
+        comment: str = "",
+        clock: Clock = _utc_now,
+    ) -> Self:
+        """Log that the action ran. `at` may be up to 5 minutes before the last step."""
+        return self._add(ActionEvent.DONE, at=at, clock=clock, receipt=receipt, comment=comment)
 
-    def failed(self, *, at: datetime, comment: str) -> Self:
-        return self._add(ActionEvent.FAILED, at=at, comment=comment)
+    def failed(self, *, at: datetime, comment: str, clock: Clock = _utc_now) -> Self:
+        """Log that the action did not run. `at` may be up to 5 minutes before the last step."""
+        return self._add(ActionEvent.FAILED, at=at, clock=clock, comment=comment)
 
     def command(self) -> ActionCommand:
         """Return what the connector must carry out. Only an action that is ready has one.
@@ -201,6 +240,7 @@ class ActionCase(ReadOnlyModel):
         event: ActionEvent,
         *,
         at: datetime,
+        clock: Clock,
         person: str | None = None,
         arguments: Mapping[str, object] | None = None,
         receipt: ActionReceipt | None = None,
@@ -214,6 +254,10 @@ class ActionCase(ReadOnlyModel):
             receipt=receipt,
             comment=comment,
         )
+        _refuse_future(entry, clock)
+        last = self.log[-1]
+        if event in _RESULTS and entry.at < last.at:
+            entry = entry.model_copy(update={"at": last.at, "reported_at": entry.at})
         log = (*self.log, entry)
         _status_after(self.approval, log)
         return self.model_copy(update={"log": log})
@@ -261,12 +305,17 @@ class ActionSpec(ReadOnlyModel):
         reason: str,
         evidence: tuple[Evidence, ...],
         at: datetime,
+        clock: Clock = _utc_now,
     ) -> ActionCase:
         """Start a case. `case_id` must be unique, and `instance` is the one to change.
 
-        The platform supplies both. They never come from the model.
+        The platform supplies both. They never come from the model. Raises ActionStateError when
+        `at` is more than 5 minutes ahead of `clock`.
         """
-        checked = self.check(arguments)
+        proposed = ActionLogEntry(
+            event=ActionEvent.PROPOSED, at=at, arguments=self.check(arguments)
+        )
+        _refuse_future(proposed, clock)
         return ActionCase(
             case_id=case_id,
             source=self.source,
@@ -276,7 +325,25 @@ class ActionSpec(ReadOnlyModel):
             reason=reason,
             citations=tuple(item.citation for item in evidence),
             access_labels=frozenset(item.access_label for item in evidence),
-            log=(ActionLogEntry(event=ActionEvent.PROPOSED, at=at, arguments=checked),),
+            log=(proposed,),
+        )
+
+
+def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:
+    if entry.at - clock() > _CLOCK_DIFFERENCE:
+        raise ActionStateError("a step cannot be more than 5 minutes ahead of the clock")
+
+
+def _check_order(earlier: ActionLogEntry, entry: ActionLogEntry) -> None:
+    if entry.at < earlier.at:
+        raise ActionStateError("a step cannot be earlier than the one before it")
+    if entry.reported_at is None:
+        return
+    if entry.at != earlier.at:
+        raise ActionStateError("an early result must have the time of the step before it")
+    if earlier.at - entry.reported_at > _CLOCK_DIFFERENCE:
+        raise ActionStateError(
+            "a result cannot be more than 5 minutes earlier than the step before it"
         )
 
 
@@ -287,8 +354,7 @@ def _status_after(approval: ApprovalMode, log: tuple[ActionLogEntry, ...]) -> Ac
     status = ActionStatus.WAITING_FOR_APPROVAL if waits else ActionStatus.READY
     decided = False
     for earlier, entry in pairwise(log):
-        if entry.at < earlier.at:
-            raise ActionStateError("a step cannot be earlier than the one before it")
+        _check_order(earlier, entry)
         decided = decided or entry.event in _DECISIONS
         if status is ActionStatus.READY and entry.event is ActionEvent.DONE:
             status = ActionStatus.FINISHED if decided else ActionStatus.WAITING_FOR_REVIEW
