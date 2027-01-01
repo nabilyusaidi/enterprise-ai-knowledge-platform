@@ -23,6 +23,17 @@ Open <http://127.0.0.1:8000/health>. It answers `{"status":"ok"}`.
 
 Keep `127.0.0.1` in the `--publish` option. Without it, other devices on your network can reach the API, which has no login yet.
 
+### Turn on the API docs pages
+
+`/docs`, `/redoc` and `/openapi.json` list every route of the API, so they answer 404 by default. To see them, add `--env API_DOCS=on` before the image name:
+
+```bash
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --publish 127.0.0.1:8000:8000 --env API_DOCS=on knowledge-platform
+```
+
+`API_DOCS` is `on` or `off`. Empty or not set means `off`. With any other value the API does not start, and the last line of the output names the setting.
+
 ## Run the migrations
 
 The same image can update the [database](database.md). Build the image first. Then, from `deploy/platform`, with the database set up:
