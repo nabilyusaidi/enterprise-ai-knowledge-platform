@@ -10,12 +10,14 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from urllib.parse import quote
 
 from pydantic import ValidationError
 
 from knowledge_platform.core import Conclusion, ConnectorError, Guide, Record
 from knowledge_platform.packs.wazuh.file_connector import FileItem
 from knowledge_platform.packs.wazuh.files import read_runbooks
+from knowledge_platform.packs.wazuh.runbook_settings import RunbookSettings
 
 logger = logging.getLogger(__name__)
 
@@ -64,23 +66,26 @@ class RunbooksByRule:
         return self._by_rule.get(rule, ())
 
 
-def read_runbooks_by_rule(folder: Path) -> RunbooksByRule:
-    """Read every runbook in the folder.
+def read_runbooks_by_rule(folder: Path, settings: RunbookSettings | None = None) -> RunbooksByRule:
+    """Read every runbook in the folder. They get a link when `settings` has an address.
 
     One file that cannot be used is a ConnectorError for the whole folder. Without that file,
     "none" could be wrong.
     """
-    return RunbooksByRule([_runbook(item) for item in read_runbooks(folder)])
+    address = None if settings is None else settings.url
+    return RunbooksByRule([_runbook(item, address) for item in read_runbooks(folder)])
 
 
-def conclude_with_runbooks(folder: Path) -> Callable[[Record], Conclusion]:
+def conclude_with_runbooks(
+    folder: Path, settings: RunbookSettings | None = None
+) -> Callable[[Record], Conclusion]:
     """Read the runbooks once, and return the function that gives the conclusion for an alert.
 
     Runbooks that cannot be used raise nothing here. Every conclusion then names the file, so the
     investigation still runs and the problem never looks like "no runbook". The log has it once.
     """
     try:
-        runbooks = read_runbooks_by_rule(folder)
+        runbooks = read_runbooks_by_rule(folder, settings)
     except ConnectorError as error:
         logger.error("Runbooks cannot be used: %s", error)  # noqa: TRY400 - the message says all
         unusable = Conclusion(
@@ -114,7 +119,7 @@ def _conclusion(runbooks: RunbooksByRule, alert: Record) -> Conclusion:
     )
 
 
-def _runbook(item: FileItem) -> Runbook:
+def _runbook(item: FileItem, address: str | None) -> Runbook:
     file = repr(item.source_id)
     text = item.content["text"]
     title = _TITLE.match(text)
@@ -134,14 +139,24 @@ def _runbook(item: FileItem) -> Runbook:
         title=title[1],
         rules=rules,
         text=text,
-        guide=_guide(item.source_id, title[1], "\n\n".join(part for part in parts if part)),
+        guide=_guide(
+            item.source_id, title[1], "\n\n".join(part for part in parts if part), address
+        ),
     )
 
 
-def _guide(file_name: str, title: str, steps: str) -> Guide:
+def _link(address: str | None, file_name: str) -> str | None:
+    if address is None:
+        return None
+    # Every slash is encoded and the name ends in ".md", so it is never ".." and stays one part.
+    # A name that is not UTF-8 is encoded too, and the guide then refuses it with a clear error.
+    return f"{address}/{quote(file_name, safe='', errors='surrogateescape')}"
+
+
+def _guide(file_name: str, title: str, steps: str, address: str | None) -> Guide:
     guide = None
     try:
-        guide = Guide(name=title, steps=steps, file_name=file_name)
+        guide = Guide(name=title, steps=steps, file_name=file_name, link=_link(address, file_name))
     except ValidationError as error:
         wrong = ", ".join(str(part["loc"][0]) for part in error.errors())
     # Raised here, because an error raised above would keep the first one and the text of the file.

@@ -4,12 +4,21 @@ A pack supplies the checks and the rules. The engine runs them and decides what 
 or outdated result allows.
 """
 
+import re
 from collections.abc import Callable
 from datetime import timedelta
 from enum import StrEnum
 from typing import Annotated, Self
 
-from pydantic import Field, Strict, model_validator
+from pydantic import (
+    AfterValidator,
+    AnyHttpUrl,
+    Field,
+    Strict,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from knowledge_platform.core.base import ReadOnlyModel, describe_crash, reject_repeated
 from knowledge_platform.core.fields import FieldName
@@ -25,6 +34,33 @@ from knowledge_platform.core.retrieval import (
 from knowledge_platform.core.tools import AccessLabelError
 
 type Count = Annotated[int, Strict(), Field(ge=0)]
+
+# The part before the path has no "@", so it cannot hold a user name or a password.
+_HTTP_LINK = re.compile(r"https?://[^/?#@\\]+(?:[/?#].*)?")
+_HTTP_URL = TypeAdapter(AnyHttpUrl)
+
+
+def _check_link(value: str) -> str:
+    # A control character or any space except " " is not printable.
+    is_plain = value.isprintable() and " " not in value
+    if is_plain and _HTTP_LINK.fullmatch(value) and _is_http_url(value):
+        return value
+    raise ValueError(
+        "must be an http or https address with a host, without a user name, a password, spaces or"
+        " control characters"
+    )
+
+
+def _is_http_url(value: str) -> bool:
+    try:
+        _HTTP_URL.validate_python(value)
+    except ValidationError:
+        return False
+    return True
+
+
+# A person clicks it on a page, so it must never run a script or hold a login.
+type _HttpLink = Annotated[RequiredText, AfterValidator(_check_link)]
 
 
 class CheckError(Exception):
@@ -237,11 +273,15 @@ class VerdictRules(ReadOnlyModel):
 
 
 class Guide(ReadOnlyModel):
-    """Written steps for a person, and the file they are in. Nothing carries them out."""
+    """Written steps for a person, and the file they are in. Nothing carries them out.
+
+    `link` is the address where a person can open the file, or None when it has none.
+    """
 
     name: RequiredText
     steps: RequiredText
     file_name: RequiredText
+    link: _HttpLink | None = None
 
 
 class Conclusion(ReadOnlyModel):

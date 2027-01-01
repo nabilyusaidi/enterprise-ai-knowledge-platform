@@ -2,11 +2,14 @@
 
 import json
 import logging
+import os
 import shutil
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import pytest
 from attached_errors import text_of_error_and_attached
+from pydantic import AnyHttpUrl
 from wazuh_indexer import load_script
 from wazuh_samples import RUNBOOK_DOCUMENTS, SAMPLES_FOLDER
 
@@ -19,7 +22,12 @@ from knowledge_platform.core import (
     Investigation,
 )
 from knowledge_platform.packs.wazuh import alert_checklist, read_surroundings
-from knowledge_platform.packs.wazuh.runbooks import RunbooksByRule, read_runbooks_by_rule
+from knowledge_platform.packs.wazuh.runbook_settings import RunbookSettings
+from knowledge_platform.packs.wazuh.runbooks import (
+    RunbooksByRule,
+    _link,
+    read_runbooks_by_rule,
+)
 
 FOLDER = SAMPLES_FOLDER / "runbooks"
 BUILDING = SAMPLES_FOLDER / "test-alerts" / "building"
@@ -61,10 +69,14 @@ def folder(tmp_path: Path) -> Path:
     return Path(shutil.copytree(FOLDER, tmp_path / "runbooks"))
 
 
-def checklist_with(runbooks_folder: Path | None) -> Checklist:
+def checklist_with(
+    runbooks_folder: Path | None, runbook_settings: RunbookSettings | None = None
+) -> Checklist:
     place = BUILDING.parent
     surroundings = read_surroundings(place / "assets.csv", place / "surroundings.toml")
-    return alert_checklist(surroundings, runbooks_folder=runbooks_folder)
+    return alert_checklist(
+        surroundings, runbooks_folder=runbooks_folder, runbook_settings=runbook_settings
+    )
 
 
 def investigate(
@@ -382,3 +394,100 @@ def test_an_alert_without_a_rule_number_is_a_problem_and_not_none(
     assert "no valid rule number" in str(conclusion.problem)
     assert f"alert={alert.ref.source_id!r}" in caplog.text
     assert "secret-value" not in caplog.text + str(conclusion)
+
+
+# The link to the file
+
+
+def links_for(folder: Path, rule: str, address: str | None) -> tuple[str | None, ...]:
+    """The links in the conclusion for an alert of the rule."""
+    alert = CASES["b01"].start.model_copy(update={"fields": {"rule_id": rule}})
+    conclusion = checklist_with(folder, RunbookSettings(url=address)).conclusion_for(alert)
+    assert conclusion is not None
+    assert conclusion.problem is None
+    return tuple(guide.link for guide in conclusion.guides)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_every_building_case_links_to_its_runbooks_and_nothing_else_changes(name: str) -> None:
+    settings = RunbookSettings(url="https://wiki.internal/runbooks")
+    result = score.investigate_case(CASES[name], checklist_with(FOLDER, settings))
+    plain = investigate(name)
+
+    assert result.conclusion is not None
+    assert plain.conclusion is not None
+    assert result.conclusion.guides == tuple(
+        guide.model_copy(update={"link": f"https://wiki.internal/runbooks/{guide.file_name}"})
+        for guide in plain.conclusion.guides
+    )
+    assert result.conclusion.text == plain.conclusion.text
+    assert without_conclusion(result) == without_conclusion(plain)
+
+
+@pytest.mark.parametrize("settings", [None, RunbookSettings()], ids=["not given", "no address"])
+def test_without_an_address_there_is_no_link_and_no_error(
+    settings: RunbookSettings | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    conclusion = checklist_with(FOLDER, settings).conclusion_for(CASES["b06"].start)
+
+    assert conclusion is not None
+    assert conclusion.problem is None
+    assert [(guide.file_name, guide.link) for guide in conclusion.guides] == [
+        ("changed-file.md", None),
+        ("new-service.md", None),
+    ]
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("address", ["https://wiki.internal/a", "https://wiki.internal/a/"])
+def test_a_slash_at_the_end_of_the_address_gives_the_same_link(address: str) -> None:
+    assert links_for(FOLDER, "40112", address) == (
+        "https://wiki.internal/a/login-after-failures.md",
+    )
+
+
+@pytest.mark.parametrize(
+    ("file_name", "encoded"),
+    [
+        ("new service.md", "new%20service.md"),
+        ("new?a=1&b#c.md", "new%3Fa%3D1%26b%23c.md"),
+        ("50%.md", "50%25.md"),
+        ("caf\u00e9.md", "caf%C3%A9.md"),
+        ("javascript:x.md", "javascript%3Ax.md"),
+        ("user:word@host.md", "user%3Aword%40host.md"),
+        ("..x.md", "..x.md"),
+        ("..\\..\\x.md", "..%5C..%5Cx.md"),
+        ("..%2f..%2fx.md", "..%252f..%252fx.md"),
+        ("%2e%2e.md", "%252e%252e.md"),
+    ],
+)
+def test_a_file_name_is_encoded_and_stays_under_the_address(
+    folder: Path, file_name: str, encoded: str
+) -> None:
+    replace_list(folder, "**Rules:** 2902")
+    (folder / "new-service.md").rename(folder / file_name)
+
+    (link,) = links_for(folder, "2902", "https://wiki.internal/a")
+
+    assert link == f"https://wiki.internal/a/{encoded}"
+    # Pydantic reads an address as a browser does, which would take out a part such as "..".
+    assert str(AnyHttpUrl(link)) == link
+    assert unquote(urlsplit(link).path) == f"/a/{file_name}"
+
+
+def test_a_slash_in_a_file_name_is_encoded() -> None:
+    # No file on Linux has such a name, so the function is called directly.
+    link = _link("https://wiki.internal/a", "../b/x.md")
+
+    assert link == "https://wiki.internal/a/..%2Fb%2Fx.md"
+
+
+def test_a_file_name_that_is_not_utf_8_is_a_problem_and_not_a_crash(folder: Path) -> None:
+    (folder / "new-service.md").rename(folder / os.fsdecode(b"new-\xff.md"))
+
+    conclusion = checklist_with(
+        folder, RunbookSettings(url="https://wiki.internal")
+    ).conclusion_for(CASES["b01"].start)
+
+    assert conclusion is not None
+    assert "file_name" in str(conclusion.problem)

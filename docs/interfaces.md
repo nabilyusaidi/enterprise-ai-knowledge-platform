@@ -496,11 +496,15 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 
 ```python
 surroundings = read_surroundings(assets_file, surroundings_file)
-checklist = alert_checklist(surroundings, runbooks_folder=runbooks_folder)
+checklist = alert_checklist(
+    surroundings,
+    runbooks_folder=runbooks_folder,
+    runbook_settings=load_runbook_settings(os.environ),
+)
 result = await investigate(record, checklist, retriever, access_labels, checked_at=now)
 ```
 
-- **`investigate` is part of `knowledge_platform.agent`**, and works with every `Retriever`. The functions in the first two lines belong to the Wazuh pack.
+- **`investigate` is part of `knowledge_platform.agent`**, and works with every `Retriever`. The other functions belong to the Wazuh pack.
 - **The result is an `Investigation`:** `record`, `data_age`, `results`, the suggested `verdict`, `proofs`, `missing` (why no other verdict could be suggested), `warnings` and `conclusion`.
 - **`data_age` can be given**, for saved records that are old. Without it, the age is measured first.
 - **Failures are part of the result.** It raises an error only when the person may not see the record (`AccessLabelError`), or when the checklist or the given age does not fit (`ValueError`).
@@ -512,7 +516,7 @@ result = await investigate(record, checklist, retriever, access_labels, checked_
 | `Conclusion` part | Meaning |
 | --- | --- |
 | `text` | What was found, in words, also when there is no guide |
-| `guides` | For each guide its `name`, its `steps` and its `file_name`. They are advice: nothing is carried out |
+| `guides` | For each guide its `name`, its `steps`, its `file_name` and its `link`, the address where a person can open the file. Without an address, `link` is `None`. The steps are advice: nothing is carried out |
 | `problem` | Why it is not known what to do next. It is set in place of `text`, and there are no guides then |
 
 ### Runbooks by rule number
@@ -532,7 +536,11 @@ runbooks.find("2902")  # (): no runbook lists this rule
 - **The steps are the whole text of the file** without its title and its list, as Markdown.
 - **In a conclusion, these errors are the `problem`.** When one file cannot be used, every conclusion names that file and shows no runbook. The log has the error once, from when the folder is read. When no runbook lists the rule, the `text` says so and names no similar one.
 - **The files are read once, when the checklist is built.** A changed or corrected file counts from the next checklist on.
-- **Links are work for the page.** The result has the file name of a runbook, not a link to it. The steps can also link to another runbook, such as `[login after failures](login-after-failures.md)`, that is not in the same result. A page must make both kinds of link work.
+- **The link to a file is a base address plus the file name.** The base address is the variable `PACK_WAZUH__RUNBOOKS_URL`, such as `https://wiki.internal/runbooks`, which `load_runbook_settings` reads. Without it, no runbook has a link, and that is not an error.
+- **The base address is http or https**, with a host, and without a user name, a password, a query or a fragment. Its path has no empty part, no `.` or `..` as a part, and no character that must be encoded, such as a space. Anything else is a `RunbookSettingsError` that does not show the address. A slash at the end makes no difference.
+- **The file name is encoded**, so `new service.md` becomes `new%20service.md`, and no name can lead outside the base address. Nothing checks that the address really has the file.
+- **No program uses the setting yet**, because none shows a conclusion. The one that does must call `load_runbook_settings` when it starts and give the result to `alert_checklist`. When it runs in Docker, `deploy/platform/compose.yaml` must pass the variable on, and `deploy/platform/.env.example` must name it.
+- **Links inside the steps are work for the page.** They can lead to another runbook, such as `[login after failures](login-after-failures.md)`, that is not in the same result.
 
 ## Reports
 
