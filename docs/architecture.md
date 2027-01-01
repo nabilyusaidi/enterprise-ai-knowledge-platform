@@ -47,7 +47,7 @@ Two ways in:
 | 2 | Connectors | A source's API | Raw items, each tagged with its source id and the source instance it came from | Talking to the source. It logs in, pulls new and changed items, reports deleted ones, remembers where it stopped, and retries on timeouts. It also carries out approved actions that write to the source (for example creating a ticket). It does not change what an item means. |
 | 3 | Ingestion | Records in the common shape | Records, ready to store | Writing. It skips duplicates and saves the records together with the position of their source. |
 | 4 | Storage | Records, approvals, jobs | The same, on request | Keeping data. It holds no logic about what the data means. |
-| 5 | Retrieval | Filters and search text | Ranked pieces of evidence, each with its source id, or a count of matching records | Finding evidence. It never writes an answer. |
+| 5 | Retrieval | Exact filters and a time range | Matching records in order of time, each with its source id, or a count of them | Finding evidence. It never writes an answer. |
 | 6 | AI agent | A question or an alert | Drafts and proposed actions, waiting for a person | Proposing. It never makes anything final. |
 | 7 | App and API | Questions, investigation requests, approvals | Answers, reports and the approval queue | Showing and collecting. It does no searching and calls no model. |
 
@@ -418,7 +418,7 @@ One Python package, `knowledge_platform`. This extends the layout in decision re
 | `connectors` | The connector runner |
 | `storage` | Database access and migrations |
 | `ingestion` | Writing records together with the position of their source |
-| `retrieval` | Searches, merging, permissions |
+| `retrieval` | No code yet. The searches, with their check of the access labels, are in `storage` for stored records and in `packs.wazuh` for alerts in Wazuh |
 | `agent` | Runs checklists and suggests the verdict. Later also model calls, tool loop and approvals |
 | `packs` | One subpackage per use case, for example `packs.wazuh` |
 | `api` | The FastAPI application |
