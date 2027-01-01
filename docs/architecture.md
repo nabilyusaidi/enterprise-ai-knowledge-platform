@@ -150,7 +150,7 @@ The same embedding model is used for chunks at ingestion and for search text at 
 
 The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The function `investigate` of the `agent` package runs it. No route of the API and no job calls it yet. The [table of fields](#wazuh-alert-fields) explains the names.
 
-The Wazuh checklist:
+The Wazuh checklist, in its usual order:
 
 | # | Check | Question | How it is answered | Built |
 | --- | --- | --- | --- | --- |
@@ -177,7 +177,21 @@ Nine more checks run after check 6. Some alerts do not name who acted, the first
 | `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
 | `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
 
-- **The checks run in this order, one after the other.** A later check can use what the earlier ones found.
+- **For an alert about signing in, `did_it_work` runs first**, because whether the attacker got in is the most urgent question. The order is then `did_it_work`, `source_ip`, `rule`, `usual`, `target`, `what_next`, and the rest as above. An alert is about signing in when its `activity` is `login_failed`, `repeated_login_failures` or `login_succeeded`. Every other alert keeps the usual order.
+- **The pack chooses the order for each alert, and the engine follows it.** The order changes no search: `did_it_work` uses nothing from the other checks, and the checks that use its result come later in both orders.
+- **The checks run one after the other.** A later check can use what the earlier ones found.
+- **`did_it_work` also gives its result as a text:**
+
+| Result | What the text says |
+| --- | --- |
+| Found | The source address, the time range, and up to three sign-ins with their account, machine and time, earliest first. "At least" when the list is incomplete |
+| Nothing found | That no sign-in was found for the address in the time range. When that is known only for a part of the range, it says up to when |
+| Nothing found, but the newest alert is not later than the investigated one, or its time is not known | That it is not known whether a sign-in worked |
+| Failed, or incomplete with nothing found | That it is not known whether a sign-in worked, and why |
+| Did not apply | That the alert has no source address |
+
+- **When the alert itself is a sign-in that worked, the text says so too**, and the rest is about other sign-ins.
+- **All checks share one time limit.** When a source is too slow, the checks that come first still get an answer, so another check can fail than in the usual order.
 - **Before and after are both searched, and both include the moment of the alert**, because a file alert can arrive before the command that caused it.
 - **Each kind of activity has a search of its own**, so that many alerts of one kind do not push out another kind.
 

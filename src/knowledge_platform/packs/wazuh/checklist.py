@@ -1,4 +1,6 @@
-"""The Wazuh checklist: the checks, and how a verdict follows from what they find."""
+"""The Wazuh checklist: the checks, their order, and how a verdict follows from what they find."""
+
+from functools import partial
 
 from knowledge_platform.core import (
     CaseFile,
@@ -10,7 +12,12 @@ from knowledge_platform.core import (
     VerdictRules,
 )
 from knowledge_platform.packs.wazuh import harmless
-from knowledge_platform.packs.wazuh.checks import SERIOUS_ALERTS, SERIOUS_LEVEL, alert_checks
+from knowledge_platform.packs.wazuh.checks import (
+    SERIOUS_ALERTS,
+    SERIOUS_LEVEL,
+    alert_checks,
+    check_order,
+)
 from knowledge_platform.packs.wazuh.harmful import HARMFUL
 from knowledge_platform.packs.wazuh.mapping import ALERT_KIND, ALERTS
 from knowledge_platform.packs.wazuh.scene import Finder, Scene
@@ -137,10 +144,12 @@ def alert_checklist(surroundings: Surroundings) -> Checklist:
 
         return Rule(name=name, description=description, needs=frozenset(needs), judge=judge)
 
+    checks = alert_checks(surroundings)
     return Checklist(
         source=ALERTS.source,
         kind=ALERT_KIND,
-        checks=alert_checks(surroundings),
+        checks=checks,
+        order=partial(check_order, tuple(check.name for check in checks)),
         verdicts=(
             Verdict(name=REAL, description="An attack or harm, also when the attack failed"),
             Verdict(name=NOISE, description="The alerts and the asset list explain everything"),

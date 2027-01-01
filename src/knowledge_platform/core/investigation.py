@@ -28,7 +28,10 @@ type Count = Annotated[int, Strict(), Field(ge=0)]
 
 
 class CheckError(Exception):
-    """One check could not be planned. The report says so, and the other checks still run."""
+    """A check could not be planned, or the checks could not be put in order.
+
+    The report says so, and the other checks still run.
+    """
 
 
 class RecordCount(ReadOnlyModel):
@@ -59,33 +62,6 @@ class CheckPlan(ReadOnlyModel):
     def applies(self) -> bool:
         """False when the record lacks the fields this check needs. The report says so."""
         return bool(self.facts or self.searches)
-
-
-class Check(ReadOnlyModel):
-    name: FieldName
-    question: RequiredText
-    planner: Callable[[CheckInput], CheckPlan]
-
-    def plan(self, given: CheckInput) -> CheckPlan:
-        """Return the searches for this record.
-
-        Raises AccessLabelError when the record or a search has a label that was not given, and
-        CheckError when the planner fails or returns something else than a plan.
-        """
-        if given.record.access_label not in given.access_labels:
-            raise AccessLabelError(f"{self.name} was given a record with a label not allowed")
-        try:
-            plan = self.planner(given)
-        except Exception as error:  # noqa: BLE001
-            # Record content decides what the planner meets, and the other checks must still run.
-            raise CheckError(f"{self.name} failed: {describe_crash(error)}") from None
-        if not isinstance(plan, CheckPlan):
-            raise CheckError(f"{self.name} did not return a plan")
-        for search in plan.searches:
-            query = search.query if isinstance(search, RecordCount) else search
-            if not query.access_labels <= given.access_labels:
-                raise AccessLabelError(f"{self.name} searches with a label not allowed")
-        return plan
 
 
 class CheckStatus(StrEnum):
@@ -122,9 +98,12 @@ class SearchOutcome(ReadOnlyModel):
 
 
 class CheckResult(ReadOnlyModel):
+    """`text` is the result in words, for a person. No rule uses it."""
+
     name: FieldName
     question: RequiredText
     status: CheckStatus
+    text: RequiredText | None = None
     facts: tuple[RequiredText, ...] = ()
     searches: tuple[SearchOutcome, ...] = ()
     problem: RequiredText | None = None
@@ -147,6 +126,36 @@ class CheckResult(ReadOnlyModel):
             for item in search.evidence
             if isinstance(item, RecordEvidence)
         )
+
+
+class Check(ReadOnlyModel):
+    """`describe` puts the result of this check into words, whatever its status. It is optional."""
+
+    name: FieldName
+    question: RequiredText
+    planner: Callable[[CheckInput], CheckPlan]
+    describe: Callable[[Record, CheckResult], str] | None = None
+
+    def plan(self, given: CheckInput) -> CheckPlan:
+        """Return the searches for this record.
+
+        Raises AccessLabelError when the record or a search has a label that was not given, and
+        CheckError when the planner fails or returns something else than a plan.
+        """
+        if given.record.access_label not in given.access_labels:
+            raise AccessLabelError(f"{self.name} was given a record with a label not allowed")
+        try:
+            plan = self.planner(given)
+        except Exception as error:  # noqa: BLE001
+            # Record content decides what the planner meets, and the other checks must still run.
+            raise CheckError(f"{self.name} failed: {describe_crash(error)}") from None
+        if not isinstance(plan, CheckPlan):
+            raise CheckError(f"{self.name} did not return a plan")
+        for search in plan.searches:
+            query = search.query if isinstance(search, RecordCount) else search
+            if not query.access_labels <= given.access_labels:
+                raise AccessLabelError(f"{self.name} searches with a label not allowed")
+        return plan
 
 
 class AgeLimits(ReadOnlyModel):
@@ -228,8 +237,9 @@ class VerdictRules(ReadOnlyModel):
 
 
 class Checklist(ReadOnlyModel):
-    """How to investigate one kind of record. Every check always runs, in this order.
+    """How to investigate one kind of record. Every check always runs.
 
+    They run as listed, unless `order` gives the names of all checks in another order for a record.
     `place_field` names the field with the machine or other place a record is about. The age of
     the data is measured for that place too.
     """
@@ -237,6 +247,7 @@ class Checklist(ReadOnlyModel):
     source: RequiredText
     kind: RequiredText
     checks: Annotated[tuple[Check, ...], Field(min_length=1)]
+    order: Callable[[Record], tuple[FieldName, ...]] | None = None
     verdicts: Annotated[tuple[Verdict, ...], Field(min_length=2)]
     rules: VerdictRules | None = None
     place_field: FieldName | None = None
@@ -263,6 +274,24 @@ class Checklist(ReadOnlyModel):
         if unknown := sorted({name for rule in rules for name in rule.needs} - checks):
             raise ValueError(f"rules need a check the checklist does not have: {unknown}")
         return self
+
+    def checks_for(self, record: Record) -> tuple[Check, ...]:
+        """The checks in the order for this record.
+
+        Raises CheckError when `order` fails, or does not name every check once.
+        """
+        if self.order is None:
+            return self.checks
+        checks = {check.name: check for check in self.checks}
+        try:
+            names = tuple(self.order(record))
+            is_complete = len(names) == len(checks) and set(names) == set(checks)
+        except Exception as error:  # noqa: BLE001
+            # Record content decides what the function meets, and the checks must still run.
+            raise CheckError(f"the order of the checks failed: {describe_crash(error)}") from None
+        if not is_complete:
+            raise CheckError("the order of the checks does not name every check once")
+        return tuple(checks[name] for name in names)
 
 
 class RuleProof(ReadOnlyModel):

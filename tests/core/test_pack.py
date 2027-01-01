@@ -257,6 +257,43 @@ def test_check_without_its_field_does_not_apply() -> None:
     assert not CHECKLIST.checks[0].plan(given_to(record)).applies
 
 
+def ordered(order: Callable[[Record], object]) -> Checklist:
+    return CHECKLIST.model_copy(update={"order": order})
+
+
+def test_a_checklist_can_order_its_checks_for_each_record() -> None:
+    def warm_first(record: Record) -> tuple[str, ...]:
+        names = ("same_sensor", "what_to_do")
+        return names[::-1] if record.fields["value"] > 30 else names
+
+    def names(checklist: Checklist, value: int) -> list[str]:
+        record = to_record(raw_reading({"sensor": "door-1", "value": value}))
+        return [check.name for check in checklist.checks_for(record)]
+
+    assert names(ordered(warm_first), 31) == ["what_to_do", "same_sensor"]
+    assert names(ordered(warm_first), 30) == ["same_sensor", "what_to_do"]
+    assert names(CHECKLIST, 31) == ["same_sensor", "what_to_do"]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        (),
+        ("same_sensor",),
+        ("same_sensor", "same_sensor"),
+        ("same_sensor", "what_to_do", "what_to_do"),
+        ("same_sensor", "unknown"),
+        ("same_sensor", ["what_to_do"]),
+        None,
+    ],
+)
+def test_an_order_must_name_every_check_once(names: object) -> None:
+    record = to_record(raw_reading({"sensor": "door-1", "value": 7}))
+
+    with pytest.raises(CheckError, match="order of the checks"):
+        ordered(lambda given: names).checks_for(record)
+
+
 @pytest.mark.parametrize("planner", [same_sensor, what_to_do])
 def test_check_cannot_search_with_more_labels_than_the_person_has(
     planner: Callable[[CheckInput], CheckPlan],
