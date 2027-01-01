@@ -434,8 +434,8 @@ def _ref(alert: Mapping) -> SourceRef:
     return SourceRef(source="wazuh", instance="lab", source_id=alert["id"])
 
 
-def _hash(alert: Mapping) -> str:
-    return sha256(json.dumps(alert, sort_keys=True).encode()).hexdigest()
+def _hash(alert: Mapping) -> bytes:
+    return sha256(json.dumps(alert, sort_keys=True).encode()).digest()
 
 
 async def _fetch_one(search: AlertSearch, alert: Mapping) -> FetchedAlert:

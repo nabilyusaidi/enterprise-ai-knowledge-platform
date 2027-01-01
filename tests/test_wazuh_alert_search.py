@@ -433,9 +433,9 @@ def make_ref(source_id: str, **changes: str) -> SourceRef:
     return SourceRef.model_validate(values | changes)
 
 
-def hash_of(alert: Mapping[str, object]) -> str:
+def hash_of(alert: Mapping[str, object]) -> bytes:
     """Written out here as docs/interfaces.md describes it."""
-    return sha256(json.dumps(alert, sort_keys=True).encode()).hexdigest()
+    return sha256(json.dumps(alert, sort_keys=True).encode()).digest()
 
 
 async def test_alerts_by_id_come_with_their_content_and_hash_in_one_request() -> None:
@@ -477,6 +477,50 @@ async def test_the_hash_depends_on_the_whole_source_and_not_on_its_order() -> No
     assert len({copy.evidence.record.model_dump_json() for copy in found}) == 1
     assert found[0].source_hash == found[1].source_hash
     assert len({copy.source_hash for copy in found}) == 3
+
+
+async def test_the_hash_of_a_fixed_alert_never_changes() -> None:
+    """Saved evidence keeps this hash, so another form would make all of it look changed."""
+    alert = {
+        "timestamp": "2026-12-24T12:00:00.000+0000",
+        "rule": {"level": 5, "id": "5760", "description": "Example", "groups": ["sshd", "login"]},
+        "agent": {"name": "web-01"},
+        "id": "1790000000.1",
+        "full_log": 'Grüße "admin"',
+        "data": {"share": 0.5, "large": 10**24},
+    }
+
+    (found,) = await search_on(Server(alert)).fetch_alerts([make_ref(alert["id"])])
+
+    # Made with sha256sum from the JSON text, so not with the code that is tested.
+    expected = bytes.fromhex("5f190a3f7c074c7d60790ec62a75f39d4ea0358a734af29f0f9e1982f2239403")
+    assert found.copies[0].source_hash == expected
+    assert found.confirms(expected)
+
+
+@pytest.mark.parametrize("copies", [0, 1])
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (bytes.hex, TypeError),
+        (bytearray, TypeError),
+        (lambda _: None, TypeError),
+        (lambda value: value[:-1], ValueError),
+        (lambda value: value + b"0", ValueError),
+        (lambda value: value.hex().encode(), ValueError),
+        (lambda _: b"", ValueError),
+    ],
+)
+async def test_a_value_that_is_no_hash_is_an_error_and_not_a_difference(
+    copies: int, change: Callable[[bytes], object], error: type[Exception]
+) -> None:
+    alert = RAW_ALERTS[0]
+    (found,) = await search_on(Server(*[alert] * copies)).fetch_alerts([make_ref(alert["id"])])
+
+    with pytest.raises(error, match="32 bytes"):
+        found.confirms(change(hash_of(alert)))
+    assert found.confirms(hash_of(alert)) is bool(copies)
+    assert found.confirms(bytes(32)) is False
 
 
 async def test_an_id_with_two_alerts_gives_both() -> None:

@@ -231,13 +231,13 @@ One request asks for up to 100 alerts (`MAX_FETCHED_IDS`) as the person of the l
 | `copies` | The alerts that Wazuh has under this id and this person may read, each with its `evidence` and `source_hash` |
 | `unreadable` | Number of alerts with this id that Wazuh gave but that could not be mapped |
 | `cannot_be_read` | True when there are no copies |
-| `confirms(source_hash)` | True when one of the copies has this hash |
+| `confirms(source_hash)` | True when one of the copies has this hash. A value that is not `bytes` raises `TypeError`, and one that is not 32 bytes long raises `ValueError` |
 
 - **A deleted and a restricted alert look the same:** no copies. Wazuh does not say which one it is.
 - **A Wazuh that refuses, does not answer or leaves out alerts raises the errors above.** No alert is confirmed then. More than 200 alerts in one answer is an error too, because the rest would be left out. An id that is stored more than 200 times can therefore never be confirmed.
 - **Only `confirms` with the saved hash shows that a saved alert may be read.** Two alerts can have the same id, one of them hidden from this person. Another hash then means either that the alert changed or that it is another alert, and the answer does not tell which.
 - **An alert of another `instance` is never confirmed**, because another Wazuh server can use the same id. Another `source` raises `RetrievalError`.
-- **`source_hash`** is the SHA-256, in hexadecimal, of the alert as Wazuh sent it: `json.dumps(source, sort_keys=True)` in Python. A whole number of more than 20 digits is written as text. A role that hides or masks fields in Wazuh changes what is sent, so that person gets another hash.
+- **`source_hash`** is the SHA-256 of the alert as Wazuh sent it, as 32 raw `bytes` and not as text. It is made from `json.dumps(source, sort_keys=True)` in Python. This form must not change, because saved hashes would no longer fit. A whole number of more than 20 digits is written as text. A role that hides or masks fields in Wazuh changes what is sent, so that person gets another hash.
 - **Wazuh shows a change after up to 5 seconds**, the refresh time in its index template. Until then a deleted or newly restricted alert can still be read.
 
 ## Tools and actions

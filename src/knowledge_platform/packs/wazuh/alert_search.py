@@ -68,15 +68,16 @@ _ONE_MILLISECOND = timedelta(milliseconds=1)
 MAX_FETCHED_IDS = 100
 # An id can be stored more than once. With long log lines, this many alerts fill one answer.
 _MOST_COPIES = 2 * MAX_FETCHED_IDS
+_HASH_BYTES = sha256().digest_size
 
 
 @dataclass(frozen=True)
 class AlertCopy:
-    """One stored alert, with the hash of it as Wazuh sent it, before mapping."""
+    """One stored alert, with the SHA-256 of it as Wazuh sent it, before mapping."""
 
     # Not in repr(), because an alert can hold any text.
     evidence: RecordEvidence = field(repr=False)
-    source_hash: str
+    source_hash: bytes
 
 
 @dataclass(frozen=True)
@@ -95,11 +96,16 @@ class FetchedAlert:
     def cannot_be_read(self) -> bool:
         return not self.copies
 
-    def confirms(self, source_hash: str) -> bool:
+    def confirms(self, source_hash: bytes) -> bool:
         """Whether this person may read the alert with this hash.
 
-        Copies alone do not show that, because another alert can have the same id.
+        Copies alone do not show that, because another alert can have the same id. A value that is
+        no hash raises TypeError or ValueError, because False would say that the alert is another.
         """
+        if not isinstance(source_hash, bytes):
+            raise TypeError(f"a source hash must be {_HASH_BYTES} bytes, as a bytes object")
+        if len(source_hash) != _HASH_BYTES:
+            raise ValueError(f"a source hash must be {_HASH_BYTES} bytes long")
         return any(copy.source_hash == source_hash for copy in self.copies)
 
 
@@ -199,9 +205,9 @@ def _fetched(ref: SourceRef, found: Collection[AlertCopy | None]) -> FetchedAler
     return FetchedAlert(ref, copies, unreadable=len(found) - len(copies))
 
 
-def _source_hash(source: Mapping[str, object]) -> str:
+def _source_hash(source: Mapping[str, object]) -> bytes:
     """Saved with evidence and compared later, so another way of writing breaks old hashes."""
-    return sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
+    return sha256(json.dumps(source, sort_keys=True).encode()).digest()
 
 
 def _can_match(query: RecordQuery) -> bool:
