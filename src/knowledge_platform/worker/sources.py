@@ -34,15 +34,8 @@ def load_sources(environment: Mapping[str, str]) -> tuple[ReadableSource, ...]:
     Raises WorkerSettingsError when a setting is wrong. The message leaves out the values.
     """
     settings = load_worker_settings(environment)
-    try:
-        registry = PackRegistry(packs=tuple(_load_pack(name) for name in settings.packs))
-        connectors = [
-            connector
-            for pack in registry.packs
-            for connector in pack.connectors(pack_settings(environment, pack.name))
-        ]
-    except PackSettingsError as error:
-        raise WorkerSettingsError(f"Pack settings are not usable. {error}") from None
+    registry = PackRegistry(packs=tuple(_load_pack(name) for name in settings.packs))
+    connectors = _create_connectors(registry, environment)
     _check_intervals(settings, {connector.source for connector in connectors})
     return tuple(
         ReadableSource(
@@ -52,6 +45,21 @@ def load_sources(environment: Mapping[str, str]) -> tuple[ReadableSource, ...]:
         )
         for connector in connectors
     )
+
+
+def _create_connectors(
+    registry: PackRegistry, environment: Mapping[str, str]
+) -> tuple[Connector, ...]:
+    try:
+        return tuple(
+            connector
+            for pack in registry.packs
+            for connector in pack.connectors(pack_settings(environment, pack.name))
+        )
+    except PackSettingsError as error:
+        problem = str(error)
+    # Raised out here, because an error raised above would carry the first one.
+    raise WorkerSettingsError(f"Pack settings are not usable. {problem}")
 
 
 def _load_pack(name: str) -> Pack:

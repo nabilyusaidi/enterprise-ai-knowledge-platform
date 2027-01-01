@@ -1,8 +1,10 @@
 import asyncio
+import secrets
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from attached_errors import text_of_error_and_attached
 from pydantic import BaseModel, ValidationError
 
 from knowledge_platform.core import (
@@ -457,6 +459,36 @@ def test_wrong_setting_is_reported_without_its_value() -> None:
         make_pack(connect=broken).connectors({"token": "secret-value"})
 
     assert "secret-value" not in str(caught.value)
+
+
+def read_port_as_number(settings: Mapping[str, str]) -> tuple[Connector, ...]:
+    int(settings["port"])
+    return ()
+
+
+def read_port_then_report_it_missing(settings: Mapping[str, str]) -> tuple[Connector, ...]:
+    try:
+        return read_port_as_number(settings)
+    except ValueError:
+        raise KeyError("port")  # noqa: B904
+
+
+@pytest.mark.parametrize(
+    ("connect", "message"),
+    [
+        (read_port_as_number, r"^buildings: ValueError at test_pack\.py:\d+$"),
+        (read_port_then_report_it_missing, "^buildings: missing setting 'port'$"),
+    ],
+)
+def test_a_password_in_the_wrong_setting_is_not_attached(
+    connect: Callable[[Mapping[str, str]], tuple[Connector, ...]], message: str
+) -> None:
+    password = secrets.token_urlsafe(48)
+
+    with pytest.raises(PackSettingsError, match=message) as caught:
+        make_pack(connect=connect).connectors({"port": password})
+
+    assert password not in text_of_error_and_attached(caught.value)
 
 
 def test_connectors_from_a_generator_are_not_lost() -> None:

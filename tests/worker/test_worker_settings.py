@@ -1,9 +1,14 @@
 import secrets
+import sys
+from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from attached_errors import text_of_error_and_attached
 
+from knowledge_platform.core import Connector
+from knowledge_platform.packs.wazuh import PACK
 from knowledge_platform.worker.settings import (
     WorkerSettings,
     WorkerSettingsError,
@@ -117,6 +122,30 @@ def test_a_missing_pack_setting_is_named() -> None:
 
     with pytest.raises(WorkerSettingsError, match="alerts_folder"):
         load_sources(without)
+
+
+def test_a_password_in_the_wrong_pack_setting_is_not_attached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def connect(settings: Mapping[str, str]) -> tuple[Connector, ...]:
+        int(settings["port"])
+        return ()
+
+    pack = PACK.model_copy(update={"name": "numbers", "connect": connect})
+    monkeypatch.setitem(
+        sys.modules, "knowledge_platform.packs.numbers", SimpleNamespace(PACK=pack)
+    )
+    password = secrets.token_urlsafe(48)
+    message = (
+        r"^Pack settings are not usable\. numbers: ValueError at test_worker_settings\.py:\d+$"
+    )
+
+    with pytest.raises(WorkerSettingsError, match=message) as caught:
+        load_sources({"ENABLED_PACKS": "numbers", "PACK_NUMBERS__PORT": password})
+
+    assert password not in text_of_error_and_attached(caught.value)
+    # The error of the pack is attached by this layer, so it is checked on its own.
+    assert caught.value.__context__ is None
 
 
 def test_a_pack_gets_only_its_own_settings() -> None:
