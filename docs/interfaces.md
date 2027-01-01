@@ -409,7 +409,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -471,12 +471,36 @@ checked.claims, checked.removed
 | Hash of the copy | SHA-256 of the copy as JSON with sorted keys |
 | Hash of the source | SHA-256 of the item as the source sent it, before mapping, written the same way |
 | `read_at` | When it was read |
+| `saved_at` | When it was stored, set by the database |
 
 - **Two hashes, because our mapping can change.** A new mapping changes the copy we would make today, but not the alert in Wazuh. Only the hash of the source decides whether an alert "changed since".
 - **The search has to supply the hash of the source.** Today it returns mapped records only. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
 - **The search has to fetch alerts by their ids**, many in one request. Today it cannot. #114 adds it, and #117 uses it too.
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
 - **Runbooks and assets are saved the same way.** Their file is read again to compare.
+
+Storing it is built. The functions are in `knowledge_platform.storage`, and nothing uses them yet. Each one that reads or writes uses the caller's transaction.
+
+| Function | What it does |
+| --- | --- |
+| `hash_source_item` | Returns the hash of the source, from a `RawItem` |
+| `save_evidence` | Stores a list of `NewEvidence` and returns the new ids in the same order |
+| `load_evidence` | Returns a `LoadedEvidence` for a list of ids and the access labels of the person |
+
+| `LoadedEvidence` | Meaning |
+| --- | --- |
+| `evidence` | The copies that fit their hash and that the person has the label for, in the order they were asked for |
+| `damaged` | Ids of copies that do not fit their hash, or are not a possible piece of evidence. The log names them too. They do not depend on the labels, because the label in a damaged copy cannot be trusted |
+| `unavailable` | Ids that are not stored, or whose access label the person lacks. The two are not told apart |
+
+- **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so nothing may show a copy before that check is built (#114).
+- **Only the copy has a hash that is checked.** A damaged hash of the source makes an alert look changed. Damaged times are not noticed.
+- **The order of the fields is not kept**, because the JSON has sorted keys.
+- **A change to `RecordEvidence` or `PassageEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
+- **Rows are only added.** The platform's database account cannot change or delete saved evidence.
+- **A copy that would not read back unchanged is refused**, for example one with half of a surrogate pair. The hash of the source accepts such text, because a source can send it.
+- **Errors leave out the content.** `save_evidence` raises `EvidenceNotSavedError` without the database error, which holds the copy. `is_outage` says whether the database could not be used at all.
+- **Evidence is kept for 12 months after `saved_at`** (decided on 2027-01-01). The platform's account cannot set that time. The clean-up is not built, so nothing is deleted yet. It will need an account or a function with the right to delete. A table that points to saved evidence must not stop that delete.
 
 ### Withdrawal
 
