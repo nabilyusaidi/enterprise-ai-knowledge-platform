@@ -391,6 +391,21 @@ result = await investigate(record, checklist, retriever, access_labels, checked_
 - **Failures are part of the result.** It raises an error only when the person may not see the record (`AccessLabelError`), or when the checklist or the given age does not fit (`ValueError`).
 - **All searches of one investigation share 60 seconds** (`TIME_LIMIT`, or the argument `time_limit`). A search that has no time left is a failed one. Without this limit, a Wazuh that does not answer would be waited for at every search.
 
+### Runbooks by rule number
+
+The Wazuh pack finds the runbooks for an alert by its rule number. No investigation shows them yet.
+
+```python
+runbooks = read_runbooks_by_rule(runbooks_folder)
+runbooks.find("554")  # changed-file.md and new-service.md
+runbooks.find("2902")  # (): no runbook lists this rule
+```
+
+- **Each file has one marked list**, a line such as `**Rules:** 550, 553, 554`. Only that line counts, because the text also names rules of other runbooks.
+- **Two runbooks can list the same rule.** Both are returned, in the order of their file names.
+- **A file that cannot be used is a `ConnectorError`** that names the file, and no lookup is possible until it is corrected. This covers a file that cannot be read, a missing title, a missing or second list, a list over two lines, a rule that is listed twice, and a rule in a wrong form. Without that file, "none" could be wrong.
+- **A rule number is a whole number from 1 to 999999**, without zeros in front. Asking for anything else is a `ValueError`.
+
 ## Reports
 
 What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age and the results of checks are built, with the types `DataAge`, `AgeLimits`, `CheckResult` and `SearchOutcome`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
