@@ -302,12 +302,16 @@ Code checks every claim before a person sees the report:
 
 1. The cited alert, passage or check is part of this investigation.
 2. Every address, account, machine, rule number, time and count in the claim is in the cited evidence.
-3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording.
+3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording. When it names several checks, all of them ran in full.
+
+These three checks and the count of removed claims are built. No model is connected to them yet, and no report shows the count (#115).
 
 - **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one.
 - **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
 - **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
 - **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text.
+- **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user". The instructions for the model must ask for the quotes.
+- **A part of an alert's text proves nothing.** Whoever signs in chooses the username, and can put a number or an address in it. Only the whole value counts. An account that is called 99 still makes the number 99 pass.
 
 ### Evidence that changes
 

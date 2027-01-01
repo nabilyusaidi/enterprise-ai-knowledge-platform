@@ -368,7 +368,7 @@ result = await investigate(record, checklist, retriever, access_labels, checked_
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age and the results of checks are built, with the types `DataAge`, `AgeLimits`, `CheckResult` and `SearchOutcome`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -406,6 +406,18 @@ The first row that fits is the result:
 - **A claim has a text and at least one source**: a `Citation`, or the name of a check of this report.
 - **A claim whose only source is a check** needs one with the result "found" or "nothing found" that is not incomplete.
 - **Values are compared in their mapped form.** An address or a time in another spelling fails the check.
+
+```python
+checked = remove_unsupported_claims(explanation, investigation)
+checked.claims, checked.removed
+```
+
+- **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (the `Claim`s of a model) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
+- **An answer of another shape is refused as a whole** (`ValidationError`): an unknown field, more than 50 claims, more than 1,000 characters in a claim, or more than 20 citations or 20 checks in a claim.
+- **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A count in words ("six") fails the check.
+- **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
+- **For a passage of a document, each word of it counts.**
+- **A check that did not run in full lends no values** to a claim that also cites an alert.
 
 ### Saved evidence
 

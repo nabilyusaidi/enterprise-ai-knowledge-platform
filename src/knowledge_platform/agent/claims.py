@@ -1,0 +1,263 @@
+"""Removes what a model wrote without support. The rules are in docs/architecture.md, Citations.
+
+Everything here is outside text: the model wrote the claims, and other people wrote what is in the
+records. Nothing in either can change a check or the verdict.
+"""
+
+import re
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Annotated
+from unicodedata import category
+
+from pydantic import FailFast, Field
+
+from knowledge_platform.core import (
+    CheckResult,
+    CheckStatus,
+    Citation,
+    Evidence,
+    FieldValue,
+    Investigation,
+    PassageEvidence,
+    ReadOnlyModel,
+    Record,
+    RecordCount,
+    RecordQuery,
+    RequiredText,
+)
+
+MAX_CLAIMS = 50
+MAX_SOURCES = 20
+MAX_CLAIM_TEXT = 1000
+MAX_CHECK_NAME = 200
+
+
+def _word_set(words: str) -> frozenset[str]:
+    return frozenset(words.split())
+
+
+# A quote without an end runs to the end of the text, so it is checked and not skipped.
+_QUOTED = re.compile(
+    r"""`([^`]*)(?:`|$)|["“”]([^"“”]*)(?:["“”]|$)|‘([^’]*)(?:’|$)|(?<!\w)'([^']+)'(?!\w)"""
+)
+# A straight single quote can also be an apostrophe, so it is a quote only before a word.
+_LEFTOVER_QUOTE = re.compile(r"(?<!\w)'")
+_DASHES = re.compile("[–—…]")
+# Nothing that could belong to a value is cut off, such as a minus sign or a percent sign.
+_OPENING, _CLOSING = "([{", ".,;:!?)]}\"'`”’"
+_OPENING_QUOTES = "\"'`“‘"
+# English letters, with single hyphens or apostrophes between them. Anything else is a value, so a
+# number in another script or a letter that only looks like an English one is checked too.
+_PLAIN_WORD = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
+# A count must be written in digits, because that is how the evidence holds it.
+_NUMBER_WORDS = _word_set(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+    " sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety"
+    " hundred hundreds thousand thousands million millions billion billions dozen dozens"
+    " half couple pair single double triple once twice thrice"
+)
+# Attackers try names like these. Without this list, one such alert would remove most claims.
+_ORDINARY_WORDS = _word_set(
+    "a an and any are as at be but by for from had has have in into is it its no not of on or so"
+    " than that the their them then there these they this to was were when which who with"
+    " account address after alert attempt before check command file group log machine name rule"
+    " server service source system time user did failed login sign"
+)
+
+
+class Claim(ReadOnlyModel):
+    """One statement of a model, with the evidence and the checks it says it comes from."""
+
+    text: Annotated[RequiredText, Field(max_length=MAX_CLAIM_TEXT)]
+    citations: Annotated[tuple[Citation, ...], Field(max_length=MAX_SOURCES), FailFast()] = ()
+    checks: Annotated[
+        tuple[Annotated[str, Field(max_length=MAX_CHECK_NAME)], ...],
+        Field(max_length=MAX_SOURCES),
+        FailFast(),
+    ] = ()
+
+
+class Explanation(ReadOnlyModel):
+    """The answer of a model, before it is checked. It has no place for a verdict."""
+
+    claims: Annotated[tuple[Claim, ...], Field(max_length=MAX_CLAIMS), FailFast()]
+
+
+class CheckedExplanation(ReadOnlyModel):
+    """The claims that may be shown, and how many were removed."""
+
+    claims: tuple[Claim, ...]
+    removed: Annotated[int, Field(ge=0)]
+
+
+def remove_unsupported_claims(
+    explanation: Explanation, investigation: Investigation
+) -> CheckedExplanation:
+    """Keep a claim only when its sources exist and hold every value in its text.
+
+    Names must be in quotes to be found for certain. Without quotes, a wrong name is found only
+    when this investigation holds it somewhere. Whether the evidence supports the meaning of a
+    claim is not checked.
+    """
+    support = _Support(investigation)
+    claims = tuple(claim for claim in explanation.claims if support.holds(claim))
+    return CheckedExplanation(claims=claims, removed=len(explanation.claims) - len(claims))
+
+
+class _Support:
+    """What one investigation can prove."""
+
+    def __init__(self, investigation: Investigation) -> None:
+        own = investigation.record
+        records = (own, *(item for result in investigation.results for item in result.records))
+        # Facts are read from the investigated record, so only its texts can be in them.
+        texts = {own.title, *_texts(own.fields.values())}
+        phrases = tuple(
+            sorted(
+                (text for text in texts if text.strip() and _words_of_source(text) != (text,)),
+                key=len,
+                reverse=True,
+            )
+        )
+        self._by_citation: dict[Citation, frozenset[str]] = {
+            item.citation: _values_of_evidence(item)
+            for result in investigation.results
+            for search in result.searches
+            for item in search.evidence
+        } | {Citation(ref=own.ref): _values_of_record(own)}
+        self._checks = frozenset(result.name for result in investigation.results)
+        self._by_full_check = {
+            result.name: _values_of_check(result, phrases)
+            for result in investigation.results
+            if result.status is not CheckStatus.DID_NOT_APPLY and not result.incomplete
+        }
+        names = {
+            value.strip().casefold()
+            for record in records
+            for value in _texts(record.fields.values())
+            if len(value.split()) == 1
+        }
+        self._suspect_words = _NUMBER_WORDS | (names - _ORDINARY_WORDS)
+
+    def holds(self, claim: Claim) -> bool:
+        citations, checks = frozenset(claim.citations), frozenset(claim.checks)
+        if not citations <= self._by_citation.keys() or not checks <= self._checks:
+            return False
+        if not citations and not checks:
+            return False
+        # Only an alert can carry a claim next to a check that is not full. A passage cannot.
+        cites_alert = any(citation.passage is None for citation in citations)
+        if not cites_alert and not checks <= self._by_full_check.keys():
+            return False
+        # A check that is not full lends no values, also next to an alert.
+        values = frozenset[str]().union(
+            *(self._by_citation[citation] for citation in citations),
+            *(self._by_full_check.get(name, frozenset()) for name in checks),
+        )
+        return self._has_only(claim.text, values)
+
+    def _has_only(self, text: str, values: frozenset[str]) -> bool:
+        # A hidden character would make a name look right and compare as another one.
+        if any(category(item) in {"Cc", "Cf"} and item not in "\n\r\t" for item in text):
+            return False
+        quoted = ("".join(match.groups(default="")) for match in _QUOTED.finditer(text))
+        # A full stop or comma of the sentence can stand inside the quotes.
+        if not all(item in values or item.rstrip(".,") in values for item in quoted):
+            return False
+        rest = _QUOTED.sub(" ", text)
+        if _LEFTOVER_QUOTE.search(rest):
+            return False
+        return all(self._is_known(word, values) for word in _words(rest))
+
+    def _is_known(self, word: str, values: frozenset[str]) -> bool:
+        if word in values:
+            return True
+        if _PLAIN_WORD.fullmatch(word) is None:
+            return False
+        parts = {word.casefold(), *re.split("[-'’]", word.casefold())}
+        return parts.isdisjoint(self._suspect_words)
+
+
+def _values_of_evidence(item: Evidence) -> frozenset[str]:
+    if isinstance(item, PassageEvidence):
+        return frozenset(
+            {item.title, item.ref.source_id, *_words_of_source(f"{item.title} {item.text}")}
+        )
+    return _values_of_record(item.record)
+
+
+def _values_of_record(record: Record) -> frozenset[str]:
+    """Only whole values. Someone else chose a part of a text, such as a number in a username."""
+    ref = record.ref
+    whole = (record.title, record.kind, ref.source, ref.instance, ref.source_id)
+    numbers = (
+        str(value)
+        for value in record.fields.values()
+        if isinstance(value, int | float) and not isinstance(value, bool)
+    )
+    return frozenset(
+        {*whole, *_times(record.occurred_at), *numbers, *_texts(record.fields.values())}
+    )
+
+
+def _values_of_check(result: CheckResult, phrases: tuple[str, ...]) -> frozenset[str]:
+    """What a full check found. Numbers in its question or filters are left out: they are not
+    results, and a wrong count could match them."""
+    found = (_values_of_evidence(item) for search in result.searches for item in search.evidence)
+    counts = (str(search.count) for search in result.searches if search.count is not None)
+    queries = tuple(
+        query
+        for query in (
+            search.search.query if isinstance(search.search, RecordCount) else search.search
+            for search in result.searches
+        )
+        if isinstance(query, RecordQuery)
+    )
+    filters = (
+        text
+        for text in _texts(item.value for query in queries for item in query.filters)
+        if not text.isnumeric()
+    )
+    ranges = _times(
+        result.known_until,
+        *(time for query in queries for time in (query.occurred_from, query.occurred_before)),
+    )
+    facts = (word for fact in result.facts for word in _words_of_source(_without(fact, phrases)))
+    quoted = (phrase for phrase in phrases if any(phrase in fact for fact in result.facts))
+    return frozenset({result.name, *counts, *filters, *ranges, *facts, *quoted}).union(*found)
+
+
+def _without(fact: str, phrases: tuple[str, ...]) -> str:
+    """Our sentence without the texts of the record that would fall apart into several words, or
+    lose a mark. They are in it as they are, or as Python quotes them."""
+    for phrase in phrases:
+        fact = fact.replace(phrase, " ").replace(repr(phrase)[1:-1], " ")
+    return fact
+
+
+def _words_of_source(text: str) -> tuple[str, ...]:
+    return _words(text, opening=_OPENING + _OPENING_QUOTES)
+
+
+def _words(text: str, *, opening: str = _OPENING) -> tuple[str, ...]:
+    stripped = (
+        word.lstrip(opening).rstrip(_CLOSING).removesuffix("'s").removesuffix("’s")
+        for word in _DASHES.sub(" ", text).split()
+    )
+    return tuple(word for word in stripped if word)
+
+
+def _texts(values: Iterable[FieldValue]) -> tuple[str, ...]:
+    return tuple(
+        text
+        for value in values
+        for text in (value if isinstance(value, tuple) else (value,))
+        if isinstance(text, str)
+    )
+
+
+def _times(*times: datetime | None) -> tuple[str, ...]:
+    """Both ways our own code writes a time: in Python, and as JSON."""
+    written = (time.isoformat() for time in times if time is not None)
+    return tuple(form for text in written for form in (text, text.replace("+00:00", "Z")))
