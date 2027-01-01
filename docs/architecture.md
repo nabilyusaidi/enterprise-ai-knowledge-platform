@@ -192,7 +192,7 @@ An investigation needs several searches and model calls, which can take longer t
 
 ### How the verdict is suggested
 
-Rules in code suggest the verdict, without a language model. A person decides. The engine applies the order below and the safety rules. The Wazuh pack supplies the rules and the patterns.
+Rules in code suggest the verdict, without a language model. A person decides. The engine applies the order below and the safety rules. The Wazuh pack supplies the rules and the patterns. On 2027-01-01 they got [21 of 30 kept-aside cases](research/2027-01-01-kept-aside-score.md) right. The limit of 24 is not met.
 
 1. One rule for "real" is met: the verdict is "real", also when a check failed.
 2. A pattern for "noise" is met, nothing blocks it, and its checks ran in full: the verdict is "noise".
