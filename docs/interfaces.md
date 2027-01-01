@@ -329,6 +329,7 @@ A pack can have several sources. A security pack, for example, has alerts, runbo
 - The entry points (API and worker) read the names of the enabled packs from configuration, import them, and build one `PackRegistry`. The engine gets the registry and looks parts up in it: `source(name)`, `action(name)` and `checklist(record)`. A part that no enabled pack has raises `UnknownPartError`.
 - **Packs may not clash.** Two enabled packs cannot share a pack name, a source, a tool name or an action name, and a tool and an action cannot have the same name. The registry rejects them at startup. It also needs at least one pack.
 - **Only the worker calls `pack.connectors(settings)`**, so the API process never holds the login details of a source. The worker passes each pack its own settings only. A missing or wrong setting raises `PackSettingsError`, which leaves out the values.
+- **The worker reads records only.** A connector for a source of documents stops it at startup, with the name of the source. A pack may still declare such a source without a connector, as the Wazuh pack does for its runbooks.
 
 ### Mapping
 

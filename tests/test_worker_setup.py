@@ -6,12 +6,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from wazuh_samples import RUNBOOK_DOCUMENTS, read_assets
+from wazuh_samples import read_assets
 
-from knowledge_platform.embedding.settings import MAX_TIMEOUT_SECONDS
-from knowledge_platform.ingestion import split_text
-from knowledge_platform.ingestion.missing_embeddings import EXTRA_SECONDS
 from knowledge_platform.packs.wazuh import PACK
+from knowledge_platform.worker.worker import FETCH_LIMIT_SECONDS
 
 ROOT = Path(__file__).parents[1]
 DEPLOY_FOLDER = ROOT / "deploy" / "platform"
@@ -40,15 +38,15 @@ def test_the_worker_is_optional_limited_and_cannot_change_the_samples(setting: s
     assert setting in worker_service()
 
 
-def test_a_stop_leaves_time_for_the_longest_call_to_the_embedding_server() -> None:
+def test_a_stop_leaves_time_to_finish_the_slowest_page() -> None:
     found = re.search(
         r"^stop_grace_period: (?:(\d+)m)?(?:(\d+)s)?$", worker_service(), re.MULTILINE
     )
     assert found is not None
     seconds = 60 * int(found[1] or 0) + int(found[2] or 0)
 
-    # And ten seconds to save the answer.
-    assert seconds >= MAX_TIMEOUT_SECONDS + EXTRA_SECONDS + 10
+    # And twenty seconds to save the page and the job.
+    assert seconds >= FETCH_LIMIT_SECONDS + 20
 
 
 def test_the_worker_gets_only_its_own_password() -> None:
@@ -65,9 +63,7 @@ FIXED = {
     "DATABASE_PORT",
     "DATABASE_NAME",
     "DATABASE_SSL_MODE",
-    "EMBEDDINGS_URL",
     "PACK_WAZUH__ALERTS_FOLDER",
-    "PACK_WAZUH__RUNBOOKS_FOLDER",
     "PACK_WAZUH__ASSETS_FILE",
 }
 NOT_FOR_THE_WORKER = {"DATABASE_ADMIN_PASSWORD", "DATABASE_OWNER_PASSWORD", "EMBEDDINGS_PORT"}
@@ -86,22 +82,22 @@ def test_every_setting_in_the_example_reaches_the_container_or_is_fixed_on_purpo
 def test_the_sample_paths_of_the_container_exist() -> None:
     paths = re.findall(r"^PACK_WAZUH__(\w+): /samples/(\S+)$", worker_service(), re.MULTILINE)
 
-    assert {name for name, _ in paths} == {"ALERTS_FOLDER", "RUNBOOKS_FOLDER", "ASSETS_FILE"}
+    assert {name for name, _ in paths} == {"ALERTS_FOLDER", "ASSETS_FILE"}
     assert all((ROOT / "samples" / path).exists() for _, path in paths)
     settings = {name.lower(): str(ROOT / "samples" / path) for name, path in paths}
     names = {"alerts_instance": "lab", "files_instance": "repository"}
-    assert len(PACK.connectors(settings | names)) == len(PACK.sources)
+    connectors = PACK.connectors(settings | names)
+    assert {connector.source for connector in connectors} == {"wazuh", "assets"}
 
 
 def test_the_guide_and_the_check_name_the_numbers_of_the_samples() -> None:
     guide = (ROOT / "docs" / "setup" / "samples.md").read_text(encoding="utf-8")
     check = (DEPLOY_FOLDER / "check-worker.sh").read_text(encoding="utf-8")
-    assets, runbooks = len(read_assets()), len(RUNBOOK_DOCUMENTS)
-    chunks = sum(len(split_text(document.text)) for document in RUNBOOK_DOCUMENTS)
+    assets = len(read_assets())
 
-    assert f"110 alerts, {assets} assets and {runbooks} runbooks" in guide
-    assert f"The answer is 110, {assets}, {runbooks}, {chunks} and {chunks}." in guide
-    assert f'EXPECTED="110 alerts, {assets} assets, {runbooks} runbooks"' in check
+    assert f"110 alerts and {assets} assets" in guide
+    assert f"The answer is 110, {assets} and 0." in guide
+    assert f'EXPECTED="110 alerts, {assets} assets, 0 documents"' in check
 
 
 def run_check(tmp_path: Path, *arguments: str, rows: str = "0") -> tuple[int, str, str]:

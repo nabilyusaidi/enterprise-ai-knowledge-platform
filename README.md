@@ -28,7 +28,7 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 
 **Works now**
 
-- A worker reads the saved Wazuh alerts, runbooks and asset list, and stores them in the database.
+- A worker reads the saved Wazuh alerts and the asset list, and stores them in the database.
 - Code can search the stored alerts by exact filters, or ask Wazuh directly with the login of the person who asks.
 - Code can run a checklist on one alert and suggest a verdict by fixed rules: real, noise, or needs a person. No language model is used.
 
@@ -38,7 +38,7 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 - Written reports, and a language model that explains the result.
 - Runbooks in the checklist. It does not use them, or earlier investigations, yet.
 
-Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The same record plans to remove the stored copy of the alerts and the embeddings. Both are still in the code.
+Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The same record plans to remove the stored copy of the alerts and the embeddings. The worker no longer makes embeddings, but the code for both is still there.
 
 ## Tech stack
 
@@ -68,8 +68,8 @@ The platform:
 - [Set up the database](docs/setup/database.md)
 - [Build and run the image](docs/setup/image.md), which starts the API in a container
 - [Run the worker](docs/setup/worker.md), which reads the sources into the database
-- [Load the samples](docs/setup/samples.md), to see it work with the saved alerts and runbooks
-- [Run the embedding server](docs/setup/embeddings.md), which needs an NVIDIA GPU
+- [Load the samples](docs/setup/samples.md), to see it work with the saved alerts and asset list
+- [Run the embedding server](docs/setup/embeddings.md), which needs an NVIDIA GPU. The platform does not use it now
 - [Back up and restore the database](docs/setup/backups.md)
 
 The Wazuh lab:

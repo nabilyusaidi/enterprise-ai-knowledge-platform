@@ -5,7 +5,7 @@
 
 What an attacker could try, what stops it today, and what is missing. It covers the design of decision record [0009](decisions/0009-ask-wazuh-directly.md): the platform asks Wazuh directly, with each person's own login.
 
-**Today** there is a database, a worker, an embedding server, the live search of #124 and an API with one route (`/health`). Code can run the checks on an alert and suggest a verdict (#113), but no route uses it yet. There is no sign-in, language model or approval screen.
+**Today** there is a database, a worker, an embedding server that nothing uses, the live search of #124 and an API with one route (`/health`). Code can run the checks on an alert and suggest a verdict (#113), but no route uses it yet. There is no sign-in, language model or approval screen.
 
 The repository is public, so a weakness that someone outside could use against a running system is written here only after it is fixed or accepted.
 
@@ -21,9 +21,8 @@ API --> language model --[!] explanation--> API
 API --> database --> approved action --> outside system --[!] receipt--> database
 Database --> backup file --[!]--> restore
 
-Until #125 and #126:
-Alert files, runbooks, assets --[!]--> worker --> database
-Worker --> embedding server --[!]--> worker
+Until #126:
+Alert files, assets --[!]--> worker --> database
 ```
 
 | Who | What they can do |
@@ -82,7 +81,7 @@ They want alerts and evidence, a person's Wazuh login, a false verdict or approv
 
 ### Embedding server
 
-Removed by #125.
+Nothing in the platform calls it any more. It is removed by #125.
 
 | # | Kind | Threat | Today and missing | Result |
 | --- | --- | --- | --- | --- |
