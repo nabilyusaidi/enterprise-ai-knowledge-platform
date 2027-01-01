@@ -14,6 +14,7 @@ import subprocess
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -34,9 +35,11 @@ from knowledge_platform.core import (
     RecordQuery,
     RetrievalError,
     Retriever,
+    SourceRef,
     TemporaryRetrievalError,
 )
 from knowledge_platform.packs.wazuh import AlertSearch
+from knowledge_platform.packs.wazuh.alert_search import MAX_FETCHED_IDS, FetchedAlert
 
 pytestmark = [pytest.mark.anyio, pytest.mark.wazuh_indexer]
 
@@ -424,6 +427,105 @@ async def test_a_new_alert_for_each_team_reaches_only_its_team(
     assert ids == {"everything": ["900.0", "900.1", "900.2"], "limited": ["900.0"]}
 
 
+# Alerts by their ids
+
+
+def _ref(alert: Mapping) -> SourceRef:
+    return SourceRef(source="wazuh", instance="lab", source_id=alert["id"])
+
+
+def _hash(alert: Mapping) -> bytes:
+    return sha256(json.dumps(alert, sort_keys=True).encode()).digest()
+
+
+async def _fetch_one(search: AlertSearch, alert: Mapping) -> FetchedAlert:
+    (found,) = await search.fetch_alerts([_ref(alert)])
+    return found
+
+
+async def test_every_alert_by_its_id_for_each_user(live: dict[str, AlertSearch]) -> None:
+    for start in range(0, len(STORED), MAX_FETCHED_IDS):
+        part = STORED[start : start + MAX_FETCHED_IDS]
+        found = {
+            user: await search.fetch_alerts([_ref(alert) for alert in part])
+            for user, search in live.items()
+        }
+
+        for alert, everything, limited in zip(part, *found.values(), strict=True):
+            (copy,) = everything.copies
+            assert copy.evidence.record == map_alert(alert)
+            assert copy.source_hash == _hash(alert)
+            expected = everything if _team(alert) == OWN_TEAM else FetchedAlert(ref=_ref(alert))
+            assert limited == expected
+
+
+async def test_an_alert_that_is_restricted_and_then_deleted(
+    wazuh: WazuhIndexer, live: dict[str, AlertSearch]
+) -> None:
+    alert = _changed(_with_rule("5760"), 901, agent={"labels": {"team": OWN_TEAM}})
+    nothing = FetchedAlert(ref=_ref(alert))
+    this_alert = {"query": {"term": {"id": alert["id"]}}}
+    with wazuh.own_index(alert) as index:
+        before = {user: await _fetch_one(search, alert) for user, search in live.items()}
+
+        move = {"script": {"source": f"ctx._source.agent.labels.team = '{OTHER_TEAM}'"}}
+        wazuh.admin("POST", f"/{index}/_update_by_query?refresh=true", this_alert | move)
+        restricted = {user: await _fetch_one(search, alert) for user, search in live.items()}
+
+        wazuh.admin("POST", f"/{index}/_delete_by_query?refresh=true", this_alert)
+        deleted = {user: await _fetch_one(search, alert) for user, search in live.items()}
+
+    assert before["limited"] == before["everything"]
+    assert before["limited"].confirms(_hash(alert))
+    assert restricted["limited"] == nothing
+    # Another label is a change of the alert, and who may still read it can see that.
+    assert not restricted["everything"].cannot_be_read
+    assert (
+        restricted["everything"].copies[0].source_hash != before["limited"].copies[0].source_hash
+    )
+    assert deleted == {"everything": nothing, "limited": nothing}
+
+
+async def test_an_id_that_both_teams_have(
+    wazuh: WazuhIndexer, live: dict[str, AlertSearch]
+) -> None:
+    own, other = (
+        _changed(_with_rule("5760"), 902, agent={"labels": {"team": team}})
+        for team in (OWN_TEAM, OTHER_TEAM)
+    )
+    with wazuh.own_index(own, other):
+        found = {user: await _fetch_one(search, own) for user, search in live.items()}
+
+    confirmed = {
+        user: (item.confirms(_hash(own)), item.confirms(_hash(other)))
+        for user, item in found.items()
+    }
+    assert confirmed == {"everything": (True, True), "limited": (True, False)}
+
+
+async def test_odd_ids_are_only_text(wazuh: WazuhIndexer, live: dict[str, AlertSearch]) -> None:
+    alert = _changed(_with_rule("5760"), 903)
+    # The index finds the list by each id in it, but it is no id that we can read.
+    listed = alert | {"id": ["listed", "other"]}
+    wanted = [alert | {"id": text} for text in ("*", alert["id"][:-1] + "?", "_all", "listed")]
+    with wazuh.own_index(alert, listed):
+        found = await live["everything"].fetch_alerts([_ref(item) for item in [*wanted, alert]])
+
+    assert [item.cannot_be_read for item in found] == [True] * len(wanted) + [False]
+
+
+async def test_an_id_with_too_many_alerts_is_an_error(
+    wazuh: WazuhIndexer, live: dict[str, AlertSearch]
+) -> None:
+    alert = _changed(_with_rule("5760"), 904)
+    most = 2 * MAX_FETCHED_IDS
+    with wazuh.own_index(*[alert] * most) as index:
+        assert len((await _fetch_one(live["everything"], alert)).copies) == most
+        wazuh.load([(index, alert)])
+        with pytest.raises(RetrievalError, match="fewer"):
+            await _fetch_one(live["everything"], alert)
+
+
 # Alerts that cannot be read
 
 
@@ -463,7 +565,7 @@ async def failure(
     query: RecordQuery | None = None,
     **changes: object,
 ) -> RetrievalError:
-    """The error of a search. Checks that a count fails the same way, and that nothing leaks."""
+    """The error of a search. A count and a fetch must fail the same way, and nothing may leak."""
     caplog.set_level(logging.DEBUG)
     query = query or make_query()
     indexer, _ = wazuh.connect(user, **changes)
@@ -473,8 +575,11 @@ async def failure(
             await search.search_records(query)
         with pytest.raises(RetrievalError) as counted:
             await search.count_records(query)
-    assert (type(searched.value), str(searched.value)) == (type(counted.value), str(counted.value))
-    for error in (searched.value, counted.value):
+        with pytest.raises(RetrievalError) as fetched:
+            await search.fetch_alerts([_ref(WITHOUT_TEAM)])
+    errors = (searched.value, counted.value, fetched.value)
+    assert len({(type(error), str(error)) for error in errors}) == 1
+    for error in errors:
         assert error.__context__ is None
         assert error.__cause__ is None
         for secret in (wazuh.password(user), changes.get("password"), "Basic "):

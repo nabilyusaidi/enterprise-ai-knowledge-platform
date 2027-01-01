@@ -195,7 +195,7 @@ Who sees what:
 
 What is sent:
 
-- **One fixed kind of request**, a search over `wazuh-alerts-*`. A count is the same request without alerts, because the indexer's own count does not say when it ran out of time.
+- **One fixed kind of request**, a search over `wazuh-alerts-*`. A count is the same request without alerts, because the indexer's own count does not say when it ran out of time. Fetching by id is the same request too.
 - **Only alerts can be searched.** Another source and `search_documents` raise `RetrievalError`.
 
 Differences from an exact search over mapped alerts:
@@ -216,6 +216,29 @@ Differences from an exact search over mapped alerts:
 
 - **One closed index stops every search**, also one for other days. Leaving it out would give a count that is too low without a word.
 - **An alert that cannot be read** is written to the log with its index and document id only.
+
+#### Fetching alerts by their ids
+
+```python
+alerts = await AlertSearch(indexer).fetch_alerts(refs)
+```
+
+One request asks for up to 100 alerts (`MAX_FETCHED_IDS`) as the person of the login. More is a `RetrievalError`, and nothing is sent. The answer has one `FetchedAlert` for each `ref`, in the order asked, each one once:
+
+| Value | Meaning |
+| --- | --- |
+| `ref` | The `ref` that was asked for |
+| `copies` | The alerts that Wazuh has under this id and this person may read, each with its `evidence` and `source_hash` |
+| `unreadable` | Number of alerts with this id that Wazuh gave but that could not be mapped |
+| `cannot_be_read` | True when there are no copies |
+| `confirms(source_hash)` | True when one of the copies has this hash. A value that is not `bytes` raises `TypeError`, and one that is not 32 bytes long raises `ValueError` |
+
+- **A deleted and a restricted alert look the same:** no copies. Wazuh does not say which one it is.
+- **A Wazuh that refuses, does not answer or leaves out alerts raises the errors above.** No alert is confirmed then. More than 200 alerts in one answer is an error too, because the rest would be left out. An id that is stored more than 200 times can therefore never be confirmed.
+- **Only `confirms` with the saved hash shows that a saved alert may be read.** Two alerts can have the same id, one of them hidden from this person. Another hash then means either that the alert changed or that it is another alert, and the answer does not tell which.
+- **An alert of another `instance` is never confirmed**, because another Wazuh server can use the same id. Another `source` raises `RetrievalError`.
+- **`source_hash`** is the SHA-256 of the alert as Wazuh sent it, as 32 raw `bytes` and not as text. It is made from `json.dumps(source, sort_keys=True)` in Python. This form must not change, because saved hashes would no longer fit. A whole number of more than 20 digits is written as text. A role that hides or masks fields in Wazuh changes what is sent, so that person gets another hash.
+- **Wazuh shows a change after up to 5 seconds**, the refresh time in its index template. Until then a deleted or newly restricted alert can still be read.
 
 ## Sessions
 
@@ -474,8 +497,8 @@ checked.claims, checked.removed
 | `saved_at` | When it was stored, set by the database |
 
 - **Two hashes, because our mapping can change.** A new mapping changes the copy we would make today, but not the alert in Wazuh. Only the hash of the source decides whether an alert "changed since".
-- **The search has to supply the hash of the source.** Today it returns mapped records only. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
-- **The search has to fetch alerts by their ids**, many in one request. Today it cannot. #114 adds it, and #117 uses it too.
+- **The search has to supply the hash of the source.** Today `search_records` returns mapped records only, and `fetch_alerts` returns the hash too. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
+- **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids). Nothing uses it yet. #114 and #117 will.
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
 - **Runbooks and assets are saved the same way.** Their file is read again to compare.
 

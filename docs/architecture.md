@@ -89,6 +89,7 @@ The Wazuh pack can also search alerts directly in Wazuh ([0009](decisions/0009-a
 - **Each search uses the login of the person who asked.** Wazuh decides which alerts that person sees. There is no shared account that sees everything.
 - **It follows the same contract as the search in our database**, so a checklist works with either. The differences are in [interfaces.md](interfaces.md#live-alerts-from-wazuh).
 - **A search that Wazuh refuses, cuts short or does not answer is an error**, never an empty result.
+- **It can fetch up to 100 alerts by their ids in one request**, each with a hash of the alert as Wazuh sent it. An id comes back as "cannot be read" when its alert is deleted or this person may not see it. Saved evidence will use this.
 - **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Between two requests, a login is kept [in the memory of the API](#sessions).
 
 ## Records and documents
