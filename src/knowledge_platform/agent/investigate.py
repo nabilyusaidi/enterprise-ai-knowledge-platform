@@ -47,6 +47,10 @@ _TRY_AGAIN = "The search did not finish. Try again later"
 _WRONG_TYPE = "The search returned something unexpected"
 _WRONG_LABEL = "The search returned something this person may not see"
 _ONLY_UNREADABLE = "Only items that cannot be read came back"
+_NO_CONCLUSION = (
+    "The steps for what to do next could not be shown, because of a fault in the platform."
+    " This does not mean that there are none"
+)
 _NO_TEXT = "This result could not be put into words. Look at its searches"
 
 
@@ -125,13 +129,18 @@ def _in_order(checklist: Checklist, record: Record) -> tuple[tuple[Check, ...], 
 
 
 def _conclusion(checklist: Checklist, record: Record) -> Conclusion | None:
+    """A problem that the checklist returns is not logged here: only the pack knows whether it is
+    new, or one fault that every record meets."""
     try:
-        conclusion = checklist.conclusion_for(record)
+        return checklist.conclusion_for(record)
     except CheckError as error:
-        conclusion = Conclusion(problem=f"What to do next is not known: {error}")
-    if conclusion is not None and conclusion.problem is not None:
-        logger.warning("Conclusion failed problem=%r", conclusion.problem)
-    return conclusion
+        logger.warning(
+            "Conclusion failed instance=%.200r record=%.200r error=%s",
+            record.ref.instance,
+            record.ref.source_id,
+            error,
+        )
+        return Conclusion(problem=_NO_CONCLUSION)
 
 
 class _Runner:

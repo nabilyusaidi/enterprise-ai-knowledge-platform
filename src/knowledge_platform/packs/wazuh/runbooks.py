@@ -3,6 +3,7 @@
 Only the marked list in each file counts, because the text also names rules of other runbooks.
 """
 
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -15,6 +16,8 @@ from pydantic import ValidationError
 from knowledge_platform.core import Conclusion, ConnectorError, Guide, Record
 from knowledge_platform.packs.wazuh.file_connector import FileItem
 from knowledge_platform.packs.wazuh.files import read_runbooks
+
+logger = logging.getLogger(__name__)
 
 _TITLE = re.compile(r"# (.+)")
 # The empty line after it shows that the list does not go on.
@@ -74,11 +77,12 @@ def conclude_with_runbooks(folder: Path) -> Callable[[Record], Conclusion]:
     """Read the runbooks once, and return the function that gives the conclusion for an alert.
 
     Runbooks that cannot be used raise nothing here. Every conclusion then names the file, so the
-    investigation still runs and the problem never looks like "no runbook".
+    investigation still runs and the problem never looks like "no runbook". The log has it once.
     """
     try:
         runbooks = read_runbooks_by_rule(folder)
     except ConnectorError as error:
+        logger.error("Runbooks cannot be used: %s", error)  # noqa: TRY400 - the message says all
         unusable = Conclusion(
             problem="It is not known whether a runbook fits, because the runbooks cannot be used."
             f" {error}"
@@ -92,6 +96,11 @@ def _conclusion(runbooks: RunbooksByRule, alert: Record) -> Conclusion:
     try:
         found = runbooks.find(rule)
     except ValueError:
+        logger.warning(
+            "Alert has no valid rule number instance=%.200r alert=%.200r",
+            alert.ref.instance,
+            alert.ref.source_id,
+        )
         return Conclusion(
             problem="It is not known whether a runbook fits, because the alert has no valid rule"
             " number."

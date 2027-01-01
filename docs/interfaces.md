@@ -424,7 +424,8 @@ result = await investigate(record, checklist, retriever, access_labels, checked_
 - **Failures are part of the result.** It raises an error only when the person may not see the record (`AccessLabelError`), or when the checklist or the given age does not fit (`ValueError`).
 - **All searches of one investigation share 60 seconds** (`TIME_LIMIT`, or the argument `time_limit`). A search that has no time left is a failed one. Without this limit, a Wazuh that does not answer would be waited for at every search.
 - **The `conclusion` says what a person can do next.** It comes from the optional function `conclude` of the checklist, which takes the record and returns a `Conclusion`. It is made after the verdict, and no check, rule or claim uses it. Without `conclude` it is `None`.
-- **A `conclude` that crashes or returns something else gives a `problem`.** The checks and the verdict stay as they are.
+- **A `conclude` that crashes or returns something else gives a `problem`.** It says for a person that the steps could not be shown, and that this does not mean that there are none. The log has the technical reason with the id of the record. The checks and the verdict stay as they are.
+- **The engine does not log a `problem` that `conclude` returns.** The pack does, because only the pack knows whether one fault affects every record.
 
 | `Conclusion` part | Meaning |
 | --- | --- |
@@ -447,8 +448,9 @@ runbooks.find("2902")  # (): no runbook lists this rule
 - **A file that cannot be used is a `ConnectorError`** that names the file, and no lookup is possible until it is corrected. This covers a file that cannot be read, a missing title, a file without steps, a character that cannot be stored, a missing or second list, a list over two lines, a rule that is listed twice, and a rule in a wrong form. Without that file, "none" could be wrong.
 - **A rule number is a whole number from 1 to 999999**, without zeros in front. Asking for anything else is a `ValueError`.
 - **The steps are the whole text of the file** without its title and its list, as Markdown.
-- **In a conclusion, these errors are the `problem`.** When one file cannot be used, every conclusion names that file and shows no runbook. When no runbook lists the rule, the `text` says so and names no similar one.
+- **In a conclusion, these errors are the `problem`.** When one file cannot be used, every conclusion names that file and shows no runbook. The log has the error once, from when the folder is read. When no runbook lists the rule, the `text` says so and names no similar one.
 - **The files are read once, when the checklist is built.** A changed or corrected file counts from the next checklist on.
+- **Links are work for the page.** The result has the file name of a runbook, not a link to it. The steps can also link to another runbook, such as `[login after failures](login-after-failures.md)`, that is not in the same result. A page must make both kinds of link work.
 
 ## Reports
 

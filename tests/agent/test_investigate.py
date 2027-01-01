@@ -867,9 +867,21 @@ def test_a_conclusion_that_fails_is_a_problem_and_changes_nothing_else(
 ) -> None:
     result = run(conclude=conclude)
 
-    assert result.conclusion is not None
-    assert reason in str(result.conclusion.problem)
-    assert result.conclusion.text is None
+    assert result.conclusion == Conclusion(
+        problem="The steps for what to do next could not be shown, because of a fault in the"
+        " platform. This does not mean that there are none"
+    )
     assert result.model_copy(update={"conclusion": None}) == run()
-    assert caplog.text.count("Conclusion failed") == 1
+    (line,) = [item.getMessage() for item in caplog.records if "Conclusion" in item.getMessage()]
+    assert reason in line
+    assert "instance='lab' record='start'" in line
     assert "secret-value" not in caplog.text + str(result)
+
+
+def test_a_problem_that_the_checklist_returns_is_shown_and_left_for_the_pack_to_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    problem = Conclusion(problem="The manuals cannot be read")
+
+    assert run(conclude=lambda record: problem).conclusion == problem
+    assert "manuals" not in caplog.text

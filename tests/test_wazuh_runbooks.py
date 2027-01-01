@@ -1,6 +1,7 @@
 """Checks which runbooks belong to a rule number, and that the result of a case ends with them."""
 
 import json
+import logging
 import shutil
 from pathlib import Path
 
@@ -329,8 +330,37 @@ def test_a_broken_runbook_is_named_and_every_check_and_the_verdict_stay(
     assert "not known whether a runbook fits" in str(result.conclusion.problem)
     assert result.conclusion.text is None
     assert without_conclusion(result) == investigate(name, None)
-    assert "new-service.md" in caplog.text
     assert "secret-value" not in caplog.text + str(result.conclusion)
+
+
+def test_a_broken_folder_is_logged_once_as_an_error_and_not_for_every_alert(
+    folder: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (folder / "new-service.md").write_bytes(b"\xff\xfe")
+
+    checklist = checklist_with(folder)
+    logged = [(item.levelno, item.getMessage()) for item in caplog.records]
+    results = [score.investigate_case(case, checklist) for case in CASES.values()]
+
+    assert logged == [
+        (logging.ERROR, "Runbooks cannot be used: 'new-service.md': is not UTF-8 text")
+    ]
+    assert len(caplog.records) == 1
+    assert all("new-service.md" in str(result.conclusion.problem) for result in results)
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["good folder", "broken folder"])
+def test_the_folder_is_read_once_and_not_for_every_alert(folder: Path, *, broken: bool) -> None:
+    if broken:
+        (folder / "new-service.md").write_bytes(b"\xff\xfe")
+    checklist = checklist_with(folder)
+    alerts = [case.start for case in CASES.values()]
+    before = [checklist.conclusion_for(alert) for alert in alerts]
+
+    # Any later read of the folder now gives another conclusion.
+    shutil.rmtree(folder)
+
+    assert [checklist.conclusion_for(alert) for alert in alerts] == before
 
 
 def test_a_missing_folder_is_a_problem_in_the_result(tmp_path: Path) -> None:
@@ -341,11 +371,14 @@ def test_a_missing_folder_is_a_problem_in_the_result(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("fields", [{"rule_id": "secret-value"}, {}], ids=["wrong", "missing"])
-def test_an_alert_without_a_rule_number_is_a_problem_and_not_none(fields: dict[str, str]) -> None:
+def test_an_alert_without_a_rule_number_is_a_problem_and_not_none(
+    fields: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
     alert = CASES["b01"].start.model_copy(update={"fields": fields})
 
     conclusion = checklist_with(FOLDER).conclusion_for(alert)
 
     assert conclusion is not None
     assert "no valid rule number" in str(conclusion.problem)
-    assert "secret-value" not in str(conclusion)
+    assert f"alert={alert.ref.source_id!r}" in caplog.text
+    assert "secret-value" not in caplog.text + str(conclusion)
