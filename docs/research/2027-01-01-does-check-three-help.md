@@ -12,12 +12,12 @@
 | Question | Answer |
 | --- | --- |
 | Does a verdict change without the check? | No. All 16 verdicts stay the same, and so do the proofs and the missing parts |
-| Can it change a verdict at all? | Yes, in one narrow situation that no building case has. What the list of commands returns can do this, what the count returns cannot. A slow or failed check 3 can also change a verdict |
+| Can it change a verdict at all? | Yes, in one narrow situation that no building case has. What the list of commands returns can do this, what the count returns cannot. With the default settings, a check 3 that gets no answer changes none of the 16 verdicts |
 | What does a person lose without it? | In 1 of 16 cases, one of the 34 agreed facts: "the same command was used four hours earlier". It comes from the list |
-| What does it cost? | 1 search for each alert, 2 for a command: 19 of the 399 searches in the 16 cases |
+| What does it cost? | 1 search for each alert, 2 for a command: 19 of the 399 searches in the 16 cases. The recommended change saves 16 of them and keeps 3 |
 | Is 30 days a useful range? | **These cases cannot show it.** The longest holds 4.4 hours of alerts. This report names no better number |
 
-**How sure is this?** The list has one case in its favour. The count has none, but the cases are too short to show what a long history would add. So the case against the count is "no benefit shown", not "shown to be useless".
+**How sure is this?** The list has one case in its favour. The count has none, but the cases are too short to show what a long history would add. They showed neither help nor harm from it. **Removing the count is therefore a judgement, not a measured result.**
 
 ## What the check does
 
@@ -29,9 +29,9 @@
 No rule names `usual` among the checks it needs, and no rule reads the count. Two ways remain:
 
 1. **The commands in the list.** Every alert that a check finds goes to all the rules.
-2. **Time.** All checks share 60 seconds, and check 3 runs before most of the others. When its search does not answer, the later checks fail.
+2. **Time, but not with the default settings.** All checks share 60 seconds, and check 3 runs before most of the others. Each request to Wazuh also has a limit of its own (`timeout_seconds`, 10 seconds by default and at most 60). With 10 seconds, check 3 fails alone and the later checks still have enough time. Only with a much higher limit can they run out of it.
 
-A failed search of check 3 has no other effect on the verdict. A failed list means that its commands are missing, as in point 1. When no pattern fits, "The check usual failed" is added to what was missing.
+A search of check 3 that fails has no other effect on the verdict. A failed list means that its commands are missing, as in point 1. When no pattern fits, "The check usual failed" is added to what was missing.
 
 ### The commands in the list
 
@@ -57,39 +57,49 @@ With 1, 7 and 90 days, every row gives the same as with 30 days.
 
 ### When check 3 is slow or fails
 
-Each was forced in the 16 cases, with a time limit of 0.2 seconds:
+Each was forced in the 16 cases, with the real total of 60 seconds. "Silent" means that Wazuh never answers that search. The script uses the real client for this, with its own limit for each request. Every other search takes 0.11 seconds, the slowest of the [usual searches measured on a real Wazuh](../plans/2027-01-01-live-wazuh-search.md).
 
-| Situation | Right verdicts | What happens |
-| --- | --- | --- |
-| The count is refused | 16 of 16 | "The check usual failed" is added in b02, b06, b10, b12 and b15 |
-| The list is refused | 16 of 16 | The same line is added in b15. In the invented situations A and F, "noise" becomes "needs a person" |
-| The count never answers | 10 of 16 | All 6 "noise" cases go to a person, because later checks got no time. All 5 attacks stay "real" |
+| Situation | Limit for a request | Right verdicts | What happens |
+| --- | --- | --- | --- |
+| The count is refused | 10 (default) | 16 of 16 | Only check 3 fails |
+| The list is refused | 10 (default) | 16 of 16 | Only check 3 fails |
+| The count is silent | 10 (default) | 16 of 16 | Only check 3 fails |
+| The count and the list are silent | 10 (default) | 16 of 16 | Only check 3 fails |
+| The count is silent | 56 | 16 of 16 | Only check 3 fails |
+| The count is silent | 57 | 15 of 16 | Later checks fail in 4 cases. b16 goes from "noise" to a person |
+| The count is silent | 58 or 60 | 10 of 16 | All 6 "noise" cases go to a person |
+| The count and the list are silent | 28 | 16 of 16 | Only check 3 fails |
+| The count and the list are silent | 29 or 56 | 15 of 16 | Later checks fail in the 3 command cases. b09 goes from "noise" to a person |
 
-Any early check that does not answer can take the time of the later ones. In these runs, no verdict became "noise" because of a failure.
+- **The bad result needs a setting close to the total:** from about 57 seconds for one silent search. For a command, check 3 makes two searches, so about 29 seconds is enough when both are silent.
+- **These limits depend on the speed of the other searches.** When those are slower, the bad result starts at a lower setting.
+- **The direction is safe.** In all these runs, the 5 attacks stayed "real" and no verdict became "noise".
+- **When the list fails, its commands are missing.** So in the invented situations A and F, "noise" becomes "needs a person", also with the default settings.
+- **What a person sees:** "The check usual failed" is added to what was missing in b02, b06, b10, b12 and b15 when the count fails, and only in b15 when the list fails.
 
 ## The 16 cases
 
-The rules and the missing parts are the same for all variants. With 7 and 90 days, all other values are the same as with 30 days. "Searches" is the number of calls. For every variant, the script also compared the facts, searches, found alerts and warnings of all other checks. They were equal in all 16 cases.
+The rules and the missing parts are the same for all variants. With 7 and 90 days, all other values are the same as with 30 days. "List only" is the recommended change: check 3 without its count. "Searches" is the number of calls. For every variant, the script also compared the facts, searches, found alerts and warnings of all other checks. They were equal in all 16 cases.
 
-| Case | Agreed | 30 days | Without | 1 day | Rules that prove it | Missing parts | Searches with | Searches without |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| b01 | noise | noise | noise | noise | `planned_work` | 0 | 28 | 27 |
-| b02 | needs a person | needs a person | needs a person | needs a person | none | 1 | 16 | 15 |
-| b03 | real | real | real | real | `after_guessed_sign_in`, `hides_activity` | 0 | 21 | 19 |
-| b04 | noise | noise | noise | noise | `installed_software` | 0 | 24 | 23 |
-| b05 | real | real | real | real | `sign_in_after_failures` | 0 | 28 | 27 |
-| b06 | needs a person | needs a person | needs a person | needs a person | none | 1 | 24 | 23 |
-| b07 | real | real | real | real | `failures_on_real_account` | 0 | 31 | 30 |
-| b08 | noise | noise | noise | noise | `only_a_comment` | 0 | 24 | 23 |
-| b09 | noise | noise | noise | noise | `read_only_command` | 0 | 26 | 24 |
-| b10 | needs a person | needs a person | needs a person | needs a person | none | 2 | 31 | 30 |
-| b11 | real | real | real | real | `new_administrator` | 0 | 17 | 16 |
-| b12 | needs a person | needs a person | needs a person | needs a person | none | 2 | 32 | 31 |
-| b13 | real | real | real | real | `easier_access` | 0 | 17 | 16 |
-| b14 | noise | noise | noise | noise | `installed_software` | 0 | 24 | 23 |
-| b15 | needs a person | needs a person | needs a person | needs a person | none | 1 | 25 | 23 |
-| b16 | noise | noise | noise | noise | `planned_work` | 0 | 31 | 30 |
-| **Right, or total** | | 16 of 16 | 16 of 16 | 16 of 16 | | | 399 | 380 |
+| Case | Agreed | 30 days | Without | List only | 1 day | Rules that prove it | Missing parts | Searches with | Without | List only |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| b01 | noise | noise | noise | noise | noise | `planned_work` | 0 | 28 | 27 | 27 |
+| b02 | needs a person | needs a person | needs a person | needs a person | needs a person | none | 1 | 16 | 15 | 15 |
+| b03 | real | real | real | real | real | `after_guessed_sign_in`, `hides_activity` | 0 | 21 | 19 | 20 |
+| b04 | noise | noise | noise | noise | noise | `installed_software` | 0 | 24 | 23 | 23 |
+| b05 | real | real | real | real | real | `sign_in_after_failures` | 0 | 28 | 27 | 27 |
+| b06 | needs a person | needs a person | needs a person | needs a person | needs a person | none | 1 | 24 | 23 | 23 |
+| b07 | real | real | real | real | real | `failures_on_real_account` | 0 | 31 | 30 | 30 |
+| b08 | noise | noise | noise | noise | noise | `only_a_comment` | 0 | 24 | 23 | 23 |
+| b09 | noise | noise | noise | noise | noise | `read_only_command` | 0 | 26 | 24 | 25 |
+| b10 | needs a person | needs a person | needs a person | needs a person | needs a person | none | 2 | 31 | 30 | 30 |
+| b11 | real | real | real | real | real | `new_administrator` | 0 | 17 | 16 | 16 |
+| b12 | needs a person | needs a person | needs a person | needs a person | needs a person | none | 2 | 32 | 31 | 31 |
+| b13 | real | real | real | real | real | `easier_access` | 0 | 17 | 16 | 16 |
+| b14 | noise | noise | noise | noise | noise | `installed_software` | 0 | 24 | 23 | 23 |
+| b15 | needs a person | needs a person | needs a person | needs a person | needs a person | none | 1 | 25 | 23 | 24 |
+| b16 | noise | noise | noise | noise | noise | `planned_work` | 0 | 31 | 30 | 30 |
+| **Right, or total** |  | 16 of 16 | 16 of 16 | 16 of 16 | 16 of 16 |  |  | 399 | 380 | 383 |
 
 **A wider test:** each of the 279 alerts in the cases was also used as the investigated alert, 9 of them commands. Verdicts, proofs, missing parts and the other checks were the same for all variants. Those 279 verdicts were not agreed, so this shows only that nothing changes.
 
@@ -132,7 +142,7 @@ The cases also must not be joined into one longer history: [each case stands alo
 
 - It was 0 in 15 of 16 cases. In b09 it was 1, and that is the same command that the list shows.
 - None of the 34 agreed facts needs it, and no runbook asks how often a rule fires on a machine.
-- **It mixes habit with the present event.** With each of the 279 alerts as the investigated one, the count was above 0 for 167. For 157 of these, it counted only alerts of the last 60 minutes, which can belong to the present event. During an attack, a high count can look like "this is normal here" while it counts the attack itself.
+- **It mixes habit with the present event.** With each of the 279 alerts as the investigated one, the count was above 0 for 167. For 157 of these, it counted only alerts of the last 60 minutes. That share comes from how the cases are built, because the longest holds 4.4 hours. It says nothing about real use. It shows only that the count includes alerts of the present event. By reasoning, not by measurement: during an attack, a high count can look like "this is normal here" while it counts the attack itself.
 - **It is broad.** For a command it counts the commands of everyone on the machine that raised the same rule. For a changed file it counts every file on the machine that raised the same rule.
 
 **What the research found** ([How do security analysts investigate alerts?](2026-12-31-how-analysts-investigate.md)):
@@ -147,8 +157,10 @@ The cases also must not be joined into one longer history: [each case stands alo
 
 **Change check 3:** keep the list of earlier commands, remove the count, and do not run the check for other alerts.
 
-- **Why not keep it as it is:** the count costs a search for every alert, showed nothing useful in 16 cases and can mislead.
-- **Why not remove it:** the list answers a question in a runbook, and nothing else shows an older command on the same machine.
+- **The result of the change:** 16 of 16 verdicts stay right, with 383 searches instead of 399.
+- **Why not keep it as it is:** this is a judgement. The cases showed neither help nor harm from the count. It costs a search for every alert, no rule or runbook uses it, and a habit and a present attack look the same in it. That it can mislead a person is our reasoning. No case showed it.
+- **Why not remove the whole check:** the list answers a question in a runbook, and nothing else shows an older command on the same machine.
+- **Keeping "on all machines" is not tested by the cases.** It stays because nothing speaks against it. See the limits below.
 - **The range stays at 30 days for now.** Nothing supports it and nothing here speaks against it.
 - **What would change this advice:** real alerts over more than 30 days in which the count helps a person decide. It should then leave out the last 60 minutes.
 
@@ -157,12 +169,14 @@ The cases also must not be joined into one longer history: [each case stands alo
 ## Limits
 
 - 16 invented cases, 3 of them starting from a command. They can show that a check misleads, but not how often it helps.
+- **Each case has exactly one machine.** So the cases cannot test that the list covers all machines, which is a part of what we advise to keep. Only the invented situation F uses a second machine.
+- **No case has routine work that repeats over days.** The only repeat is one command, twice on the same day in b09. So the cases cannot show what the list or the count looks like for someone who runs the same commands every day.
 - The searches ran in memory. The cost is a number of searches, not seconds.
 - The age of the data is a stand-in, as in every run of `score.py`.
 
 ## Repeat it
 
-Save the script below outside the repository as `measure.py`, and run it from the root of the repository. It takes about 20 seconds and changes no file.
+Save the script below outside the repository as `measure.py`, and run it from the root of the repository. It takes about 20 seconds and changes no file. The slow searches need no waiting, because the clock of that part jumps forward.
 
 ```bash
 git checkout b8959f593a481c950e8295374a98ea0a879bd8b2
@@ -178,19 +192,23 @@ The script leaves check 3 out of the list that `alert_checks` returns, so the or
 import asyncio
 import json
 import logging
+import secrets
 import sys
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
+
+import httpx2
 
 sys.path[:0] = ["deploy/wazuh/test-alerts", "tests"]
 
 import score
 from wazuh_investigation import MAIL, NOON, WS_INES, WS_TOMAS, after, command, file_alert, sign_in
 
-from knowledge_platform.agent import investigate
 from knowledge_platform.core import CheckPlan, RecordCount, RetrievalError
 from knowledge_platform.packs.wazuh import checklist, checks
+from knowledge_platform.packs.wazuh.indexer import Indexer, IndexerSettings, WazuhLogin
 
 logging.disable(logging.CRITICAL)
 FOLDER = Path("samples/wazuh/test-alerts/building")
@@ -213,15 +231,16 @@ class CountingRetriever(score.FakeRetriever):
 score.FakeRetriever = CountingRetriever
 
 
-def build(days, *, commands=True):
-    """The checklist without check 3, with another range, or with its count alone."""
+def build(days, *, count=True, commands=True):
+    """The checklist without check 3, with another range, or with only one of its searches."""
 
     def usual(surroundings, given):
         start = {"occurred_from": given.record.occurred_at - timedelta(days=days)}
         moved = []
         for search in USUAL(surroundings, given).searches:
             if isinstance(search, RecordCount):
-                moved.append(RecordCount(query=search.query.model_copy(update=start)))
+                if count:
+                    moved.append(RecordCount(query=search.query.model_copy(update=start)))
             elif commands:
                 moved.append(search.model_copy(update=start))
         return CheckPlan(searches=tuple(moved))
@@ -262,6 +281,8 @@ def days_between(start, end):
 
 COUNT_ONLY = build(30, commands=False)
 CHECKLISTS = {name: build(days) for name, days in RANGES.items()}
+# The recommended change.
+CHECKLISTS["list only"] = build(30, count=False)
 CASES = score.read_cases(FOLDER)
 AGREED = score.read_agreed(FOLDER)
 EVIDENCE = json.loads((FOLDER / "evidence.json").read_text(encoding="utf-8"))
@@ -277,6 +298,14 @@ for case in CASES:
         *(f"{name}: {found.verdict}/{calls}" for name, (found, calls) in runs.items()),
         f"all else the same: {same}", sep=" | ",
     )  # fmt: skip
+
+total = {name: sum(run(case, rules)[1] for case in CASES) for name, rules in CHECKLISTS.items()}
+right = {
+    name: sum(run(case, rules)[0].verdict == AGREED[case.name] for case in CASES)
+    for name, rules in CHECKLISTS.items()
+}
+print("searches in all:", total)
+print("right verdicts:", right)
 
 print("\n== 2. What check 3 shows, and how many days of alerts the case holds")
 for case in CASES:
@@ -299,6 +328,7 @@ for case in CASES:
         case.name, f"rule {case.start.fields['rule_id']}", f"counts {counts}",
         f"within 60 min: {near}, older: {len(same) - near}",
         f"earlier commands: {texts if lists else 'not searched'}",
+        f"machines: {len({item.fields['machine'] for item in case.records})}",
         f"alerts: {len(case.records)}",
         f"days before the alert: {days_between(case.records[0].occurred_at, moment):.3f}",
         f"days in all: {days_between(case.records[0].occurred_at, case.records[-1].occurred_at):.3f}",
@@ -404,45 +434,96 @@ print(f"zero: {zero}, only alerts of the last 60 minutes: {same_event}, also old
 print("\n== 7. Check 3 is refused, or never answers")
 
 
-class BrokenRetriever(CountingRetriever):
-    """Pauses in every search, as a real one does. Without that, a time limit stops nothing."""
+class JumpingLoop(asyncio.SelectorEventLoop):
+    """Its clock jumps to the next timer, so that 60 seconds pass at once."""
 
-    breaks = "count"
+    def __init__(self):
+        super().__init__()
+        self.now = 0.0
+        look = self._selector.select
+
+        def jump(timeout=None):
+            self.now += timeout or 0
+            return look(0)
+
+        self._selector.select = jump
+
+    def time(self):
+        return self.now
+
+
+def silent_wazuh(limit):
+    """The real client with its own limit for each request, and a server that never answers."""
+
+    async def never(_request):
+        await asyncio.sleep(3600)
+
+    settings = IndexerSettings(
+        url="https://127.0.0.1:9200",
+        instance="lab",
+        certificate_authority="unused",
+        timeout_seconds=limit,
+    )
+    login = WazuhLogin(name="nobody", password=secrets.token_urlsafe())
+    return Indexer(settings, login, transport=httpx2.MockTransport(never))
+
+
+class BrokenRetriever(CountingRetriever):
+    """Each search takes as long as the slowest usual one on a real Wazuh, 0.11 seconds."""
+
+    refused = silent = frozenset()
+    limit = 10
 
     async def search_records(self, query):
-        await asyncio.sleep(0)
         # Another check also searches commands by person, but with a list of names.
         people = [item.value for item in query.filters if item.field == "acting_account"]
-        if self.breaks == "list" and people and isinstance(people[0], str):
-            raise RetrievalError("refused")
+        await self._answer("list" if people and isinstance(people[0], str) else None)
         return await super().search_records(query)
 
     async def count_records(self, query):
-        await asyncio.sleep(0)
-        if {item.field for item in query.filters} == {"rule_id", "machine"}:
-            if self.breaks == "time":
-                await asyncio.sleep(60)
-            if self.breaks == "count":
-                raise RetrievalError("refused")
+        is_ours = {item.field for item in query.filters} == {"rule_id", "machine"}
+        await self._answer("count" if is_ours else None)
         return await super().count_records(query)
 
+    async def _answer(self, search):
+        if search in self.silent:
+            async with silent_wazuh(self.limit) as wazuh:
+                await wazuh.search({"size": 0})
+        await asyncio.sleep(0.11)
+        if search in self.refused:
+            raise RetrievalError("refused")
 
-def short(*arguments, **options):
-    return investigate(*arguments, **options, time_limit=timedelta(seconds=0.2))
+
+def show(what, *, refused=(), silent=(), limit=10):
+    BrokenRetriever.refused, BrokenRetriever.silent = frozenset(refused), frozenset(silent)
+    BrokenRetriever.limit = limit
+    found = {
+        case.name: score.investigate_case(case, CHECKLISTS["30 days"])
+        for case in (*CASES, *INVENTED)
+    }
+    others = {
+        name: [i.name for i in item.results if i.status.value == "failed" and i.name != "usual"]
+        for name, item in found.items()
+    }
+    wrong = [case.name for case in CASES if found[case.name].verdict != AGREED[case.name]]
+    print(
+        f"{what}: {len(CASES) - len(wrong)} of {len(CASES)} right, wrong: {wrong},"
+        f" cases where another check failed: {sum(bool(others[case.name]) for case in CASES)},"
+        f" attacks still real: {sum(found[name].verdict == AGREED[name] == 'real' for name in AGREED)},"
+        f" named as missing in: {[n for n in AGREED if 'The check usual failed' in found[n].missing]},"
+        f" invented: { ({case.name: found[case.name].verdict for case in INVENTED}) }"
+    )
 
 
 INVENTED = [case._replace(name=name[:1]) for name, case in SCENES.items()]
-for what in ("count", "list", "time"):
-    BrokenRetriever.breaks = what
-    print({"count": "count refused", "list": "list refused", "time": "count never answers"}[what])
-    with (
-        patch.object(score, "FakeRetriever", BrokenRetriever),
-        patch.object(score, "investigate", short),
-    ):
-        for case in (*CASES, *INVENTED):
-            found = score.investigate_case(case, CHECKLISTS["30 days"])
-            failed = [item.name for item in found.results if item.status.value == "failed"]
-            print(
-                "  ", case.name, found.verdict, f"failed: {len(failed)}", list(found.missing)[:3]
-            )
+with (
+    patch.object(score, "FakeRetriever", BrokenRetriever),
+    patch.object(asyncio, "run", partial(asyncio.run, loop_factory=JumpingLoop)),
+):
+    show("nothing wrong")
+    show("count refused", refused=["count"])
+    show("list refused", refused=["list"])
+    for seconds in (10, 28, 29, 56, 57, 58, 60):
+        show(f"count silent, {seconds} s for a request", silent=["count"], limit=seconds)
+        show(f"both silent, {seconds} s for a request", silent=["count", "list"], limit=seconds)
 ```
