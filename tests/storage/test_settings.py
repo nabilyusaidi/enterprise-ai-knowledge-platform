@@ -1,12 +1,15 @@
 import os
+import secrets
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from attached_errors import text_of_error_and_attached
 
 from knowledge_platform.storage import (
     DatabaseAccount,
+    DatabaseSettings,
     DatabaseSettingsError,
     create_database_engine,
     load_database_settings,
@@ -61,6 +64,35 @@ def test_names_every_wrong_setting_at_once() -> None:
     assert "DATABASE_PORT" in str(caught.value)
     assert "DATABASE_POOL_SIZE" in str(caught.value)
     assert "secret-port" not in str(caught.value)
+
+
+def test_a_missing_setting_does_not_attach_the_password() -> None:
+    password = secrets.token_urlsafe(48)
+    environment = ENVIRONMENT | {"DATABASE_HOST": "", "DATABASE_APP_PASSWORD": password}
+
+    with pytest.raises(DatabaseSettingsError, match="DATABASE_HOST: is missing") as caught:
+        load_database_settings(environment, DatabaseAccount.APP)
+
+    assert password not in text_of_error_and_attached(caught.value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"DATABASE_{field.upper()}"
+        for field in DatabaseSettings.model_fields
+        # Every text is a valid host, and the other two are not read from a variable of this form.
+        if field not in {"host", "account", "password"}
+    ],
+)
+def test_a_password_in_the_wrong_setting_is_not_attached(name: str) -> None:
+    # 64 characters, one more than the name of a database can have.
+    password = secrets.token_urlsafe(48)
+
+    with pytest.raises(DatabaseSettingsError, match=f"{name}: ") as caught:
+        load_database_settings(ENVIRONMENT | {name: password}, DatabaseAccount.APP)
+
+    assert password not in text_of_error_and_attached(caught.value)
 
 
 @pytest.mark.parametrize(

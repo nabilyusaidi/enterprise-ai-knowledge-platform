@@ -97,8 +97,8 @@ def load_worker_settings(environment: Mapping[str, str]) -> WorkerSettings:
             + ("is missing" if item["type"] == "missing" else item["msg"])
             for item in error.errors(include_input=False, include_url=False)
         )
-        # The cause is left out, because it still holds the values.
-        raise WorkerSettingsError(f"Worker settings are not usable. {problems}") from None
+    # Raised out here, because an error raised above would carry the first one with its values.
+    raise WorkerSettingsError(f"Worker settings are not usable. {problems}")
 
 
 def pack_settings(environment: Mapping[str, str], pack: str) -> dict[str, str]:

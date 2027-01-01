@@ -75,5 +75,5 @@ def load_database_settings(
             + ("is missing" if item["type"] == "missing" else item["msg"])
             for item in error.errors(include_input=False, include_url=False)
         )
-        # The cause is left out, because it still holds the values.
-        raise DatabaseSettingsError(f"Database settings are not usable. {problems}") from None
+    # Raised out here, because an error raised above would carry the first one with its values.
+    raise DatabaseSettingsError(f"Database settings are not usable. {problems}")

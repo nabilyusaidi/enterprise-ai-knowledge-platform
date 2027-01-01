@@ -1,8 +1,11 @@
+import secrets
 from pathlib import Path
 
 import pytest
+from attached_errors import text_of_error_and_attached
 
 from knowledge_platform.worker.settings import (
+    WorkerSettings,
     WorkerSettingsError,
     load_worker_settings,
     pack_settings,
@@ -73,6 +76,40 @@ def test_a_wrong_value_is_not_repeated() -> None:
         load_worker_settings({"ENABLED_PACKS": "wazuh", "WORKER_CONCURRENCY": "s3cret"})
 
     assert "s3cret" not in str(caught.value)
+
+
+def test_names_every_wrong_setting_at_once() -> None:
+    with pytest.raises(WorkerSettingsError) as caught:
+        load_worker_settings({"WORKER_CONCURRENCY": "11", "WORKER_INTERVAL_SECONDS": "x"})
+
+    assert "ENABLED_PACKS: is missing" in str(caught.value)
+    assert "WORKER_CONCURRENCY: Input should be less than or equal to 10" in str(caught.value)
+    assert "WORKER_INTERVAL_SECONDS: Value error, must be a whole number" in str(caught.value)
+
+
+def test_a_missing_setting_does_not_attach_a_password() -> None:
+    password = secrets.token_urlsafe(48)
+
+    with pytest.raises(WorkerSettingsError, match="ENABLED_PACKS: is missing") as caught:
+        load_worker_settings({"WORKER_SOURCE_INTERVALS": f"assets={password}"})
+
+    assert password not in text_of_error_and_attached(caught.value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ENABLED_PACKS",
+        *(f"WORKER_{field.upper()}" for field in WorkerSettings.model_fields if field != "packs"),
+    ],
+)
+def test_a_password_in_the_wrong_setting_is_not_attached(name: str) -> None:
+    password = secrets.token_urlsafe(48)
+
+    with pytest.raises(WorkerSettingsError, match=f"{name}: ") as caught:
+        load_worker_settings({"ENABLED_PACKS": "wazuh"} | {name: password})
+
+    assert password not in text_of_error_and_attached(caught.value)
 
 
 def test_a_missing_pack_setting_is_named() -> None:
