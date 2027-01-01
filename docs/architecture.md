@@ -32,7 +32,7 @@ Two ways in:
 | Term | Meaning |
 | --- | --- |
 | Record | A structured item with fixed fields, such as an alert or a ticket. Searched mostly by exact filters. |
-| Document | Free text, such as a runbook, a knowledge article or an approved report. Split into chunks and searched by meaning. |
+| Document | Free text, such as a runbook or a knowledge article. Split into chunks and searched by meaning. |
 | Chunk | A passage of a document, a few paragraphs long, stored with its number in the document and its embedding. |
 | Embedding | A list of numbers that captures the meaning of a piece of text. Texts with similar meaning have similar numbers. |
 | Top-k | The number of best-scoring results kept after a search (for example the top 5). |
@@ -104,11 +104,11 @@ Every source fits one or both of two shapes:
 | Runbooks | | Runbooks |
 | Asset list | Machines and accounts, without a time | |
 | ITSM system | Tickets | Knowledge articles |
-| The platform itself | Approvals, action log | Approved investigation reports |
+| The platform itself | Approvals, action log, investigation reports | |
 
 - **Records** keep common fields (source, source id, source instance, time, title) as columns, and source-specific fields as JSON. Fields that a pack marks as filterable (for Wazuh, for example: source IP, rule, machine, account, activity, level) share one index for exact matches, because the investigation checklist filters on them with time ranges. "At least" and "at most" filters do not use it. A new filterable field needs no new index ([0007](decisions/0007-database-access.md)).
 - **Documents** are split into chunks: at the headings first, and a section of more than 1,500 characters at its paragraphs, with a short overlap. Each chunk keeps its number, its section and the name of the splitting rules that made it. Its embedding and the name of the embedding model are added later. The title and the section are embedded together with the text. It belongs to one stored document, which holds the source id, the access label and the metadata, so a citation can point back to the exact passage.
-- **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks and approved reports. Alert embeddings can be added later if the evaluation shows a need.
+- **Raw alerts get no embeddings** (proposed). The checklist questions about alerts are exact filters. Search by meaning runs over runbooks. Alert embeddings can be added later if the evaluation shows a need.
 
 Every record and document also carries an access label from the start (proposed), even while there is only one group of users. Every search filters on it. For live alerts it separates nobody, because Wazuh limits what each person sees. Roles and logins are designed per use case later, but adding a label to every stored row afterwards would mean reworking storage and every search. A chunk always has the label of its document.
 
@@ -160,7 +160,7 @@ The Wazuh checklist, in its usual order:
 | 4 | `target` | Which machine and which account, and how important are they? | The asset list | Yes |
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
-| 7 | Seen before | Have we investigated something like this, and what was the verdict? | Approved reports | No |
+| 7 | Seen before | What did people decide on earlier alerts of this rule on this machine? | Approved decisions with the same `rule_id` and `machine`, by exact match. Shown as evidence, and no rule uses it: see [Earlier decisions](#earlier-decisions-check-7) | No |
 | 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning. Shown as the conclusion, after the checks and the verdict | Yes, in the result. No page shows it yet |
 
 Ten more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last five look for reasons against "noise":
@@ -307,7 +307,7 @@ Rules 5503 and 5551 name no account when the account does not exist. The 5710 al
 
 ## Reports a person can trust
 
-The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). The age of the data, failed and incomplete searches, and the citations of our own rules are built (#113). Saved reports and withdrawing (#114), the model's text (#115) and actions on changed evidence (#117) are not. The other sections still describe approved reports as documents that are searched by meaning. That goes away with record [0009](decisions/0009-ask-wazuh-directly.md).
+The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). The age of the data, failed and incomplete searches, and the citations of our own rules are built (#113). Saved reports and withdrawing (#114), the model's text (#115) and actions on changed evidence (#117) are not.
 
 ### Age of the data
 
@@ -367,6 +367,18 @@ These three checks and the count of removed claims are built. No model is connec
 - **Actions that already ran are listed**, also those waiting for review, so that a person can act on them. An action waiting for review can be corrected, and that correction may still run. A finished action cannot be corrected: undoing it needs a new action.
 - **The log keeps** the report, every verdict and reason, and who withdrew it, when and why. Withdrawing does not delete anything sooner.
 
+### Earlier decisions (check 7)
+
+Check 7 stays (decided on 2027-01-02) and is built after #114, in its own issue. Nothing of it is built yet. The reasons and the remaining risks are in [the report](research/2027-01-02-what-check-seven-needs.md).
+
+- **What it finds:** approved decisions on the same rule and the same machine of the same Wazuh server, by exact match and not by meaning. Rejected and withdrawn reports are left out. Of a corrected decision, the newest version counts.
+- **It is evidence only** (decided on 2027-01-02). It runs after the verdict is suggested, outside the checks that the rules read, because the rules look at every alert that a check finds. A failed check 7 changes nothing else in the result.
+- **What a person sees:** the verdict, the reason, who decided and when, and the earlier alert next to the new one, because the same rule on the same machine can be another event. It never says "usually harmless".
+- **When the earlier verdicts appear** (proposed): after the person has saved their own first verdict. Before that, only how many there are.
+- **Without access to the evidence:** when Wazuh does not confirm that the person may read the earlier alert, its copy is hidden. The verdict, the reason, who and when stay, as for every saved report.
+- **How many are needed:** it shows them from the first decision on. How many make it useful is not known, because none is saved yet.
+- **What it needs from a saved report** (proposed for #114): the instance, rule and machine as fields outside the copy of the evidence, and the list of earlier decisions that the report showed. The pack names the fields.
+
 ### Model and instructions
 
 Each text and each proposed action stores which model wrote it, the exact version of the model and its settings, and the version of the instructions. When no model was used, it says so. The version of the rules is stored with the suggested verdict. Nothing of this is built yet.
@@ -382,6 +394,7 @@ Each text and each proposed action stores which model wrote it, the exact versio
 | Changed evidence | An alert is changed, deleted and restricted after the decision, and a saved copy is changed | #114 |
 | Changed evidence of actions | An action is approved while its evidence is changed, deleted, and while Wazuh is stopped | #117 |
 | Withdrawing | A report is withdrawn while a later one is waiting, after a later one is decided, with an action ready to run, between the approval of an action and its run, and while Wazuh is stopped | #114 |
+| Earlier decisions | The verdict, proofs and missing parts are the same with no, one and many earlier decisions, and when check 7 fails. A withdrawn report is not shown. A person without access to the earlier alert sees no evidence | The issue for check 7 |
 | Model and instructions | Changing one word of the instructions gives a new version. A report without a model says so | #115 |
 
 ## Approvals
@@ -400,7 +413,7 @@ The platform produces four kinds of output:
 - The pack sets which mode each of its actions uses.
 - Every approval, rejection and correction is stored with who made it, when, and what they changed. Corrections are also the data for measuring how often the AI agent was right.
 
-**The loop:** an approved report goes back in through ingestion as a document. Check 7 then finds it in later investigations. Only verdicts a person has confirmed are ever stored as past cases.
+**The loop:** check 7 finds the decision on an approved report in later investigations, by its rule and machine. Only verdicts a person has confirmed are ever used as past cases.
 
 ## Processes
 
