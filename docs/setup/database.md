@@ -25,14 +25,19 @@ The database listens on `127.0.0.1` only, on port 5442. To use another port, cha
 
 ### When the update cannot run
 
-The command then prints one line that starts with `ERROR`, and ends with exit code 1. The two messages below mean that nothing in the database was changed.
+The command then usually prints one line that starts with `ERROR`, and ends with exit code 1. The two messages below mean that nothing in the database was changed.
 
 | Message | Cause | What to do |
 | --- | --- | --- |
 | `The database is newer than this code, which does not know its version '...'` | You went back to an older version of the code after an update | Use the newer code again. To stay on the older code, [restore a backup](backups.md) from before the update. What was stored after that backup is then lost |
 | `The migration stopped and changed nothing. The database refused a step: ...` | Something in the database does not fit the update. For example, `relation "action_cases" already exists` means that a table with that name was made in another way | Read the name in the message. If you made that table or rule yourself, rename or remove it, after a backup. Then run the command again. If you did not make it, keep it, go back to the code from before the update, and report the message |
 
-The message never shows the contents of a row. If it says that a trigger or function stopped the update, `docker compose logs database`, run from `deploy/platform`, shows the full text. That text can hold stored data, so read it before you share it.
+Sometimes the line gives only the kind of error and its code, because the full message can hold stored data. To read it, run `docker compose logs database` from `deploy/platform`, and check it before you share it.
+
+- **`LockNotAvailable` or `DeadlockDetected`:** something else uses the tables. Stop the API and the worker, and run the command again.
+- **Another kind:** the cause is most likely a trigger or function in the database. If you made it yourself, change or remove it, after a backup.
+
+A Python traceback means a mistake in the code of the platform. Go back to the code from before the update, and report the traceback.
 
 ## Accounts
 

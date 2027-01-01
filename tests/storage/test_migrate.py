@@ -1,16 +1,19 @@
 import logging
 import os
+import shutil
 import subprocess
 import sys
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as StillRunningError
+from pathlib import Path
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.util import CommandError
 from sqlalchemy import Connection, create_engine, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from knowledge_platform.storage import DatabaseSettings, metadata
@@ -199,49 +202,32 @@ def test_the_command_explains_a_table_that_is_in_the_way(
     assert _catalog(empty_database) == before
 
 
-CHECK_MADE_BY_HAND = (
-    "ALTER TABLE documents ADD CONSTRAINT made_by_hand CHECK (title <> 'A') NOT VALID"
-)
-# With an error code of its own, such a message looks like one from the server itself.
-TRIGGER_MADE_BY_HAND = """
-    CREATE FUNCTION made_by_hand() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-        RAISE EXCEPTION 'refused %', OLD.text USING ERRCODE = 'integrity_constraint_violation';
-    END $$;
-    CREATE TRIGGER made_by_hand BEFORE UPDATE ON documents
-    FOR EACH ROW EXECUTE FUNCTION made_by_hand()
-"""
-
-
-@pytest.mark.parametrize(
-    ("rule", "explanation"),
-    [
-        (CHECK_MADE_BY_HAND, 'violates check constraint "made_by_hand"'),
-        (TRIGGER_MADE_BY_HAND, "a trigger or function in the database stopped it"),
-    ],
-    ids=["check", "trigger"],
-)
-def test_the_command_hides_the_row_that_the_database_refuses(
-    empty_database: DatabaseSettings,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    rule: str,
-    explanation: str,
-) -> None:
-    # Migration 0009 updates a document that has a chunk without an embedding.
-    migrate(empty_database, revision="0008")
+def _database_with_a_waiting_document(settings: DatabaseSettings) -> None:
+    """Migration 0009 updates this document, because its chunk has no embedding."""
+    migrate(settings, revision="0008")
     _run(
-        empty_database,
+        settings,
         "INSERT INTO documents (source, instance, source_id, kind, title, access_label,"
         " updated_at, text, metadata, content_hash, chunks_hash) VALUES ('runbooks',"
         " 'samples', 'a.md', 'runbook', 'A', 'soc', now(), 'private-text', '{}', '', '')",
     )
     _run(
-        empty_database,
+        settings,
         "INSERT INTO chunks (document_id, passage, text, splitting_version)"
         " SELECT id, 0, 'private-text', '1' FROM documents",
     )
-    _run(empty_database, rule)
+
+
+def test_the_command_names_the_rule_that_refuses_a_row_but_not_the_row(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _database_with_a_waiting_document(empty_database)
+    _run(
+        empty_database,
+        "ALTER TABLE documents ADD CONSTRAINT made_by_hand CHECK (title <> 'A') NOT VALID",
+    )
     before = _catalog(empty_database)
     monkeypatch.setenv("DATABASE_NAME", empty_database.name)
 
@@ -249,9 +235,128 @@ def test_the_command_hides_the_row_that_the_database_refuses(
 
     message = _only_error(caplog)
     assert "The migration stopped and changed nothing" in message
-    assert explanation in message
-    assert "private-text" not in caplog.text
+    assert 'violates check constraint "made_by_hand"' in message
+    assert "private" not in caplog.text
     assert _catalog(empty_database) == before
+
+
+@pytest.mark.parametrize(
+    ("statement", "sqlstate"),
+    [
+        ("RAISE EXCEPTION 'refused %', OLD.text", "P0001"),
+        ("RAISE integrity_constraint_violation USING MESSAGE = OLD.text", "23000"),
+        ("RAISE data_exception USING MESSAGE = OLD.text", "22000"),
+        ("RAISE lock_not_available USING MESSAGE = OLD.text", "55P03"),
+        ("ASSERT false, 'refused ' || OLD.text", "P0004"),
+        ("EXECUTE OLD.text", "42601"),
+    ],
+)
+def test_the_command_hides_every_message_from_inside_a_database_function(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    statement: str,
+    sqlstate: str,
+) -> None:
+    _database_with_a_waiting_document(empty_database)
+    _run(
+        empty_database,
+        "CREATE FUNCTION made_by_hand() RETURNS trigger LANGUAGE plpgsql"
+        f" AS $$ BEGIN {statement}; RETURN NEW; END $$;"
+        " CREATE TRIGGER made_by_hand BEFORE UPDATE ON documents"
+        " FOR EACH ROW EXECUTE FUNCTION made_by_hand()",
+    )
+    before = _catalog(empty_database)
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+
+    assert main() == 1
+
+    message = _only_error(caplog)
+    assert "only in the log of the database" in message
+    assert f"SQLSTATE {sqlstate}" in message
+    assert "embedding" not in message
+    # Not the whole text: the server quotes only a part of a statement it cannot read.
+    assert "private" not in caplog.text
+    assert _catalog(empty_database) == before
+
+
+def _use_one_migration(folder: Path, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    """Replace all migrations by one that does only `step`."""
+    (folder / "versions").mkdir()
+    shutil.copy(migrate_module.MIGRATIONS_FOLDER / "env.py", folder)
+    (folder / "versions" / "only.py").write_text(
+        "from alembic import op\n"
+        "revision = 'only'\n"
+        "down_revision = None\n"
+        "def upgrade() -> None:\n"
+        f"    op.get_bind().exec_driver_sql({step})\n"
+    )
+    monkeypatch.setattr(migrate_module, "MIGRATIONS_FOLDER", folder)
+
+
+def test_the_command_names_the_kind_of_error_for_a_busy_row(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    _run(empty_database, "CREATE TABLE numbers AS SELECT 1 AS number")
+    _use_one_migration(tmp_path, monkeypatch, "'UPDATE numbers SET number = 2'")
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+    monkeypatch.setattr(migrate_module, "LOCK_TIMEOUT_SECONDS", 1)
+    other = create_engine(database_url(empty_database))
+    with other.connect() as connection:
+        connection.execute(text("SELECT FROM numbers FOR UPDATE"))
+        assert main() == 1
+        # A wait for a row looks like a function to the server, but there is none here.
+        assert "trigger" not in _only_error(caplog)
+        assert "LockNotAvailable (SQLSTATE 55P03)" in caplog.text
+        assert connection.scalar(text("SELECT number FROM numbers")) == 1
+    other.dispose()
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "'SELECT %s, %s', ('private',)",
+        "'SELECT %s', ('private' + chr(0),)",
+        "'SELECT ' + ', '.join(['%s'] * 70_000), ('private',) * 70_000",
+    ],
+    ids=["wrong number of parameters", "value the driver cannot send", "too many parameters"],
+)
+def test_a_mistake_in_our_code_keeps_its_traceback(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    step: str,
+) -> None:
+    _use_one_migration(tmp_path, monkeypatch, step)
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+
+    with pytest.raises(DBAPIError) as caught:
+        main()
+
+    shown = "".join(traceback.format_exception(caught.value)) + caplog.text
+    assert "The migration stopped" not in shown
+    assert empty_database.password.get_secret_value() not in shown
+
+
+def test_only_an_embedding_gets_the_text_about_embeddings(
+    empty_database: DatabaseSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    _use_one_migration(tmp_path, monkeypatch, "'SELECT 1 / 0'")
+    monkeypatch.setenv("DATABASE_NAME", empty_database.name)
+
+    assert main() == 1
+
+    message = _only_error(caplog)
+    assert "The database refused a step" in message
+    assert "SQLSTATE 22012" in message
+    assert "embedding" not in message
 
 
 @pytest.mark.anyio

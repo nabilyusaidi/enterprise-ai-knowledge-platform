@@ -11,7 +11,7 @@ from alembic.config import Config
 from alembic.script.revision import ResolutionError
 from alembic.util import CommandError
 from sqlalchemy import create_engine
-from sqlalchemy.exc import DataError, DBAPIError, OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.pool import NullPool
 
 from knowledge_platform.storage.database import connection_arguments, database_url, hide_row_values
@@ -28,8 +28,8 @@ STATEMENT_TIMEOUT_SECONDS = 900
 # A migration that waits for a busy table makes every later query on that table wait too.
 LOCK_TIMEOUT_SECONDS = 10
 
-# Where the server says a message comes from when a RAISE statement in a function wrote it.
-_RAISE_STATEMENT = "exec_stmt_raise"
+# The part of pgvector that refuses an embedding of another size.
+_EMBEDDING_SIZE_CHECK = "CheckExpectedDim"
 
 logger = logging.getLogger(__name__)
 
@@ -75,17 +75,44 @@ def migrate(settings: DatabaseSettings, *, revision: str = "head") -> None:
             raise
 
 
-def _reason(error: DBAPIError) -> str:
-    """The server's message without row values (see `hide_row_values`), on one line."""
-    # Such a message is free text, so it can hold stored values.
-    if isinstance(error.orig, psycopg.Error) and (
-        error.orig.diag.source_function == _RAISE_STATEMENT
-    ):
+def _explanation(error: DBAPIError) -> str | None:
+    """Say on one line why the database refused, or None when the database did not refuse."""
+    cause = error.orig
+    if not isinstance(cause, psycopg.Error):
+        return None
+    if cause.sqlstate is None:
+        # The driver found the problem. Without a connection that is no mistake in the code.
+        has_no_connection = error.statement is None or error.connection_invalidated
+        is_outage = isinstance(error, OperationalError) and has_no_connection
+        return _stopped(cause) if is_outage else None
+    # Errors from inside a trigger or function always have a context, and their message can hold
+    # stored values. Some others have one too, such as a wait for a busy row.
+    if cause.diag.context is not None:
         return (
-            "a trigger or function in the database stopped it. Its message is only in the log of"
-            f" the database (SQLSTATE {error.orig.sqlstate})"
+            "The migration stopped and changed nothing. The database refused a step:"
+            f" {type(cause).__name__} (SQLSTATE {cause.sqlstate}). The full message can hold"
+            " stored data, so it is only in the log of the database."
+            " What to do is in docs/setup/database.md."
         )
-    return " ".join(str(error.orig).split())
+    if isinstance(error, OperationalError):
+        return _stopped(cause)
+    if cause.diag.source_function == _EMBEDDING_SIZE_CHECK:
+        return (
+            "The migration stopped and changed nothing. A stored value does not fit the new type"
+            f" of its column, because it is an embedding of another size: {_one_line(cause)}"
+        )
+    return (
+        "The migration stopped and changed nothing. The database refused a step:"
+        f" {_one_line(cause)}. What to do is in docs/setup/database.md."
+    )
+
+
+def _stopped(cause: psycopg.Error) -> str:
+    return f"The migration stopped: {_one_line(cause)}"
+
+
+def _one_line(cause: psycopg.Error) -> str:
+    return " ".join(str(cause).split())
 
 
 def main() -> int:
@@ -95,22 +122,11 @@ def main() -> int:
     except (DatabaseSettingsError, DatabaseNewerThanCodeError) as error:
         logger.error("%s", error)  # noqa: TRY400 - the message says all, a traceback adds nothing
         return 1
-    except OperationalError as error:
-        logger.error("The migration stopped: %s", _reason(error))  # noqa: TRY400
-        return 1
-    except DataError as error:
-        logger.error(  # noqa: TRY400
-            "The migration stopped and changed nothing. A stored value does not fit the new type"
-            " of its column, for example an embedding of another size: %s",
-            _reason(error),
-        )
-        return 1
     except DBAPIError as error:
-        logger.error(  # noqa: TRY400
-            "The migration stopped and changed nothing. The database refused a step: %s."
-            " What to do is in docs/setup/database.md.",
-            _reason(error),
-        )
+        explanation = _explanation(error)
+        if explanation is None:
+            raise
+        logger.error("%s", explanation)  # noqa: TRY400 - a traceback would add nothing
         return 1
     logger.info("The database is up to date.")
     return 0
