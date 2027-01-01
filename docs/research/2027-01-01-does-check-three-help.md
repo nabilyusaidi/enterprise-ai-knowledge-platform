@@ -11,8 +11,8 @@
 
 | Question | Answer |
 | --- | --- |
-| Does a verdict change without the check? | No, in 0 of 16 cases. The proofs and the missing parts also stay the same |
-| Can it change a verdict at all? | Yes, in one narrow situation that no building case has. Only the list of commands does this, never the count |
+| Does a verdict change without the check? | No. All 16 verdicts stay the same, and so do the proofs and the missing parts |
+| Can it change a verdict at all? | Yes, in one narrow situation that no building case has. What the list of commands returns can do this, what the count returns cannot. A slow or failed check 3 can also change a verdict |
 | What does a person lose without it? | In 1 of 16 cases, one of the 34 agreed facts: "the same command was used four hours earlier". It comes from the list |
 | What does it cost? | 1 search for each alert, 2 for a command: 19 of the 399 searches in the 16 cases |
 | Is 30 days a useful range? | **These cases cannot show it.** The longest holds 4.4 hours of alerts. This report names no better number |
@@ -26,20 +26,21 @@
 
 ## How it can change a verdict
 
-No rule names `usual` among the checks it needs, and no rule reads the count. Three ways remain:
+No rule names `usual` among the checks it needs, and no rule reads the count. Two ways remain:
 
 1. **The commands in the list.** Every alert that a check finds goes to all the rules.
 2. **Time.** All checks share 60 seconds, and check 3 runs before most of the others. When its search does not answer, the later checks fail.
-3. **A failed check 3.** It changes no verdict. When no pattern fits, "The check usual failed" is added to what was missing.
+
+A failed search of check 3 has no other effect on the verdict. A failed list means that its commands are missing, as in point 1. When no pattern fits, "The check usual failed" is added to what was missing.
 
 ### The commands in the list
 
 - **They can only turn "needs a person" into "noise".** The rules for "real" look at the investigated command itself and at sign-ins, which the list does not hold. For a reason against "noise", a rule needs a command from the last 60 minutes, or from the last 3 hours on the machine that the person came from. Other checks already find those. When their list is cut off at 100, "noise" is not possible anyway.
-- **What is left is 10 minutes.** The rules explain a change by an administrator command up to 10 minutes before it. The check `just_before` finds changes of the last 60 minutes, but also only the commands of those 60 minutes. A change 55 minutes before the alert can belong to a command 62 minutes before it. Only check 3 finds that command. The same gap is there after 3 hours on the machine that the person came from.
+- **What is left is 10 minutes.** The rules explain a change by an administrator command up to 10 minutes before it. The check `just_before` looks back 60 minutes, both for changes and for commands. A change 55 minutes before the alert can belong to a command 62 minutes before it. Only check 3 finds that command. The same gap is there after 3 hours on the machine that the person came from.
 - **The other checks are not affected.** They take only sign-ins and failures from earlier results. From commands they take a name only when the alert itself names nobody, and then check 3 makes no list.
 - **The length of the range does not matter for this.** The rules never look for a command more than about 3 hours and 10 minutes before the alert. The list gives the newest 100 first, so 1, 7, 30 and 90 days give the rules the same commands from that time.
 
-Invented alerts show it. A person runs `/usr/bin/id` at 12:00, after an administrator opened the SSH settings and a comment in them changed:
+Invented alerts show it. A person runs `/usr/bin/id` at 12:00, after an administrator opened the SSH settings and the file changed. In A to E only a comment changed. In F the change lets root sign in:
 
 | Situation | With check 3 | Without, or with only the count |
 | --- | --- | --- |
@@ -48,26 +49,27 @@ Invented alerts show it. A person runs `/usr/bin/id` at 12:00, after an administ
 | C. Both before the 60 minutes (75 and 65) | noise | noise |
 | D. As A, but another administrator opened the file | needs a person | needs a person |
 | E. As A, but a sign-in is the investigated alert | needs a person | needs a person |
-| F. On the machine the person came from, 182 and 175 minutes before, and the change lets root sign in | noise | **needs a person** |
+| F. On the machine the person came from, 182 and 175 minutes before | noise | **needs a person** |
 
 With 1, 7 and 90 days, every row gives the same as with 30 days.
 
-**Is the change right?** In A and F, "noise" follows our own rules, because an administrator was at work at that moment. These alerts are invented, so nobody agreed a verdict for them. D and E show that this is luck: the same work goes to a person when someone else did it or when another alert is investigated. The cause is the range of `just_before` and `on_source`, and it should be solved there. Without check 3, the mistake is on the safe side: a person looks.
+**Is the change right?** In A and F, "noise" follows our own rules, because an administrator was at work at that moment. These alerts are invented, so nobody agreed a verdict for them. D and E show that it depends on chance: the same work goes to a person when someone else did it or when another alert is investigated. The cause is the range of `just_before` and `on_source`, and it should be solved there. Without check 3, the mistake is the safe one: a person looks.
 
 ### When check 3 is slow or fails
 
-Both were forced in the 16 cases, with a time limit of 0.2 seconds:
+Each was forced in the 16 cases, with a time limit of 0.2 seconds:
 
 | Situation | Right verdicts | What happens |
 | --- | --- | --- |
 | The count is refused | 16 of 16 | "The check usual failed" is added in b02, b06, b10, b12 and b15 |
+| The list is refused | 16 of 16 | The same line is added in b15. In the invented situations A and F, "noise" becomes "needs a person" |
 | The count never answers | 10 of 16 | All 6 "noise" cases go to a person, because later checks got no time. All 5 attacks stay "real" |
 
-Any early check can do this. It is a cost of running one more search, and it errs on the safe side.
+Any early check that does not answer can take the time of the later ones. In these runs, no verdict became "noise" because of a failure.
 
 ## The 16 cases
 
-With 7 and 90 days, all values are the same as with 30 days. "Searches" is the number of calls. For every variant, the script also compared the facts, searches, found alerts and warnings of all other checks. They were equal in all 16 cases.
+The rules and the missing parts are the same for all variants. With 7 and 90 days, all other values are the same as with 30 days. "Searches" is the number of calls. For every variant, the script also compared the facts, searches, found alerts and warnings of all other checks. They were equal in all 16 cases.
 
 | Case | Agreed | 30 days | Without | 1 day | Rules that prove it | Missing parts | Searches with | Searches without |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -130,15 +132,16 @@ The cases also must not be joined into one longer history: [each case stands alo
 
 - It was 0 in 15 of 16 cases. In b09 it was 1, and that is the same command that the list shows.
 - None of the 34 agreed facts needs it, and no runbook asks how often a rule fires on a machine.
-- **It mixes habit with the present event.** With each of the 279 alerts as the investigated one, the count was above 0 for 167. For 157 of these, it counted only alerts of the last 60 minutes, so mostly the same series of attempts. A high count can look like "this is normal here" while it is the attack itself.
-- **It is broad.** For a command it counts everyone's commands on the machine. For a changed file it counts every changed file.
+- **It mixes habit with the present event.** With each of the 279 alerts as the investigated one, the count was above 0 for 167. For 157 of these, it counted only alerts of the last 60 minutes, which can belong to the present event. During an attack, a high count can look like "this is normal here" while it counts the attack itself.
+- **It is broad.** For a command it counts the commands of everyone on the machine that raised the same rule. For a changed file it counts every file on the machine that raised the same rule.
 
 **What the research found** ([How do security analysts investigate alerts?](2026-12-31-how-analysts-investigate.md)):
 
 - Check 3 as we wrote it was in 0 of 12 sources by the first count and in 1 of 11 by the second. Many sources have it in part. The result was "review".
+- It says that checks 3 and 7 "could fill a real gap or be of little use. The sources do not say which."
 - In the closest study, one of five analysts searched for how often a rule fires.
 - No source supports 30 days.
-- In favour of the idea: knowing what is normal at a place is second in the list of what a report must show, with 4 studies. They do not say that a count of a rule gives this.
+- In favour of the idea: knowing what is normal at a place is second in the list of what a report must show, with 4 studies. The note does not say that a count of a rule gives this.
 
 ## Recommendation
 
@@ -404,18 +407,23 @@ print("\n== 7. Check 3 is refused, or never answers")
 class BrokenRetriever(CountingRetriever):
     """Pauses in every search, as a real one does. Without that, a time limit stops nothing."""
 
-    hangs = False
+    breaks = "count"
 
     async def search_records(self, query):
         await asyncio.sleep(0)
+        # Another check also searches commands by person, but with a list of names.
+        people = [item.value for item in query.filters if item.field == "acting_account"]
+        if self.breaks == "list" and people and isinstance(people[0], str):
+            raise RetrievalError("refused")
         return await super().search_records(query)
 
     async def count_records(self, query):
         await asyncio.sleep(0)
         if {item.field for item in query.filters} == {"rule_id", "machine"}:
-            if self.hangs:
+            if self.breaks == "time":
                 await asyncio.sleep(60)
-            raise RetrievalError("refused")
+            if self.breaks == "count":
+                raise RetrievalError("refused")
         return await super().count_records(query)
 
 
@@ -423,20 +431,18 @@ def short(*arguments, **options):
     return investigate(*arguments, **options, time_limit=timedelta(seconds=0.2))
 
 
-for hangs in (False, True):
-    BrokenRetriever.hangs = hangs
+INVENTED = [case._replace(name=name[:1]) for name, case in SCENES.items()]
+for what in ("count", "list", "time"):
+    BrokenRetriever.breaks = what
+    print({"count": "count refused", "list": "list refused", "time": "count never answers"}[what])
     with (
         patch.object(score, "FakeRetriever", BrokenRetriever),
         patch.object(score, "investigate", short),
     ):
-        for case in CASES:
+        for case in (*CASES, *INVENTED):
             found = score.investigate_case(case, CHECKLISTS["30 days"])
             failed = [item.name for item in found.results if item.status.value == "failed"]
             print(
-                "hangs  " if hangs else "refused",
-                case.name,
-                found.verdict,
-                f"failed: {len(failed)}",
-                list(found.missing)[:3],
+                "  ", case.name, found.verdict, f"failed: {len(failed)}", list(found.missing)[:3]
             )
 ```
