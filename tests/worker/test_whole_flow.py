@@ -1,72 +1,55 @@
 """The saved samples, from their files through the real worker into the database."""
 
 import asyncio
-import math
 import os
 import shutil
 import signal
+import sys
 import time
-from collections.abc import Callable, Iterable
-from contextlib import nullcontext
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 import pytest
-from fake_embedder import FakeEmbedder
 from sqlalchemy import Connection, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from wazuh_samples import SAMPLES_FOLDER, read_assets
 
-from knowledge_platform.core import Connector, FetchPage
-from knowledge_platform.embedding import (
-    EmbeddingSettings,
-    TemporaryEmbeddingError,
-    load_embedding_settings,
-)
-from knowledge_platform.ingestion import split_text
-from knowledge_platform.storage import DatabaseSettings
-from knowledge_platform.worker import __main__ as worker_program
-from knowledge_platform.worker.jobs import ReadPayload
+from knowledge_platform.core import Connector, Document, FetchPage, SourceRef
+from knowledge_platform.storage import Chunk, ChunkedDocument, DatabaseSettings, store_documents
+from knowledge_platform.worker.jobs import JobKind, ReadPayload, add_read_job
 from knowledge_platform.worker.reread import ask_for_reread
-from knowledge_platform.worker.settings import load_worker_settings
 from knowledge_platform.worker.sources import ReadableSource, load_sources
 from knowledge_platform.worker.worker import Worker
 
 pytestmark = pytest.mark.anyio
 
-ALERTS, RUNBOOKS, ASSETS = 110, 8, len(read_assets())
-SOURCES = 3
+ALERTS, ASSETS = 110, len(read_assets())
+SOURCES = 2
 ONE_DAY = "86400"
 RUN_LIMIT_SECONDS = 60
-REAL_MODEL_LIMIT_SECONDS = 180
+WEB_SERVER = "machine:web-01"
 
 type Rows = dict[str, list[tuple[object, ...]]]
 
-# Everything that is stored, without the row numbers and times that differ in every run.
+# Everything that the worker stores, without the row numbers and times that differ in every run.
 CONTENT = {
     "records": """
         SELECT source, instance, source_id, kind, title, access_label, occurred_at, fields::text,
             content_hash
         FROM records ORDER BY source, instance, source_id""",
-    "documents": """
-        SELECT source, instance, source_id, kind, title, access_label, updated_at, text,
-            metadata::text, content_hash, chunks_hash
-        FROM documents ORDER BY source, instance, source_id""",
-    "chunks": """
-        SELECT source_id, passage, section, chunks.text, embedding::text, embedding_model,
-            splitting_version
-        FROM chunks JOIN documents ON documents.id = document_id ORDER BY source_id, passage""",
     "positions": "SELECT source, instance, cursor FROM connector_positions ORDER BY 1, 2",
 }
 # xmin is the transaction that wrote a row, so it shows a row that was written again unchanged.
 VERSIONS = {
     "records": "SELECT source_id, id, xmin::text FROM records ORDER BY id",
-    "documents": "SELECT source_id, id, xmin::text FROM documents ORDER BY id",
-    "chunks": """
-        SELECT source_id, passage, chunks.xmin::text
-        FROM chunks JOIN documents ON documents.id = document_id ORDER BY source_id, passage""",
     "positions": "SELECT source, instance, xmin::text FROM connector_positions ORDER BY 1, 2",
+}
+DOCUMENTS = {
+    "documents": "SELECT source_id, xmin::text, embedding_due_at, embedding_tries FROM documents",
+    "chunks": "SELECT passage, xmin::text, embedding::text FROM chunks",
 }
 
 
@@ -78,20 +61,17 @@ async def _read_rows(engine: AsyncEngine, queries: dict[str, str]) -> Rows:
         }
 
 
-def _counts(rows: Rows) -> tuple[int, int, int]:
-    """How many alerts, assets and runbooks are stored."""
+def _counts(rows: Rows) -> tuple[int, int]:
+    """How many alerts and assets are stored."""
     sources = [row[0] for row in rows["records"]]
-    return sources.count("wazuh"), sources.count("assets"), len(rows["documents"])
-
-
-def _of_document(rows: Iterable[tuple[object, ...]], source_id: str) -> list[tuple[object, ...]]:
-    return [row for row in rows if row[0] == source_id]
+    return sources.count("wazuh"), sources.count("assets")
 
 
 @pytest.fixture
 def samples(tmp_path: Path) -> Path:
-    """A copy that a test can change. The files keep their dates."""
-    return Path(shutil.copytree(SAMPLES_FOLDER, tmp_path / "wazuh"))
+    """A copy that a test can change, without the test alerts."""
+    without_test_alerts = shutil.ignore_patterns("test-alerts")
+    return Path(shutil.copytree(SAMPLES_FOLDER, tmp_path / "wazuh", ignore=without_test_alerts))
 
 
 def _environment(folder: Path) -> dict[str, str]:
@@ -100,7 +80,6 @@ def _environment(folder: Path) -> dict[str, str]:
         "PACK_WAZUH__ALERTS_INSTANCE": "lab",
         "PACK_WAZUH__ALERTS_FOLDER": str(folder / "alerts"),
         "PACK_WAZUH__FILES_INSTANCE": "repository",
-        "PACK_WAZUH__RUNBOOKS_FOLDER": str(folder / "runbooks"),
         "PACK_WAZUH__ASSETS_FILE": str(folder / "assets.csv"),
     }
 
@@ -108,7 +87,6 @@ def _environment(folder: Path) -> dict[str, str]:
 def _worker(
     engine: AsyncEngine,
     sources: Iterable[ReadableSource],
-    embedder: FakeEmbedder,
     *,
     minutes_later: int = 0,
 ) -> Worker:
@@ -119,7 +97,6 @@ def _worker(
     return Worker(
         engine,
         sources,
-        embedder,
         concurrency=1,
         clock=lambda: 1_800_000_000.0 + 60 * minutes_later,
     )
@@ -129,8 +106,6 @@ async def _read_everything(worker: Worker) -> None:
     await worker.add_due_jobs()
     while await worker.run_next_job():
         pass
-    while await worker.embed_next_document():
-        pass
 
 
 async def _make_open_work_due(engine: AsyncEngine) -> None:
@@ -139,17 +114,6 @@ async def _make_open_work_due(engine: AsyncEngine) -> None:
         await connection.execute(
             text("UPDATE jobs SET claimable_at = now() WHERE ended_at IS NULL")
         )
-        await connection.execute(
-            text(
-                "UPDATE documents SET embedding_due_at = now() WHERE embedding_due_at IS NOT NULL"
-            )
-        )
-
-
-async def _waiting_documents(engine: AsyncEngine) -> int:
-    query = text("SELECT count(*) FROM documents WHERE embedding_due_at IS NOT NULL")
-    async with engine.connect() as connection:
-        return await connection.scalar(query) or 0
 
 
 async def _finished_jobs(engine: AsyncEngine) -> int:
@@ -158,94 +122,135 @@ async def _finished_jobs(engine: AsyncEngine) -> int:
         return await connection.scalar(query) or 0
 
 
-async def _sources_read(engine: AsyncEngine) -> int:
-    """How many sources were read to the end. A second read of the same source does not count."""
-    query = text("SELECT count(DISTINCT payload ->> 'source') FROM jobs WHERE status = 'finished'")
+async def _is_all_work_done(engine: AsyncEngine) -> bool:
+    """Every source was read to the end, and no job is open."""
+    query = text(
+        "SELECT count(DISTINCT payload ->> 'source') FILTER (WHERE status = 'finished'),"
+        " count(*) FILTER (WHERE ended_at IS NULL) FROM jobs"
+    )
     async with engine.connect() as connection:
-        return await connection.scalar(query) or 0
+        read, still_open = (await connection.execute(query)).one()
+    return read == SOURCES and still_open == 0
 
 
 async def _run_program(
-    engine: AsyncEngine,
-    database: DatabaseSettings,
-    folder: Path,
-    embeddings: EmbeddingSettings,
-    *,
-    limit_seconds: float = RUN_LIMIT_SECONDS,
-) -> None:
-    """Run what `python -m knowledge_platform.worker` runs, until all of its work is done once.
+    engine: AsyncEngine, database: DatabaseSettings, environment: Mapping[str, str]
+) -> str:
+    """Run `python -m knowledge_platform.worker` until its work is done once. Return its log.
 
-    That is when every source is read and no document waits for an embedding.
+    It gets these settings, those of the database, and nothing else from this process.
     """
-    # The program goes by the real time, so no source should be due again during the test.
-    environment = _environment(folder) | {"WORKER_INTERVAL_SECONDS": ONE_DAY}
-    program = asyncio.create_task(
-        worker_program.run(
-            database, embeddings, load_sources(environment), load_worker_settings(environment)
-        )
+    of_database = {
+        name: value
+        for name, value in os.environ.items()
+        if name.startswith("DATABASE_") and not name.endswith(("ADMIN_PASSWORD", "OWNER_PASSWORD"))
+    }
+    program = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "knowledge_platform.worker",
+        # The program goes by the real time, so no source should be due again during the test.
+        env={
+            **of_database,
+            "DATABASE_NAME": database.name,
+            "WORKER_INTERVAL_SECONDS": ONE_DAY,
+            **environment,
+        },
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
     )
+    output = asyncio.create_task(program.communicate())
     try:
-        async with asyncio.timeout(limit_seconds):
-            while await _sources_read(engine) < SOURCES or await _waiting_documents(engine):
-                # Awaited when it ended early, so the test shows its error.
-                if program.done():
-                    await program
-                    pytest.fail("the worker stopped by itself")
+        async with asyncio.timeout(RUN_LIMIT_SECONDS):
+            while not await _is_all_work_done(engine):
+                if output.done():
+                    pytest.fail(f"the worker stopped by itself: {output.result()[0].decode()}")
                 await asyncio.sleep(0.05)
-            os.kill(os.getpid(), signal.SIGTERM)
-            await program
+            program.send_signal(signal.SIGTERM)
+            log = (await asyncio.shield(output))[0].decode()
+    except TimeoutError:
+        program.kill()
+        pytest.fail(f"the worker took too long: {(await output)[0].decode()}")
     finally:
-        program.cancel()
+        if program.returncode is None:
+            program.kill()
+            await program.wait()
+    assert program.returncode == 0, log
+    return log
 
 
 async def test_one_run_stores_everything_and_a_second_run_changes_no_rows(
-    app_engine: AsyncEngine,
-    app_settings: DatabaseSettings,
-    samples: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    app_engine: AsyncEngine, app_settings: DatabaseSettings, samples: Path
 ) -> None:
-    embedder = FakeEmbedder()
-    monkeypatch.setattr(worker_program, "EmbeddingClient", lambda _settings: nullcontext(embedder))
-    await _run_program(app_engine, app_settings, samples, load_embedding_settings({}))
+    environment = _environment(samples)
+    assert not any("EMBEDDINGS" in name or "RUNBOOKS" in name for name in environment)
+    log = await _run_program(app_engine, app_settings, environment)
 
+    assert "The worker started with 2 sources" in log
     content = await _read_rows(app_engine, CONTENT)
-    assert _counts(content) == (ALERTS, ASSETS, RUNBOOKS)
+    assert _counts(content) == (ALERTS, ASSETS)
     assert len({row[:3] for row in content["records"]}) == ALERTS + ASSETS
-    texts = {row[2]: row[7] for row in content["documents"]}
-    assert [(row[0], row[1], row[3]) for row in content["chunks"]] == [
-        (source_id, passage.number, passage.text)
-        for source_id, document in sorted(texts.items())
-        for passage in split_text(document)
-    ]
-    assert all(row[4] is not None and row[5] == "fake-model@1" for row in content["chunks"])
-    await _check_sections_and_vectors(content)
+    assert [row[0] for row in content["positions"]] == ["assets", "wazuh"]
+    assert await _read_rows(app_engine, DOCUMENTS) == {"documents": [], "chunks": []}
 
     versions = await _read_rows(app_engine, VERSIONS)
-    embedder.document_calls.clear()
     # More than one per source when the first run crossed midnight.
     finished = await _finished_jobs(app_engine)
     later = int(time.time()) // 60 + 2
-    sources = load_sources(_environment(samples))
-    await _read_everything(Worker(app_engine, sources, embedder, clock=lambda: later * 60.0))
+    sources = load_sources(environment)
+    await _read_everything(Worker(app_engine, sources, clock=lambda: later * 60.0))
 
     assert await _finished_jobs(app_engine) == finished + SOURCES
     assert await _read_rows(app_engine, VERSIONS) == versions
-    assert embedder.document_calls == []
 
 
-async def _check_sections_and_vectors(content: Rows) -> None:
-    """Work both out from the runbooks, because comparing runs misses a mistake in every run."""
-    titles = {row[2]: str(row[4]) for row in content["documents"]}
-    for source_id, _, section, chunk, embedding, *_ in content["chunks"]:
-        # Every sample passage starts with its own heading.
-        marks, _, heading = str(chunk).splitlines()[0].partition(" ")
-        title = titles[source_id]
-        assert marks in {"#", "##"}
-        assert section == (title if marks == "#" else f"{title} > {heading}")
-        # The fake looks at the words only, so the signs between the parts do not matter.
-        (expected,) = await FakeEmbedder().embed_documents([f"{section} {chunk}"])
-        numbers = [float(number) for number in str(embedding).strip("[]").split(",")]
-        assert numbers == pytest.approx(expected, abs=1e-6)
+# What the example file offered while the worker still read runbooks. The time limit was refused
+# by the worker then, and now nothing reads it.
+OLD_SETTINGS = {
+    "EMBEDDINGS_PORT": "8090",
+    "EMBEDDINGS_URL": "http://127.0.0.1:1",
+    "EMBEDDINGS_MODEL": "Qwen/Qwen3-Embedding-0.6B",
+    "EMBEDDINGS_BATCH_SIZE": "32",
+    "EMBEDDINGS_TIMEOUT_SECONDS": "300",
+    "PACK_WAZUH__RUNBOOKS_FOLDER": "samples/wazuh/runbooks",
+    "WORKER_CONCURRENCY": "2",
+    "WORKER_KEEP_FINISHED_DAYS": "7",
+    "WORKER_KEEP_FAILED_DAYS": "30",
+    "WORKER_SOURCE_INTERVALS": f"runbooks=600,assets={ONE_DAY}",
+}
+
+
+async def _leave_work_of_an_older_worker(engine: AsyncEngine) -> None:
+    """A runbook that waits for its embedding, and a job that reads the runbooks again."""
+    runbook = Document(
+        ref=SourceRef(source="runbooks", instance="repository", source_id="new-account.md"),
+        kind="runbook",
+        title="New account",
+        access_label="staff",
+        updated_at=datetime(2026, 12, 27, tzinfo=UTC),
+        text="# New account",
+    )
+    chunk = Chunk(passage=1, section="New account", text="# New account", splitting_version="1")
+    async with engine.begin() as connection:
+        await store_documents(connection, [ChunkedDocument(document=runbook, chunks=(chunk,))])
+        payload = ReadPayload(source="runbooks", instance="repository")
+        assert await add_read_job(connection, JobKind.READ, payload, moment=1)
+
+
+async def test_an_install_with_old_settings_and_documents_still_starts_and_reads(
+    app_engine: AsyncEngine, app_settings: DatabaseSettings, samples: Path
+) -> None:
+    await _leave_work_of_an_older_worker(app_engine)
+    before = await _read_rows(app_engine, DOCUMENTS)
+    assert [len(rows) for rows in before.values()] == [1, 1]
+
+    log = await _run_program(app_engine, app_settings, _environment(samples) | OLD_SETTINGS)
+
+    assert _counts(await _read_rows(app_engine, CONTENT)) == (ALERTS, ASSETS)
+    assert await _read_rows(app_engine, DOCUMENTS) == before
+    assert log.count("the worker does not read runbooks") == 1
+    (error,) = [line for line in log.splitlines() if " ERROR " in line]
+    assert "UnknownSource" in error
 
 
 @dataclass(frozen=True)
@@ -269,56 +274,30 @@ class WatchedConnector:
         return page
 
 
-class InterruptedEmbedder(FakeEmbedder):
-    """Runs `interrupt` before it gives the answer of one call."""
-
-    def __init__(self, *, call: int, interrupt: Callable[[], None]) -> None:
-        super().__init__()
-        self._call = call
-        self._interrupt = interrupt
-
-    async def _answer(self, texts: tuple[str, ...]) -> tuple[tuple[float, ...], ...]:
-        embeddings = await super()._answer(texts)
-        if len(self.document_calls) == self._call:
-            self._interrupt()
-            await asyncio.sleep(0)
-        return embeddings
-
-
 def _kill_this_task() -> None:
     task = asyncio.current_task()
     assert task is not None
     task.cancel()
 
 
-def _server_is_down() -> None:
-    raise TemporaryEmbeddingError("no answer")
-
-
 @dataclass(frozen=True)
 class Interruption:
-    """Stops the first run while it stores page `page` of `source`, at its first row in `table`.
-
-    Without a table it happens halfway through the calls to the embedder.
-    """
+    """Stops the first run while it stores page `page` of `source`, at its first row in `table`."""
 
     how: str
     source: str
     page: int = 1
-    table: str | None = None
+    table: str = "records"
 
 
 INTERRUPTIONS = [
-    Interruption("server down", "runbooks"),
-    Interruption("killed", "runbooks"),
-    Interruption("stopped", "runbooks"),
-    Interruption("killed", "runbooks", table="chunks"),
-    # The position and the page are saved together, so this must undo the runbooks too.
-    Interruption("killed", "runbooks", table="connector_positions"),
-    Interruption("killed", "wazuh", page=2, table="records"),
-    Interruption("connection lost", "runbooks", table="chunks"),
-    Interruption("connection lost", "wazuh", page=2, table="records"),
-    Interruption("stopped", "wazuh", page=1, table="records"),
+    Interruption("killed", "assets"),
+    # The position and the page are saved together, so this must undo the page too.
+    Interruption("killed", "assets", table="connector_positions"),
+    Interruption("killed", "wazuh", page=2),
+    Interruption("connection lost", "assets"),
+    Interruption("connection lost", "wazuh", page=2),
+    Interruption("stopped", "wazuh"),
 ]
 
 
@@ -343,22 +322,17 @@ async def _run_and_interrupt(
     settings: DatabaseSettings,
     folder: Path,
     interruption: Interruption,
-    *,
-    call: int,
 ) -> None:
     fetched: list[str] = []
     happened: list[Interruption] = []
     workers: list[Worker] = []
 
-    def interrupt(connection: Connection | None = None) -> None:
+    def interrupt(connection: Connection) -> None:
         happened.append(interruption)
         match interruption.how:
-            case "server down":
-                _server_is_down()
             case "killed":
                 _kill_this_task()
             case "connection lost":
-                assert connection is not None
                 _close_connection(connection, settings)
             case "stopped":
                 workers[0].stop()
@@ -370,16 +344,11 @@ async def _run_and_interrupt(
         if due and f"INSERT INTO {interruption.table} " in statement:
             interrupt(connection)
 
-    embedder = (
-        InterruptedEmbedder(call=call, interrupt=interrupt)
-        if interruption.table is None
-        else FakeEmbedder()
-    )
     sources = [
         replace(source, connector=WatchedConnector(source.connector, fetched.append))
         for source in load_sources(_environment(folder))
     ]
-    workers.append(_worker(engine, sources, embedder))
+    workers.append(_worker(engine, sources))
     event.listen(engine.sync_engine, "before_cursor_execute", before_statement)
     try:
         if interruption.how == "stopped":
@@ -398,7 +367,7 @@ async def _run_and_interrupt(
 @pytest.mark.parametrize(
     "interruption",
     INTERRUPTIONS,
-    ids=lambda item: f"{item.how}, {item.source} page {item.page}, {item.table or 'embedding'}",
+    ids=lambda item: f"{item.how}, {item.source} page {item.page}, {item.table}",
 )
 async def test_a_run_that_was_cut_off_ends_like_a_clean_run(
     owner_engine: AsyncEngine,
@@ -408,38 +377,27 @@ async def test_a_run_that_was_cut_off_ends_like_a_clean_run(
     interruption: Interruption,
 ) -> None:
     sources = load_sources(_environment(samples))
-    embedder = FakeEmbedder()
-    await _read_everything(_worker(app_engine, sources, embedder))
+    await _read_everything(_worker(app_engine, sources))
     clean = await _read_rows(app_engine, CONTENT)
-    assert _counts(clean) == (ALERTS, ASSETS, RUNBOOKS)
+    assert _counts(clean) == (ALERTS, ASSETS)
     async with owner_engine.begin() as connection:
-        await connection.execute(
-            text("TRUNCATE records, documents, chunks, connector_positions, jobs")
-        )
+        await connection.execute(text("TRUNCATE records, connector_positions, jobs"))
 
-    call = len(embedder.document_calls) // 2
-    await _run_and_interrupt(app_engine, app_settings, samples, interruption, call=call)
+    await _run_and_interrupt(app_engine, app_settings, samples, interruption)
 
     cut_off = await _read_rows(app_engine, CONTENT)
     positions = {row[0] for row in cut_off["positions"]}
-    if interruption.table is None:
-        # The text is stored before the first call to the embedder.
-        assert cut_off["documents"] == clean["documents"]
-        assert "runbooks" in positions
-        embeddings = [row[4] for row in cut_off["chunks"]]
-        assert None in embeddings
-        assert any(embeddings)
-    elif interruption.source == "runbooks":
-        assert (cut_off["documents"], cut_off["chunks"]) == ([], [])
-        assert "runbooks" not in positions
+    if interruption.source == "assets":
+        assert _counts(cut_off) == (ALERTS, 0)
+        assert positions == {"wazuh"}
     else:
         assert 0 < _counts(cut_off)[0] < ALERTS
         assert "wazuh" in positions
-    if interruption.how == "stopped" and interruption.table is not None:
+    if interruption.how == "stopped":
         assert await _open_job(app_engine, interruption.source) == ("waiting", "WorkerStopping")
 
     await _make_open_work_due(app_engine)
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder(), minutes_later=1))
+    await _read_everything(_worker(app_engine, sources, minutes_later=1))
 
     assert await _read_rows(app_engine, CONTENT) == clean
 
@@ -454,101 +412,62 @@ async def _open_job(engine: AsyncEngine, source: str) -> tuple[str, str | None]:
     return status, error
 
 
-async def test_runbooks_change_while_the_embedding_server_is_down(
+def _remove_asset(folder: Path) -> None:
+    file = folder / "assets.csv"
+    lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith("machine,web-01,")]
+    assert len(kept) == len(lines) - 1
+    file.write_text("".join(kept), encoding="utf-8")
+
+
+async def test_a_changed_asset_is_stored_again_and_the_others_stay(
     app_engine: AsyncEngine, samples: Path
 ) -> None:
     sources = load_sources(_environment(samples))
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder()))
-    before = await _read_rows(app_engine, CONTENT)
-    changed, gone = (samples / "runbooks" / name for name in ("changed-file.md", "new-account.md"))
-    changed.write_text(changed.read_text(encoding="utf-8") + "\nA mistake.\n", encoding="utf-8")
-    gone.unlink()
-    down = FakeEmbedder(error=TemporaryEmbeddingError("no answer"))
-
-    await _read_everything(_worker(app_engine, sources, down, minutes_later=1))
-
-    during = await _read_rows(app_engine, CONTENT)
-    assert _counts(during) == (ALERTS, ASSETS, RUNBOOKS - 1)
-    assert during["positions"] != before["positions"]
-    chunks = _of_document(during["chunks"], changed.name)
-    assert "A mistake." in str(chunks[-1][3])
-    assert {row[4] for row in chunks} == {None}
-    assert [row for row in during["chunks"] if row[0] != changed.name] == [
-        row for row in before["chunks"] if row[0] not in {changed.name, gone.name}
-    ]
-
-    for file in (changed, gone):
-        shutil.copy2(SAMPLES_FOLDER / "runbooks" / file.name, file)
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder(), minutes_later=2))
-
-    after = await _read_rows(app_engine, CONTENT)
-    # The position lists the file that came back last.
-    assert {**after, "positions": None} == {**before, "positions": None}
-
-
-async def test_a_changed_runbook_gets_new_chunks_and_the_others_stay(
-    app_engine: AsyncEngine, samples: Path
-) -> None:
-    sources = load_sources(_environment(samples))
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder()))
+    await _read_everything(_worker(app_engine, sources))
     before = await _read_rows(app_engine, VERSIONS)
-    file = samples / "runbooks" / "new-account.md"
-    file.write_text(
-        file.read_text(encoding="utf-8") + "\n## Afterwards\n\nWrite down who asked for it.\n",
-        encoding="utf-8",
-    )
-    embedder = FakeEmbedder()
+    file = samples / "assets.csv"
+    old = file.read_text(encoding="utf-8")
+    new = old.replace(",Web server,", ",Public web server,")
+    assert new != old
+    file.write_text(new, encoding="utf-8")
 
-    await _read_everything(_worker(app_engine, sources, embedder, minutes_later=1))
+    await _read_everything(_worker(app_engine, sources, minutes_later=1))
 
     content = await _read_rows(app_engine, CONTENT)
+    assert _counts(content) == (ALERTS, ASSETS)
+    (asset,) = [row for row in content["records"] if row[2] == WEB_SERVER]
+    assert "Public web server" in str(asset[7])
     after = await _read_rows(app_engine, VERSIONS)
-    (document,) = [row for row in content["documents"] if row[2] == file.name]
-    passages = split_text(str(document[7]))
-    assert [(row[1], row[3]) for row in _of_document(content["chunks"], file.name)] == [
-        (passage.number, passage.text) for passage in passages
-    ]
-    assert "Write down who asked for it." in passages[-1].text
-    old = {row[2] for row in _of_document(before["chunks"], file.name)}
-    new = {row[2] for row in _of_document(after["chunks"], file.name)}
-    assert old.isdisjoint(new)
-    assert sum(map(len, embedder.document_calls)) == len(passages)
-    assert after["records"] == before["records"]
-    for table in ("documents", "chunks"):
-        assert [row for row in after[table] if row[0] != file.name] == [
-            row for row in before[table] if row[0] != file.name
-        ]
+    changed = set(after["records"]) - set(before["records"])
+    assert {row[0] for row in changed} == {WEB_SERVER}
 
 
 @pytest.mark.parametrize("remove_missing", [False, True])
-async def test_a_reread_removes_a_runbook_that_is_gone_only_when_asked(
+async def test_a_reread_removes_an_asset_that_is_gone_only_when_asked(
     app_engine: AsyncEngine, app_settings: DatabaseSettings, samples: Path, remove_missing: bool
 ) -> None:
     sources = load_sources(_environment(samples))
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder()))
+    await _read_everything(_worker(app_engine, sources))
     before = await _read_rows(app_engine, VERSIONS)
-    (samples / "runbooks" / "new-account.md").unlink()
-    embedder = FakeEmbedder()
-    worker = _worker(app_engine, sources, embedder, minutes_later=1)
-    payload = ReadPayload(source="runbooks", instance="repository", remove_missing=remove_missing)
+    _remove_asset(samples)
+    worker = _worker(app_engine, sources, minutes_later=1)
+    payload = ReadPayload(source="assets", instance="repository", remove_missing=remove_missing)
 
     assert await ask_for_reread(app_settings, payload)
-    # Without the scheduled read, which would notice the missing file by itself.
+    # Without the scheduled read, which would notice the missing row by itself.
     assert await worker.run_next_job()
     assert await _finished_jobs(app_engine) == SOURCES + 1
 
     after = await _read_rows(app_engine, VERSIONS)
-    for table in ("records", "documents", "chunks"):
-        expected = [
-            row for row in before[table] if not (remove_missing and row[0] == "new-account.md")
-        ]
-        assert after[table] == expected
-    assert embedder.document_calls == []
+    assert after["records"] == [
+        row for row in before["records"] if not (remove_missing and row[0] == WEB_SERVER)
+    ]
 
 
 @pytest.mark.parametrize(
     ("source", "instance"),
-    [("wazuh", "lab"), ("runbooks", "repository"), ("assets", "repository")],
+    [("wazuh", "lab"), ("assets", "repository")],
 )
 async def test_a_reread_of_unchanged_files_writes_nothing_again(
     app_engine: AsyncEngine,
@@ -558,44 +477,41 @@ async def test_a_reread_of_unchanged_files_writes_nothing_again(
     instance: str,
 ) -> None:
     sources = load_sources(_environment(samples))
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder()))
+    await _read_everything(_worker(app_engine, sources))
     before = await _read_rows(app_engine, VERSIONS)
-    embedder = FakeEmbedder()
 
     assert await ask_for_reread(app_settings, ReadPayload(source=source, instance=instance))
-    assert await _worker(app_engine, sources, embedder).run_next_job()
+    assert await _worker(app_engine, sources).run_next_job()
 
     assert await _finished_jobs(app_engine) == SOURCES + 1
     after = await _read_rows(app_engine, VERSIONS)
     # The position goes through the pages again, so its row does change.
     assert {**after, "positions": None} == {**before, "positions": None}
-    assert embedder.document_calls == []
 
 
-async def test_a_scheduled_read_removes_a_runbook_that_is_gone(
+async def test_a_scheduled_read_removes_an_asset_that_is_gone(
     app_engine: AsyncEngine, samples: Path
 ) -> None:
     sources = load_sources(_environment(samples))
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder()))
-    (samples / "runbooks" / "new-account.md").unlink()
+    await _read_everything(_worker(app_engine, sources))
+    _remove_asset(samples)
 
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder(), minutes_later=1))
+    await _read_everything(_worker(app_engine, sources, minutes_later=1))
 
     content = await _read_rows(app_engine, CONTENT)
-    assert _counts(content) == (ALERTS, ASSETS, RUNBOOKS - 1)
-    assert _of_document(content["chunks"], "new-account.md") == []
+    assert _counts(content) == (ALERTS, ASSETS - 1)
+    assert WEB_SERVER not in {row[2] for row in content["records"]}
 
 
 async def test_a_run_after_its_old_jobs_were_removed_changes_no_rows(
     owner_engine: AsyncEngine, app_engine: AsyncEngine, samples: Path
 ) -> None:
     sources = load_sources(_environment(samples))
-    await _read_everything(_worker(app_engine, sources, FakeEmbedder()))
+    await _read_everything(_worker(app_engine, sources))
     before = await _read_rows(app_engine, VERSIONS)
     async with owner_engine.begin() as connection:
         await connection.execute(text("UPDATE jobs SET ended_at = ended_at - interval '8 days'"))
-    embedder = FakeEmbedder()
-    worker = _worker(app_engine, sources, embedder)
+    worker = _worker(app_engine, sources)
     while await worker.remove_old_jobs():
         pass
     assert await _finished_jobs(app_engine) == 0
@@ -605,26 +521,3 @@ async def test_a_run_after_its_old_jobs_were_removed_changes_no_rows(
 
     assert await _finished_jobs(app_engine) == SOURCES
     assert await _read_rows(app_engine, VERSIONS) == before
-    assert embedder.document_calls == []
-
-
-@pytest.mark.skipif(
-    os.environ.get("TEST_REAL_EMBEDDINGS") != "1",
-    reason="needs the embedding server, set TEST_REAL_EMBEDDINGS=1 to run it",
-)
-async def test_the_real_model_embeds_every_runbook_chunk(
-    app_engine: AsyncEngine, app_settings: DatabaseSettings, samples: Path
-) -> None:
-    embeddings = load_embedding_settings(os.environ)
-    await _run_program(
-        app_engine, app_settings, samples, embeddings, limit_seconds=REAL_MODEL_LIMIT_SECONDS
-    )
-
-    content = await _read_rows(app_engine, CONTENT)
-    assert _counts(content) == (ALERTS, ASSETS, RUNBOOKS)
-    assert {row[0] for row in content["chunks"]} == {row[2] for row in content["documents"]}
-    for row in content["chunks"]:
-        numbers = [float(number) for number in str(row[4]).strip("[]").split(",")]
-        assert len(numbers) == embeddings.model.dimensions
-        assert math.hypot(*numbers) == pytest.approx(1, abs=1e-4)
-        assert row[5] == embeddings.model.version

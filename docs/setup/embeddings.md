@@ -1,6 +1,8 @@
 # Run the embedding server
 
-This guide starts [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) (TEI) on one PC with Docker and an NVIDIA GPU. It loads one model, `Qwen/Qwen3-Embedding-0.6B`, and turns text into embeddings for the API and the worker.
+**Nothing in the platform uses this server any more.** The worker makes no embeddings, and a later version removes the server and this guide ([0009](../decisions/0009-ask-wazuh-directly.md)). Until then only the [test against the real model](#test-against-the-real-model) needs it.
+
+This guide starts [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) (TEI) on one PC with Docker and an NVIDIA GPU. It loads one model, `Qwen/Qwen3-Embedding-0.6B`, and turns text into embeddings.
 
 ## Before you start
 
@@ -47,26 +49,21 @@ A text that is too long gives an error. It is never cut off silently.
 
 The server listens on `127.0.0.1` only, on port 8090. To use another port, add `EMBEDDINGS_PORT` to `.env` and start again.
 
-The model and its version are fixed in `compose.yaml`. Embeddings of different models cannot be compared, so after changing the model or its version every stored embedding must be made again. See [Change the model](#change-the-model).
+The model and its version are fixed in `compose.yaml`. See [Change the model](#change-the-model).
 
-The API and the worker read these variables. All of them are optional.
+Only the [test against the real model](#test-against-the-real-model) reads these variables. All of them are optional.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EMBEDDINGS_URL` | `http://127.0.0.1:8090` | Address of the server. Change it together with `EMBEDDINGS_PORT`. A container of this Compose project uses `http://embeddings`. A server on another machine must use `https`: with `http`, anyone on the network between can read the documents and questions. The platform does not check this. |
+| `EMBEDDINGS_URL` | `http://127.0.0.1:8090` | Address of the server. Change it together with `EMBEDDINGS_PORT`. A container of this Compose project uses `http://embeddings`. A server on another machine must use `https`: with `http`, anyone on the network between can read the texts. The code does not check this. |
 | `EMBEDDINGS_MODEL` | `Qwen/Qwen3-Embedding-0.6B` | Name of the model. It must be one that the code knows, because the prefix for questions and the size of an embedding belong to it. |
 | `EMBEDDINGS_BATCH_SIZE` | `32` | Documents in one request, from 1 to 32 |
 | `EMBEDDINGS_TIMEOUT_SECONDS` | `30` | Time limit for one request, from 1 to 120 |
 
 ## Change the model
 
-1. Stop the worker.
-2. Change the model or its version in `compose.yaml` and in `src/knowledge_platform/embedding/settings.py`. A test compares the two. A model that does not give 1024 numbers also needs a migration.
-3. Start the server again with the command under [Start](#start), and check with `/info` that it runs the new version. The worker can see the name of the model, but not its version.
-4. Start the worker.
-5. [Read each source of documents from the start](worker.md#read-a-source-from-the-start).
-
-Until a document is read again, it keeps the embeddings of the old model. When it is read again, they are removed at once, and the worker then adds the new ones.
+1. Change the model or its version in `compose.yaml` and in `src/knowledge_platform/embedding/settings.py`. A test compares the two. A model that does not give 1024 numbers also needs a migration.
+2. Start the server again with the command under [Start](#start), and check with `/info` that it runs the new version.
 
 ## Test against the real model
 
