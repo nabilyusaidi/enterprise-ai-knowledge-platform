@@ -15,6 +15,7 @@ from knowledge_platform.core import (
     CheckResult,
     CheckStatus,
     Citation,
+    Conclusion,
     DataAge,
     DocumentQuery,
     Evidence,
@@ -63,7 +64,7 @@ async def investigate(
     """Run every check, and suggest a verdict by the rules of the checklist.
 
     The checklist gives the order of the checks. When that fails, they run as listed, with a
-    warning in the result.
+    warning in the result. The conclusion comes last, so it cannot change a check or the verdict.
 
     `data_age` is measured unless it is given, which saved records need. A failed search or check
     is part of the result, and so is a search that `time_limit` left no time for. Raises
@@ -111,6 +112,7 @@ async def investigate(
         proofs=suggestion.proofs,
         missing=suggestion.missing,
         warnings=(*_warnings(age, has_place=place is not None, limits=limits), *order_warnings),
+        conclusion=_conclusion(checklist, record),
     )
 
 
@@ -120,6 +122,16 @@ def _in_order(checklist: Checklist, record: Record) -> tuple[tuple[Check, ...], 
     except CheckError as error:
         logger.warning("Order of the checks failed error=%s", error)
         return checklist.checks, (f"The checks ran in their listed order: {error}",)
+
+
+def _conclusion(checklist: Checklist, record: Record) -> Conclusion | None:
+    try:
+        conclusion = checklist.conclusion_for(record)
+    except CheckError as error:
+        conclusion = Conclusion(problem=f"What to do next is not known: {error}")
+    if conclusion is not None and conclusion.problem is not None:
+        logger.warning("Conclusion failed problem=%r", conclusion.problem)
+    return conclusion
 
 
 class _Runner:

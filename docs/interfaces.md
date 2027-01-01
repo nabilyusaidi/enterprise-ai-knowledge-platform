@@ -413,19 +413,28 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 ### Running a checklist
 
 ```python
-checklist = alert_checklist(read_surroundings(assets_file, surroundings_file))
+surroundings = read_surroundings(assets_file, surroundings_file)
+checklist = alert_checklist(surroundings, runbooks_folder=runbooks_folder)
 result = await investigate(record, checklist, retriever, access_labels, checked_at=now)
 ```
 
-- **`investigate` is part of `knowledge_platform.agent`**, and works with every `Retriever`. The two functions in the first line belong to the Wazuh pack.
-- **The result is an `Investigation`:** `record`, `data_age`, `results`, the suggested `verdict`, `proofs`, `missing` (why no other verdict could be suggested) and `warnings`.
+- **`investigate` is part of `knowledge_platform.agent`**, and works with every `Retriever`. The functions in the first two lines belong to the Wazuh pack.
+- **The result is an `Investigation`:** `record`, `data_age`, `results`, the suggested `verdict`, `proofs`, `missing` (why no other verdict could be suggested), `warnings` and `conclusion`.
 - **`data_age` can be given**, for saved records that are old. Without it, the age is measured first.
 - **Failures are part of the result.** It raises an error only when the person may not see the record (`AccessLabelError`), or when the checklist or the given age does not fit (`ValueError`).
 - **All searches of one investigation share 60 seconds** (`TIME_LIMIT`, or the argument `time_limit`). A search that has no time left is a failed one. Without this limit, a Wazuh that does not answer would be waited for at every search.
+- **The `conclusion` says what a person can do next.** It comes from the optional function `conclude` of the checklist, which takes the record and returns a `Conclusion`. It is made after the verdict, and no check, rule or claim uses it. Without `conclude` it is `None`.
+- **A `conclude` that crashes or returns something else gives a `problem`.** The checks and the verdict stay as they are.
+
+| `Conclusion` part | Meaning |
+| --- | --- |
+| `text` | What was found, in words, also when there is no guide |
+| `guides` | For each guide its `name`, its `steps` and its `file_name`. They are advice: nothing is carried out |
+| `problem` | Why it is not known what to do next. It is set in place of `text`, and there are no guides then |
 
 ### Runbooks by rule number
 
-The Wazuh pack finds the runbooks for an alert by its rule number. No investigation shows them yet.
+The Wazuh pack finds the runbooks for an alert by its rule number. With `runbooks_folder`, `alert_checklist` shows them as the conclusion of the investigation. Without it, the result has no conclusion.
 
 ```python
 runbooks = read_runbooks_by_rule(runbooks_folder)
@@ -435,8 +444,11 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 - **Each file has one marked list**, a line such as `**Rules:** 550, 553, 554`. Only that line counts, because the text also names rules of other runbooks.
 - **Two runbooks can list the same rule.** Both are returned, in the order of their file names.
-- **A file that cannot be used is a `ConnectorError`** that names the file, and no lookup is possible until it is corrected. This covers a file that cannot be read, a missing title, a missing or second list, a list over two lines, a rule that is listed twice, and a rule in a wrong form. Without that file, "none" could be wrong.
+- **A file that cannot be used is a `ConnectorError`** that names the file, and no lookup is possible until it is corrected. This covers a file that cannot be read, a missing title, a file without steps, a character that cannot be stored, a missing or second list, a list over two lines, a rule that is listed twice, and a rule in a wrong form. Without that file, "none" could be wrong.
 - **A rule number is a whole number from 1 to 999999**, without zeros in front. Asking for anything else is a `ValueError`.
+- **The steps are the whole text of the file** without its title and its list, as Markdown.
+- **In a conclusion, these errors are the `problem`.** When one file cannot be used, every conclusion names that file and shows no runbook. When no runbook lists the rule, the `text` says so and names no similar one.
+- **The files are read once, when the checklist is built.** A changed or corrected file counts from the next checklist on.
 
 ## Reports
 
