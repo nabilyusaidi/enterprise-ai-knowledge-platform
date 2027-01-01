@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,6 +8,8 @@ import pytest
 DEPLOY_FOLDER = Path(__file__).parents[1] / "deploy" / "platform"
 SETUP_TIMEOUT_SECONDS = 10
 PRIVATE_FILE = 0o600
+# The setup script finds these commands and the stand-in for Docker, and no others.
+ALLOWED_COMMANDS = ("bash", "cat", "dirname", "grep", "mktemp", "mv", "openssl", "rm")
 # These stand in for Docker. The script only asks it which volumes exist.
 NO_VOLUMES = "exit 0"
 OLD_VOLUME = "echo knowledge-platform_database-data"
@@ -19,8 +22,10 @@ def run_setup(
     script = shutil.copy(DEPLOY_FOLDER / "setup.sh", folder)
     commands = folder / "bin"
     commands.mkdir()
-    for name in ("bash", "cat", "dirname", "grep", "mktemp", "mv", "openssl", "rm"):
-        command = shutil.which(name)
+    for name in ALLOWED_COMMANDS:
+        # The system's folders come first: a wrapper script earlier on PATH
+        # cannot find the program it calls from inside the commands folder.
+        command = shutil.which(name, path=os.defpath) or shutil.which(name)
         assert command is not None
         (commands / name).symlink_to(command)
     fake_docker = commands / "docker"
@@ -32,6 +37,8 @@ def run_setup(
         text=True,
         timeout=SETUP_TIMEOUT_SECONDS,
         check=False,
+        # With a broken dirname the script writes .env to the current folder.
+        cwd=folder,
         env={"PATH": str(commands), **environment},
     )
 
@@ -52,6 +59,32 @@ def test_writes_three_different_passwords_to_a_private_file(tmp_path: Path) -> N
     assert not any(password in result.stdout + result.stderr for password in passwords)
     assert (tmp_path / ".env").stat().st_mode & 0o777 == PRIVATE_FILE
     assert settings.keys() == read_settings(DEPLOY_FOLDER / ".env.example").keys()
+
+
+@pytest.mark.parametrize("name", ALLOWED_COMMANDS)
+def test_works_where_a_command_is_a_wrapper_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    wrappers = tmp_path / "wrappers"
+    wrappers.mkdir()
+    wrapper = wrappers / name
+    wrapper.write_text('#!/bin/sh\nexec program-behind-the-wrapper "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o700)
+    monkeypatch.setenv("PATH", str(wrappers), prepend=os.pathsep)
+
+    result = run_setup(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    # A broken dirname or grep does not change the exit code, only this output.
+    assert result.stderr == ""
+
+
+def test_the_script_finds_only_the_allowed_commands(tmp_path: Path) -> None:
+    result = run_setup(tmp_path, docker='echo "$PATH" >&2')
+
+    commands = tmp_path / "bin"
+    assert result.stderr.strip() == str(commands)
+    assert {command.name for command in commands.iterdir()} == {*ALLOWED_COMMANDS, "docker"}
 
 
 def test_uses_another_port_when_asked(tmp_path: Path) -> None:
