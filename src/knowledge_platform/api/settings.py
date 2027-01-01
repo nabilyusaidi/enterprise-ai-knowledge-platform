@@ -1,9 +1,10 @@
 """API settings, read from environment variables."""
 
+import re
 from collections.abc import Mapping
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import ValidationError
+from pydantic import BeforeValidator, Field, ValidationError
 
 from knowledge_platform.core import ReadOnlyModel
 
@@ -12,9 +13,23 @@ class ApiSettingsError(ValueError):
     """A setting is wrong. The message names the setting and never its value."""
 
 
+def _require_digits(value: object) -> object:
+    # int() also accepts forms such as "1_000" and " 5 ".
+    if isinstance(value, str) and not re.fullmatch(r"\d+", value, re.ASCII):
+        raise ValueError("must be a whole number")
+    return value
+
+
+type _WholeNumber = Annotated[int, BeforeValidator(_require_digits)]
+
+
 class ApiSettings(ReadOnlyModel):
     # The docs pages list every route to anyone who can reach the API.
     docs: Literal["off", "on"] = "off"
+    # The project owner decided both times, so a setting can only make them shorter.
+    session_idle_minutes: _WholeNumber = Field(default=30, ge=1, le=30)
+    session_total_hours: _WholeNumber = Field(default=8, ge=1, le=8)
+    session_limit: _WholeNumber = Field(default=100, ge=1, le=1000)
 
 
 def load_api_settings(environment: Mapping[str, str]) -> ApiSettings:
