@@ -150,7 +150,7 @@ The same embedding model is used for chunks at ingestion and for search text at 
 
 The pack supplies a checklist. Each check is a search whose keys come from the alert's own fields, so the platform does not have to guess what to look for. The function `investigate` of the `agent` package runs it. No route of the API and no job calls it yet. The [table of fields](#wazuh-alert-fields) explains the names.
 
-The Wazuh checklist:
+The Wazuh checklist, in its usual order:
 
 | # | Check | Question | How it is answered | Built |
 | --- | --- | --- | --- | --- |
@@ -177,7 +177,22 @@ Nine more checks run after check 6. Some alerts do not name who acted, the first
 | `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
 | `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
 
-- **The checks run in this order, one after the other.** A later check can use what the earlier ones found.
+- **For an alert about signing in, `did_it_work` runs first**, because whether the attacker got in is the most urgent question. The order is then `did_it_work`, `source_ip`, `rule`, `usual`, `target`, `what_next`, and the rest as above. An alert is about signing in when its `activity` is `login_failed`, `repeated_login_failures` or `login_succeeded`. Every other alert keeps the usual order.
+- **The pack chooses the order for each alert, and the engine follows it.** The order changes no search: `did_it_work` uses nothing from the other checks, and the checks that use its result come later in both orders.
+- **The checks run one after the other.** A later check can use what the earlier ones found.
+- **`did_it_work` also gives its result as a text:**
+
+| Result | What the text says |
+| --- | --- |
+| Found | The source address, the time range, and up to three sign-ins with their account, machine and time, earliest first. "At least" when the list is incomplete. When the data is known only for a part of the range, it says after when there can be more |
+| Found, but the list was cut off | The same, and that only the newest sign-ins were read. The search returns the newest 100, so earlier ones, perhaps the first, are not named |
+| Nothing found | That no sign-in was found for the address since the alert, and that an earlier one is not part of the answer. When this is known only for a part of the range, the text starts with that limit |
+| Nothing found, but the newest alert is less than 2 seconds later than the investigated one, or its time is not known | That it is not known whether a sign-in worked |
+| Failed, or incomplete with nothing found | That it is not known whether a sign-in worked, and why |
+| Did not apply | That the alert has no source address |
+
+- **When the alert itself is a sign-in that worked, the text says so too**, and the rest is about other sign-ins.
+- **All checks share one time limit.** When a source is too slow, the checks that come first still get an answer, so another check can fail than in the usual order.
 - **Before and after are both searched, and both include the moment of the alert**, because a file alert can arrive before the command that caused it.
 - **Each kind of activity has a search of its own**, so that many alerts of one kind do not push out another kind.
 
@@ -204,9 +219,9 @@ Rules in code suggest the verdict, without a language model. A person decides. T
 | `many_unknown_names_inside` | 8 or more failures on unknown names from inside our network |
 | `after_guessed_sign_in` | A new account, changed file, service or software within 60 minutes after a sign-in as in the first rule. A command counts only when the same account ran it |
 | `command_without_right` | An administrator command by an account without that right |
-| `hides_activity` | A command that empties logs, stops the monitoring or its audit rules, or removes or moves files of the Wazuh agent |
+| `hides_activity` | A command that empties logs, edits them in place or replaces them with an empty file, stops or removes the monitoring or its audit rules, or removes or moves files of the Wazuh agent. It also counts for a trusted administrator |
 | `new_administrator` | A new account with user id or group id 0 or in an administrator group, or a change that gives an account user id 0 |
-| `easier_access` | A change that makes access easier, and no administrator from a usual source was at work on the machine |
+| `easier_access` | A change that makes access easier, and no administrator from a usual source was at work on the machine. Examples are a new member of an administrator group or of `lxd` or `disk`, a new line in `authorized_keys` or `authorized_keys2` in `/root/.ssh`, which the SSH server [reads by default](https://man.openbsd.org/sshd_config#AuthorizedKeysFile), and `PasswordAuthentication no` turned into a comment. `lxd` and `disk` count only for this rule, not for `new_administrator` |
 
 Planned work does not count as failures or sign-ins. Two log lines for one attempt count once.
 
@@ -251,7 +266,12 @@ Planned work does not count as failures or sign-ins. Two log lines for one attem
 - Alerts below level 8 of a rule that the pack does not know do not block "noise", except a stopped agent (504 and 506). An example is a refused `sudo` (5405).
 - An agent that stopped on our machine that the activity came from does not block "noise". Only the machine of the alert is searched.
 - When a machine is cut off without a clean stop, rule 504 comes only after the waiting time set in Wazuh, for example 15 minutes. A cut shortly before the end of the 60 minutes can therefore be missed.
+- `stopped_agent` looks only from 60 minutes before the alert to 60 minutes after it. An agent that stopped (506) or lost its connection (504) earlier does not block "noise" through it, also when its machine has sent nothing since the alert. In that case the [age of the data](#age-of-the-data) stops "noise", however old the alert is. One newer alert from the machine, even days later, can end that protection: an old alert that is investigated then can be called "noise", although the machine was silent in the 60 minutes after it.
 - A restart of the agent or the machine raises 506 too, so a harmless restart nearby also sends an alert to a person, also during planned work.
+- Wazuh does not watch `/root/.ssh` by default. The [default folders on Linux](https://documentation.wazuh.com/current/user-manual/reference/ossec-conf/syscheck.html#reference-ossec-syscheck-directories) are `/etc`, `/usr/bin`, `/usr/sbin`, `/bin` and `/sbin`, and the settings file that comes with Wazuh adds `/boot`. A new key of root raises an alert only when `/root/.ssh` is added to the agent's settings, and the new line is only in the alert with `report_changes="yes"`.
+- A new file shows no changed lines, so the first key in a new key file of root goes to a person.
+- `install` of `/dev/null` to a log that does not exist yet is a normal way to create one. It gives "real" too, because the command looks the same.
+- `PasswordAuthentication no` that is deleted goes to a person. So does one that is turned into a comment while the same line is added elsewhere, because a move to another line looks the same. The new line can be in a `Match` block, and then it counts only for some users.
 - Sign-ins to many machines in a short time are not noticed when the account uses all of them.
 - The rules are strict. A harmless command such as restarting the Wazuh agent is called "real", and ordinary administrator work often goes to a person.
 

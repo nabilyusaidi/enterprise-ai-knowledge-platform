@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -17,7 +18,11 @@ from knowledge_platform.core import (
     SourceRef,
 )
 
+type Clock = Callable[[], datetime]
+
 NOW = datetime(2026, 12, 24, 3, 0, tzinfo=UTC)
+LIMIT = timedelta(minutes=5)
+MICROSECOND = timedelta(microseconds=1)
 EVIDENCE = PassageEvidence(
     ref=SourceRef(source="runbooks", instance="repo", source_id="ssh.md"),
     kind="runbook",
@@ -54,15 +59,17 @@ SET_CATEGORY = ActionSpec(
 )
 
 
-def ticket_case() -> ActionCase:
-    return CREATE_TICKET.propose(
-        case_id="case-1",
-        instance="lab",
-        arguments={"subject": "SSH attack"},
-        reason="Login succeeded after failures",
-        evidence=(EVIDENCE,),
-        at=NOW,
-    )
+PROPOSAL = {
+    "case_id": "case-1",
+    "instance": "lab",
+    "arguments": {"subject": "SSH attack"},
+    "reason": "Login succeeded after failures",
+    "evidence": (EVIDENCE,),
+}
+
+
+def ticket_case(*, at: datetime = NOW, clock: Clock = lambda: NOW) -> ActionCase:
+    return CREATE_TICKET.propose(**PROPOSAL, at=at, clock=clock)
 
 
 def category_case() -> ActionCase:
@@ -154,7 +161,7 @@ def test_review_after_correction_runs_again_as_a_new_command() -> None:
     assert corrected.status is ActionStatus.READY
     assert corrected.command().arguments == {"category": "hardware"}
     assert corrected.command().key != category_case().command().key
-    assert corrected.done(RECEIPT, at=NOW).status is ActionStatus.FINISHED
+    assert corrected.done(RECEIPT, at=NOW + timedelta(seconds=1)).status is ActionStatus.FINISHED
 
 
 def test_an_action_that_already_ran_is_corrected_not_rejected() -> None:
@@ -293,6 +300,206 @@ def test_an_action_that_keeps_failing_can_be_stopped() -> None:
 def test_time_cannot_go_backwards() -> None:
     with pytest.raises(ActionStateError, match="earlier"):
         ticket_case().approve(person="user-7", at=NOW - timedelta(seconds=1))
+
+
+DECISIONS: list[Callable[[ActionCase, datetime], ActionCase]] = [
+    lambda case, at: case.approve(person="user-7", at=at),
+    lambda case, at: case.reject(person="user-7", at=at),
+    lambda case, at: case.correct(
+        CREATE_TICKET, person="user-7", at=at, arguments={"subject": "New"}
+    ),
+]
+RESULTS: list[Callable[[ActionCase, datetime], ActionCase]] = [
+    lambda case, at: case.done(RECEIPT, at=at),
+    lambda case, at: case.failed(at=at, comment="Timed out"),
+]
+
+
+@pytest.mark.parametrize("decide", DECISIONS)
+def test_a_decision_is_never_earlier_than_the_last_step(
+    decide: Callable[[ActionCase, datetime], ActionCase],
+) -> None:
+    with pytest.raises(ActionStateError, match="earlier"):
+        decide(ticket_case(), NOW - MICROSECOND)
+
+
+@pytest.mark.parametrize("report", RESULTS)
+@pytest.mark.parametrize("early", [MICROSECOND, timedelta(seconds=1), LIMIT])
+def test_an_early_result_keeps_the_order_and_the_reported_time(
+    report: Callable[[ActionCase, datetime], ActionCase], early: timedelta
+) -> None:
+    case = report(ticket_case().approve(person="user-7", at=NOW), NOW - early)
+
+    assert (case.log[-1].at, case.log[-1].reported_at) == (NOW, NOW - early)
+    assert ActionCase.model_validate_json(case.model_dump_json()) == case
+
+
+@pytest.mark.parametrize("report", RESULTS)
+def test_a_result_that_is_too_early_is_refused(
+    report: Callable[[ActionCase, datetime], ActionCase],
+) -> None:
+    approved = ticket_case().approve(person="user-7", at=NOW)
+
+    with pytest.raises(ActionStateError, match="more than 5 minutes earlier"):
+        report(approved, NOW - LIMIT - MICROSECOND)
+
+
+@pytest.mark.parametrize("report", RESULTS)
+def test_a_result_in_order_has_no_second_time(
+    report: Callable[[ActionCase, datetime], ActionCase],
+) -> None:
+    case = report(ticket_case().approve(person="user-7", at=NOW), NOW)
+
+    assert case.log[-1].reported_at is None
+
+
+def test_early_results_do_not_add_up_past_the_limit() -> None:
+    failed = (
+        ticket_case().approve(person="user-7", at=NOW).failed(at=NOW - LIMIT, comment="Timed out")
+    )
+
+    with pytest.raises(ActionStateError, match="more than 5 minutes earlier"):
+        failed.done(RECEIPT, at=NOW - LIMIT - MICROSECOND)
+
+
+def _corrected(ran: ActionCase) -> ActionCase:
+    return ran.correct(
+        SET_CATEGORY,
+        person="user-7",
+        at=NOW + timedelta(minutes=2),
+        arguments={"category": "hardware"},
+    )
+
+
+@pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
+def test_a_result_delivered_again_does_not_close_a_corrected_case(early: timedelta) -> None:
+    corrected = _corrected(category_case().done(RECEIPT, at=NOW - early))
+
+    with pytest.raises(ActionStateError, match="already in the log"):
+        corrected.done(RECEIPT, at=NOW - early, comment="Sent again")
+
+    assert corrected.status is ActionStatus.READY
+
+
+@pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
+def test_a_failure_delivered_again_is_not_logged_for_a_corrected_case(early: timedelta) -> None:
+    failed = category_case().failed(at=NOW - early, comment="Timed out")
+    corrected = _corrected(failed.done(RECEIPT, at=NOW))
+
+    with pytest.raises(ActionStateError, match="already in the log"):
+        corrected.failed(at=NOW - early, comment="Timed out")
+
+
+def test_a_failure_with_the_time_and_comment_of_the_approval_is_logged() -> None:
+    approved = ticket_case().approve(person="user-7", at=NOW, comment="Second try")
+
+    assert approved.failed(at=NOW, comment="Second try").log[-1].event is ActionEvent.FAILED
+
+
+def test_another_result_at_the_same_time_is_logged() -> None:
+    failed = category_case().failed(at=NOW, comment="Timed out").failed(at=NOW, comment="Refused")
+    corrected = _corrected(failed.done(RECEIPT, at=NOW))
+    other = RECEIPT.model_copy(update={"previous": {"category": "network"}})
+
+    assert corrected.done(other, at=NOW).status is ActionStatus.FINISHED
+
+
+STEPS: list[Callable[[datetime, Clock], ActionCase]] = [
+    lambda at, clock: ticket_case(at=at, clock=clock),
+    lambda at, clock: ticket_case().approve(person="user-7", at=at, clock=clock),
+    lambda at, clock: ticket_case().reject(person="user-7", at=at, clock=clock),
+    lambda at, clock: ticket_case().correct(
+        CREATE_TICKET, person="user-7", at=at, arguments={"subject": "New"}, clock=clock
+    ),
+    lambda at, clock: category_case().done(RECEIPT, at=at, clock=clock),
+    lambda at, clock: category_case().failed(at=at, comment="Timed out", clock=clock),
+]
+
+
+@pytest.mark.parametrize("take_step", STEPS)
+def test_a_step_may_be_a_little_ahead_of_the_clock(
+    take_step: Callable[[datetime, Clock], ActionCase],
+) -> None:
+    assert take_step(NOW + LIMIT, lambda: NOW).log[-1].at == NOW + LIMIT
+
+
+@pytest.mark.parametrize("take_step", STEPS)
+def test_a_step_too_far_ahead_of_the_clock_is_refused(
+    take_step: Callable[[datetime, Clock], ActionCase],
+) -> None:
+    with pytest.raises(ActionStateError, match="ahead of the clock"):
+        take_step(NOW + LIMIT + MICROSECOND, lambda: NOW)
+
+
+@pytest.mark.parametrize(
+    ("case", "take_step"),
+    [
+        (ticket_case(), lambda _, at: CREATE_TICKET.propose(**PROPOSAL, at=at)),
+        *((ticket_case(), decide) for decide in DECISIONS),
+        *((category_case(), report) for report in RESULTS),
+    ],
+)
+def test_the_clock_of_the_machine_is_used_when_none_is_given(
+    case: ActionCase, take_step: Callable[[ActionCase, datetime], ActionCase]
+) -> None:
+    now = datetime.now(UTC)
+
+    assert take_step(case, now).log[-1].at == now
+    with pytest.raises(ActionStateError, match="ahead of the clock"):
+        take_step(case, now + timedelta(days=36500))
+
+
+def test_a_stored_case_loads_after_the_clock_was_set_back() -> None:
+    future = datetime.now(UTC) + timedelta(days=365)
+    case = ticket_case(at=future, clock=lambda: future)
+
+    assert ActionCase.model_validate_json(case.model_dump_json()) == case
+
+
+def _stored_with_last_step(**changes: object) -> str:
+    stored = (
+        ticket_case()
+        .approve(person="user-7", at=NOW)
+        .failed(at=NOW, comment="Timed out")
+        .model_dump(mode="json")
+    )
+    *before, last = stored["log"]
+    return json.dumps({**stored, "log": [*before, {**last, **changes}]})
+
+
+def test_a_case_stored_without_a_reported_time_still_loads() -> None:
+    stored = json.loads(_stored_with_last_step())
+    for entry in stored["log"]:
+        del entry["reported_at"]
+
+    assert ActionCase.model_validate_json(json.dumps(stored)).log[-1].reported_at is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"reported_at": NOW.isoformat()}, "before the time of the step"),
+        ({"reported_at": (NOW - LIMIT - MICROSECOND).isoformat()}, "more than 5 minutes"),
+        (
+            {
+                "at": (NOW + MICROSECOND).isoformat(),
+                "reported_at": (NOW - MICROSECOND).isoformat(),
+            },
+            "time of the step before",
+        ),
+        (
+            {
+                "event": "rejected",
+                "person": "user-7",
+                "reported_at": (NOW - MICROSECOND).isoformat(),
+            },
+            "belongs to a result",
+        ),
+    ],
+)
+def test_an_impossible_reported_time_is_rejected(changes: dict[str, str], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ActionCase.model_validate_json(_stored_with_last_step(**changes))
 
 
 def test_correction_must_change_something() -> None:
