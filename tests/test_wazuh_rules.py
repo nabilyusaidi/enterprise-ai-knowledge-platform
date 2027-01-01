@@ -4,6 +4,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fake_retriever import FakeRetriever
 from wazuh_investigation import (
     BUILD,
     CHECKLIST,
@@ -27,7 +28,14 @@ from wazuh_investigation import (
     suggest,
 )
 
-from knowledge_platform.core import CaseFile, Record
+from knowledge_platform.core import (
+    CaseFile,
+    Record,
+    RecordEvidence,
+    RecordQuery,
+    RetrievalError,
+    SearchResults,
+)
 from knowledge_platform.packs.wazuh import alert_text
 from knowledge_platform.packs.wazuh.harmless import PATTERNS, planned_work
 from knowledge_platform.packs.wazuh.scene import Scene as CaseScene
@@ -448,6 +456,7 @@ NEEDED_CHECKS = {
     "unusual_use_of_account": {"accounts"},
     "harmful_on_source": {"on_source", "on_source_attempts"},
     "unknown_serious_alert": {"serious_alerts"},
+    "stopped_agent": {"agent_stopped"},
     "unexplained_activity": {"just_before", "what_next", "accounts"},
 }
 
@@ -493,6 +502,10 @@ PASSWD, NEW_LINE = "/etc/passwd", "20a21\n> mosquitto:x:116:121::/var/lib/x:/usr
 
 def serious(level: int = 12, machine: str = FILES, rule: str = "99999", **data: str) -> Record:
     return alert(rule, after(NOON, 600), machine, level=level, data=data)
+
+
+def stopped(seconds: float = 300, machine: str = FILES, rule: str = "506") -> Record:
+    return alert(rule, after(NOON, seconds), machine, level=3)
 
 
 def with_install(*others: Record) -> Scene:
@@ -558,6 +571,14 @@ BLOCKED = {
         ordinary(serious(12, MAIL, srcip=WS_TOMAS)),
         ordinary(serious(12, "ws-tomas")),
         outside_scan(serious(12, MAIL)),
+    ],
+    "stopped_agent": [
+        ordinary(stopped()),
+        ordinary(stopped(rule="504")),
+        outside_scan(stopped(machine=MAIL)),
+        outside_scan(stopped(machine=MAIL, rule="504")),
+        ordinary(stopped(-3600)),
+        ordinary(stopped(3599)),
     ],
     "harmful_on_source": [
         ordinary(new_account(after(NOON, -10_800), "ws-tomas", "x", uid=0)),
@@ -648,6 +669,10 @@ NOT_BLOCKED = {
         [installed(after(SIX, 3000), MAIL, "postfix")],
     ),
     "an unknown rule of level 7": ordinary(serious(7)),
+    "an agent that stopped more than an hour before": ordinary(stopped(-3601)),
+    "an agent that stopped an hour later": ordinary(stopped(3600)),
+    "an agent that stopped on another machine": ordinary(stopped(machine=MAIL)),
+    "an agent that stopped on the laptop of the person": ordinary(stopped(machine="ws-tomas")),
     "a serious alert elsewhere": ordinary(serious(12, MAIL)),
     "a serious alert of a rule we know": ordinary(serious(10, rule="5712", srcip=OUTSIDE)),
     "a scan of 150 serious alerts of a known rule": first(
@@ -703,6 +728,32 @@ def test_a_block_stops_noise(block: str, scene: Scene) -> None:
     found = suggest(*scene)
     assert (found.verdict, found.rule) == ("needs_a_person", block)
     assert found.proof.reason in found.missing
+
+
+@pytest.mark.parametrize("rule", ["504", "506"])
+def test_the_reason_names_the_alert_of_the_stopped_agent(rule: str) -> None:
+    stop = stopped(rule=rule)
+    found = suggest(*ordinary(stop))
+    (reason,) = found.missing
+    assert f"alert {stop.ref.source_id} of rule {rule} on {FILES}" in reason
+    assert [citation.ref for citation in found.proof.citations] == [stop.ref]
+
+
+def test_a_failed_search_for_a_stopped_agent_stops_noise(monkeypatch: pytest.MonkeyPatch) -> None:
+    search = FakeRetriever.search_records
+
+    async def refuse(self: FakeRetriever, query: RecordQuery) -> SearchResults[RecordEvidence]:
+        if any(item.field == "rule_id" and "506" in item.value for item in query.filters):
+            raise RetrievalError("Wazuh did not answer")
+        return await search(self, query)
+
+    assert suggest(*ordinary()).verdict == "noise"
+    monkeypatch.setattr(FakeRetriever, "search_records", refuse)
+    found = suggest(*ordinary())
+    assert (found.verdict, found.missing) == (
+        "needs_a_person",
+        ("The check agent_stopped failed",),
+    )
 
 
 def test_a_cut_list_about_the_source_machine_stops_noise_only_when_it_matters() -> None:

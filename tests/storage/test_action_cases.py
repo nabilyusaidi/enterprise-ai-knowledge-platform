@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from app_rights import app_rights
+from attached_errors import text_of_error_and_attached
 from pydantic import BaseModel
 from sqlalchemy import Connection, event, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
@@ -488,6 +489,7 @@ async def test_the_queue_limit_has_bounds(app_engine: AsyncEngine, limit: int) -
     [
         "UPDATE action_log SET status = 'waiting_for_review'",
         "UPDATE action_log SET event = 'done'",
+        "UPDATE action_log SET event = 'rejected', person = 'ali', arguments = NULL",
         "UPDATE action_log SET step = 2",
         "UPDATE action_cases SET approval = 'review_after'",
         "UPDATE action_cases SET status = 'finished'",
@@ -498,14 +500,52 @@ async def test_the_queue_limit_has_bounds(app_engine: AsyncEngine, limit: int) -
 async def test_an_impossible_stored_case_is_noticed(
     owner_engine: AsyncEngine, app_engine: AsyncEngine, damage: str
 ) -> None:
-    await store(app_engine, new_case(subject="secret text"))
+    case = new_case(subject="secret text")
+    await store(app_engine, case)
     async with owner_engine.begin() as connection:
         await connection.execute(text(damage))
 
     with pytest.raises(StoredActionCaseError, match="case-1") as caught:
         await load(app_engine)
 
-    assert "secret text" not in f"{caught.value} {caught.value.__cause__}"
+    _assert_nothing_stored_is_attached(caught.value, case)
+
+
+async def test_damage_found_after_losing_a_race_is_reported_without_stored_text(
+    app_engine: AsyncEngine,
+) -> None:
+    case = new_case(subject="secret text")
+    await store(app_engine, case)
+    approved = case.approve(person="maria", at=LATER)
+
+    async def save(connection: AsyncConnection) -> None:
+        await save_action_case(connection, approved)
+
+    async with app_engine.connect() as one, app_engine.connect() as two:
+        await one.execute(
+            text(
+                "INSERT INTO action_log (case_id, step, event, at, comment, status)"
+                " VALUES ('case-1', 2, 'done', now(), '', 'finished')"
+            )
+        )
+        waiting = asyncio.create_task(save(two))
+        try:
+            await _wait_until_blocked(app_engine)
+        finally:
+            await one.commit()
+        with pytest.raises(StoredActionCaseError, match="case-1") as caught:
+            async with asyncio.timeout(WAIT_SECONDS):
+                await waiting
+
+    _assert_nothing_stored_is_attached(caught.value, case)
+
+
+def _assert_nothing_stored_is_attached(error: StoredActionCaseError, case: ActionCase) -> None:
+    found = text_of_error_and_attached(error)
+    assert "secret text" not in found
+    assert case.reason not in found
+    assert error.__cause__ is None
+    assert error.__context__ is None
 
 
 @pytest.mark.parametrize("limit", [1, 2, 10])
