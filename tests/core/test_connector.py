@@ -1,4 +1,6 @@
 import asyncio
+import json
+import re
 from collections.abc import Mapping
 
 import pytest
@@ -222,3 +224,72 @@ def test_payload_refuses_a_number_that_json_does_not_have(number: float) -> None
 def test_a_receipt_refuses_a_number_that_json_does_not_have() -> None:
     with pytest.raises(ValidationError, match="NaN or an infinite number"):
         ActionReceipt(ref=ref("1"), already_done=False, previous={"score": float("nan")})
+
+
+def test_a_receipt_shortens_an_id_that_is_too_long() -> None:
+    def receipt(source_id: str) -> ActionReceipt:
+        return ActionReceipt.model_validate(
+            {
+                "ref": {"source": "tickets", "instance": "é" * 64, "source_id": source_id},
+                "already_done": False,
+            }
+        )
+
+    fits, long, other = receipt("7" * 512), receipt("7" * 513), receipt("7" * 514)
+
+    assert fits.ref.source_id == "7" * 512
+    assert len(long.ref.source_id) == 512
+    assert re.fullmatch(r"7+ \[shortened, sha256 [0-9a-f]{16}\]", long.ref.source_id)
+    assert re.fullmatch(r"é+ \[shortened, sha256 [0-9a-f]{16}\]", long.ref.instance)
+    # Two items never get the same id.
+    assert long.ref != other.ref
+    assert receipt("7" * 513) == long
+    assert ActionReceipt.model_validate_json(long.model_dump_json()) == long
+
+
+LEFT_OUT = {"size_bytes": 600_000, "sha256": "0" * 64}
+
+
+def test_a_receipt_with_nothing_left_out_is_written_as_before() -> None:
+    # Exactly these keys: an older version refuses a receipt with a key that it does not know.
+    receipt = ActionReceipt(ref=ref("1"), already_done=False, previous={"a": 1})
+
+    expected = {
+        "ref": {"source": "tickets", "instance": "lab", "source_id": "1"},
+        "already_done": False,
+        "previous": {"a": 1},
+    }
+    assert receipt.model_dump(mode="json") == expected
+    assert json.loads(receipt.model_dump_json()) == expected
+
+
+def test_old_values_win_over_the_note_that_they_were_left_out() -> None:
+    receipt = ActionReceipt.model_validate(
+        {
+            "ref": ref("1"),
+            "already_done": False,
+            "previous": {"a": 1},
+            "previous_left_out": LEFT_OUT,
+        }
+    )
+
+    assert receipt == ActionReceipt(ref=ref("1"), already_done=False, previous={"a": 1})
+
+
+def test_a_note_without_old_values_is_kept() -> None:
+    receipt = ActionReceipt.model_validate(
+        {"ref": ref("1"), "already_done": False, "previous": None, "previous_left_out": LEFT_OUT}
+    )
+
+    assert receipt.model_dump()["previous_left_out"] == LEFT_OUT
+
+
+@pytest.mark.parametrize("wrong", [" ", " " * 600, 7, None])
+def test_a_receipt_still_needs_a_real_id(wrong: object) -> None:
+    with pytest.raises(ValidationError, match="source_id"):
+        ActionReceipt.model_validate(
+            {
+                "ref": {"source": "tickets", "instance": "lab", "source_id": wrong},
+                "already_done": False,
+            }
+        )

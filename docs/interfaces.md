@@ -109,6 +109,8 @@ Acting:
 
 - **Every command has a unique key and names its target** (`source` and `instance`). The connector looks for the key in the source before acting, so a retry never creates the same ticket twice.
 - **The receipt says which item was created or changed.** When the action edited an item, `previous` holds the old values, so a person can restore them.
+- **A receipt is never refused for its size**, because the action already ran. An id in `ref` that is too long for a `SourceRef` is shortened, and its text then ends with `[shortened, sha256 ...]`. Old values that are too large are left out when the receipt is logged, see [Limits of a saved action](#limits-of-a-saved-action).
+- **Rule for a connector that acts: give the receipt its `ref` as a dict**, `{"source": ..., "instance": ..., "source_id": ...}`, with the id as the source returned it. Never build a `SourceRef(...)` for it. Only a dict is shortened: `SourceRef(...)` raises an error for an id that is too long, and the result of an action that already ran is then lost.
 - **Not every connector can act.** `isinstance(connector, ActionConnector)` tells which have a `perform` method. It does not check the method's arguments.
 
 Failures:
@@ -301,14 +303,42 @@ An `ActionSpec` describes an action a pack offers: its name, the source it chang
 - **An impossible step raises `ActionStateError`**, for example running a rejected action, a decision earlier than the step before, or a correction that changes nothing.
 - **A result may be up to 5 minutes earlier than the last step**, because the clocks of two machines can differ. A result is `done` or `failed`. The log then keeps the time of the last step in `at`, so the order stays right, and the reported time in `reported_at`. For every other step `reported_at` is empty.
 - **A result that is more than 5 minutes early is refused** with `ActionStateError`, although the action ran. Nothing is logged and the case stays `ready`, so it can run again, and a person can still reject it. The caller must report this error and keep the receipt. Once the clock of that machine is right, the action can be run again. The key is the same, so the connector can tell that it has already run. The new try must send a new time, because the old one is refused again. Its receipt may lack the old values (`previous`), so keep the first receipt.
-- **A result that is already in the log is refused** with `ActionStateError`. Otherwise a result that is delivered twice could close a case that was corrected in between, and the correction would never run. It was saved the first time, so nothing is lost. It is the same result when the event and the time that was sent are the same, and also the receipt for `done`, or the comment for `failed`. A late result of the old arguments with another time or receipt is not recognised, and can still close the corrected case.
+- **A result that is already in the log is refused** with `ActionStateError`. Otherwise a result that is delivered twice could close a case that was corrected in between, and the correction would never run. It was saved the first time, so nothing is lost. It is the same result when the event and the time that was sent are the same, and also the receipt for `done`, or the comment for `failed`. Both are compared after they were made smaller, so a large result is recognised too. A late result of the old arguments with another time or receipt is not recognised, and can still close the corrected case.
 - **A new step may be at most 5 minutes ahead of the platform's clock**, the proposal included. A step further ahead raises `ActionStateError`, because it would block every later step. For a result this means the same as being too early: the action ran, but that is not in the log. After a step that is up to 5 minutes ahead, a decision by a person is refused until the platform's clock has passed the time of that step. `propose`, `approve`, `reject`, `correct`, `done` and `failed` take a `clock`, so a test can set the time. Without it they use the clock of the computer the platform runs on. Loading a stored case does not look at the clock.
-- **An action that already ran is corrected, not rejected.** The receipt in the log holds the old values, and correcting it back to them undoes it.
+- **An action that already ran is corrected, not rejected.** The receipt in the log holds the old values, and correcting it back to them undoes it. When `previous_left_out` is set, the old values were not saved, and a person has to find them in the source.
 - **The log is the record.** Each entry has the event, the time, the reported time of an early result, the person who decided, and the arguments when they were set or changed. The status is worked out from the log, so the two cannot disagree. A stored case with an impossible history is rejected when it is loaded.
 - **What was approved is what runs.** Arguments cannot be changed after approval. Arguments with invisible characters, or values that would change when stored, are rejected with `InputError`. Passwords and other secrets never go in arguments.
 - **The case carries the access labels of its evidence.** A person needs all of them to see it.
 - **`case.command()` gives the connector its command.** A retry keeps the same key, so the connector can tell it has already run. A correction gets a new key, because it is a new change.
 - **The approval mode is saved with the case.** Changing the pack later does not change actions already proposed.
+
+### Limits of a saved action
+
+Most limits are constants in `core/actions.py`. Three others are older and also used elsewhere: the action name in `core/fields.py` (`FieldName`), and the access label (`AccessLabel`) and the item in a receipt (`SourceRef`) in `core/items.py`.
+
+| Part | Limit | Over the limit |
+| --- | --- | --- |
+| Case id | 200 bytes | Refused |
+| Source, instance | 63 bytes each | Refused |
+| Action | 63 characters | Refused when the action is defined |
+| Reason | 4,000 characters | Refused |
+| Citations | 200 | Refused |
+| Access labels | 50, each at most 63 characters | Refused. A longer label is refused when the evidence is made |
+| Arguments | 100,000 bytes of JSON | Refused |
+| Person | 300 bytes | Refused |
+| Comment of a decision | 4,000 characters | Refused |
+| Comment of `done` or `failed` | 4,000 characters | Shortened |
+| Old values in a receipt (`previous`) | 500,000 bytes of JSON | Left out |
+| Item in a receipt (`ref`) | 63 characters for the source and for the instance, 512 for the id | Shortened |
+
+- **The case id, source, instance and person are counted in bytes**, because the case id is part of a database index, and that has a limit in bytes. An item id in a receipt or citation is in no index of these tables and keeps the limit of `SourceRef`, in characters. JSON is counted as it is stored: a letter outside ASCII, such as é, takes 6 bytes, and an emoji takes 12.
+- **A part over its limit raises `InputError`** when an action is proposed or a person decides. It names each part and its limit, and never repeats the text. Nothing is logged.
+- **A result is never refused for its size**, because the action already ran or was already tried. A shortened text keeps its start and ends with `[shortened, sha256 ...]`.
+- **`previous_left_out` in the receipt shows that the old values were left out.** It holds their size and their SHA-256. `previous` is then `None`, so a person cannot use the receipt to undo the action. Without `previous_left_out`, a `previous` of `None` means that the connector gave no old values. When nothing was left out, the stored receipt does not have the key `previous_left_out`. Old values with a whole number of more than 4,300 digits are left out too, because Python cannot write it as JSON.
+- **Old values over 100,000 bytes are kept, but cannot be put back with a correction**, because they are over the limit for arguments. A person restores them in the source.
+- **The same result is always made smaller in the same way**, so it is still recognised when it is delivered again, and saving it twice still counts as saved. The hash keeps two large results apart. After a change of the limit for comments or for `previous`, of the lengths in `SourceRef`, or of the length of the hash, a result that was made smaller before is no longer recognised.
+- **A stored case over a limit still loads** and can get new steps. Only the new step is checked.
+- **The number of steps has no limit**, so a case can keep growing.
 
 ### Storing cases
 
