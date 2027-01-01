@@ -23,3 +23,32 @@ updates:
       # A new Python version is a decision of its own, see docs/decisions/0004-python-3-14.md.
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: docker
+    directory: /deploy/wazuh/lab
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker-compose
+    directory: /deploy/wazuh
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # Their version is repeated in several files and must change together, by hand.
+      - dependency-name: wazuh/*
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    allow:
+      # Without this, psycopg[binary] and sqlalchemy[asyncio] get no updates: uv.lock names them
+      # without the part in brackets, and Dependabot then counts them as indirect packages.
+      - dependency-type: all
+    groups:
+      # A major version is not in the group, so it gets its own pull request.
+      small-python-updates:
+        update-types: [minor, patch]

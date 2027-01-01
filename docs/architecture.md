@@ -90,7 +90,7 @@ The Wazuh pack can also search alerts directly in Wazuh ([0009](decisions/0009-a
 - **It follows the same contract as the search in our database**, so a checklist works with either. The differences are in [interfaces.md](interfaces.md#live-alerts-from-wazuh).
 - **A search that Wazuh refuses, cuts short or does not answer is an error**, never an empty result.
 - **It can fetch up to 100 alerts by their ids in one request**, each with a hash of the alert as Wazuh sent it. An id comes back as "cannot be read" when its alert is deleted or this person may not see it. Saved evidence will use this.
-- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Where a login is kept between requests is decided with the login screen.
+- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Between two requests, a login is kept [in the memory of the API](#sessions).
 
 ## Records and documents
 
@@ -159,9 +159,9 @@ The Wazuh checklist:
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
 | 7 | Seen before | Have we investigated something like this, and what was the verdict? | Approved reports | No |
-| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files | No |
+| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning | Only the lookup |
 
-Eight more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last three look for reasons against "noise":
+Nine more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last four look for reasons against "noise":
 
 | Check | Question | How it is answered |
 | --- | --- | --- |
@@ -171,6 +171,7 @@ Eight more checks run after check 6. Some alerts do not name who acted, the firs
 | `attempts` | Did the sign-ins nearby follow failures? | On all machines: failures of the alert's source and of every source that signed in nearby, from 3 hours before to 60 minutes after. For sources that only failed, from 2 hours before |
 | `accounts` | Were the accounts involved used from elsewhere? | 30 days: failures on and sign-ins of the person who acted. When the alert names nobody, of the administrators who were at work near it. Also their commands on all machines, 60 minutes before and after |
 | `serious_alerts` | Were there serious alerts nearby that we have no rule for? | Counts of alerts of level 8 or higher, 60 minutes before and after, on the machine, on our machine it came from, and from the same source. First the rules that the pack knows, then all rules. A difference means an unknown one |
+| `agent_stopped` | Did the Wazuh agent of the machine stop? | Alerts of rules 504 (connection lost) and 506 (stopped) on the machine, 60 minutes before and after |
 | `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
 | `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
 
@@ -227,6 +228,7 @@ Planned work does not count as failures or sign-ins. Two log lines for one attem
 - **`unusual_use_of_account`:** in 30 days, the account was used or tried from an unusual source, or had more than 3 failures.
 - **`harmful_on_source`:** in the 3 hours before, or 4 for a sign-in, something on our machine that the activity came from meets a rule for "real".
 - **`unknown_serious_alert`:** an alert of level 8 or higher nearby has a rule that the pack does not know.
+- **`stopped_agent`:** the Wazuh agent of the machine stopped (rule 506) or lost its connection (rule 504) within 60 minutes before or after. What happens while it is silent raises no alert. These alerts are only level 3, so `unknown_serious_alert` does not see them.
 - **`unexplained_activity`:** a command, new account, new service, changed file or removed software nearby is not explained by the pattern or by one of its own. Changes of the account files are explained by newly installed software only when permissions and owner stayed the same. A command that only reads or installs is explained when an administrator who signed in from a usual source ran it. Planned work is explained too.
 - **A check that the pattern or a block needs** failed, is incomplete, or is not known up to its end.
 - **A rule that crashed**, because it could have been the one that mattered.
@@ -244,7 +246,10 @@ Planned work does not count as failures or sign-ins. Two log lines for one attem
 - When our machine that the activity came from stopped sending alerts, "nothing found" there still counts as known. A quiet workstation is normal, so refusing "noise" would stop most ordinary sign-ins.
 - Commands run from inside an editor such as `vim` raise no alert.
 - A planned update explains every package that is installed in its hours, also an unwanted one.
-- Alerts below level 8 of a rule that the pack does not know do not block "noise". Examples are a stopped agent (506) and a refused `sudo` (5405).
+- Alerts below level 8 of a rule that the pack does not know do not block "noise", except a stopped agent (504 and 506). An example is a refused `sudo` (5405).
+- An agent that stopped on our machine that the activity came from does not block "noise". Only the machine of the alert is searched.
+- When a machine is cut off without a clean stop, rule 504 comes only after the waiting time set in Wazuh, for example 15 minutes. A cut shortly before the end of the 60 minutes can therefore be missed.
+- A restart of the agent or the machine raises 506 too, so a harmless restart nearby also sends an alert to a person, also during planned work.
 - Sign-ins to many machines in a short time are not noticed when the account uses all of them.
 - The rules are strict. A harmless command such as restarting the Wazuh agent is called "real", and ordinary administrator work often goes to a person.
 
@@ -379,6 +384,10 @@ Both share PostgreSQL (layer 4), which also holds the job table. The API hands w
 
 An approved or automatic action that calls an outside system (for example creating an ITSM ticket) is added as a job and carried out by the worker through the pack's connector (proposed). A failed call can then be retried without a person approving it again. Each action carries a unique key, and the connector checks for it before acting, so a retry never creates the same ticket twice.
 
+### Sessions
+
+The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process. The store is built (`api/sessions.py`), but no route uses it yet (#135).
+
 ## Code layout and import rules
 
 One Python package, `knowledge_platform`. This extends the layout in decision record 0002 with `embedding`, `packs` and `worker`:
@@ -450,4 +459,4 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
-| How logins work | During app and API work |
+| How a person signs in: the route, the cookie and the limits on attempts. Where the login is kept is decided in [0010](decisions/0010-sessions-in-memory.md) | #135 |
