@@ -5,13 +5,14 @@ Every function uses the caller's transaction, and the caller commits it.
 
 import json
 import logging
-from collections.abc import Collection, Sequence, Set
+from collections.abc import Collection, Iterable, Sequence, Set
 from itertools import groupby
 
 from pydantic import ValidationError
 from sqlalchemy import (
     CheckConstraint,
     Column,
+    ColumnElement,
     DateTime,
     ForeignKey,
     Index,
@@ -20,10 +21,15 @@ from sqlalchemy import (
     Select,
     Table,
     Text,
+    and_,
+    cast,
+    literal,
     literal_column,
+    or_,
     select,
     tuple_,
 )
+from sqlalchemy import case as case_when
 from sqlalchemy.dialects.postgresql import ARRAY, JSON, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -36,6 +42,7 @@ MAX_QUEUE_LENGTH = 100
 _WAITING = (ActionStatus.WAITING_FOR_APPROVAL, ActionStatus.WAITING_FOR_REVIEW)
 # In front of the columns of the log, where a query also returns those of the case.
 _STEP = "step_"
+_TIMES_ARE_READABLE = "times_are_readable"
 
 # JSON instead of JSONB: it keeps the exact text, so 1e16 stays a decimal number, and it accepts
 # every character a source can send back in a receipt.
@@ -115,6 +122,10 @@ class ApprovalQueue(ReadOnlyModel):
 
 class _StepTakenError(Exception):
     """Another transaction stored this step first."""
+
+
+class _UnreadableJsonError(Exception):
+    """PostgreSQL stored this JSON, but the platform cannot read it or cannot save it again."""
 
 
 async def add_action_case(connection: AsyncConnection, case: ActionCase) -> None:
@@ -212,14 +223,24 @@ async def load_approval_queue(
 
 def _waiting(
     access_labels: Set[str], after: RowMapping | None, *, count: int
-) -> Select[tuple[str, object]]:
-    position = tuple_(action_cases.c.changed_at, action_cases.c.case_id)
-    query = select(action_cases.c.case_id, action_cases.c.changed_at).where(
-        _IS_WAITING, action_cases.c.access_labels.contained_by(sorted(access_labels))
-    )
+) -> Select[tuple[str, str | None]]:
+    # As text, because the place to go on from can be a time that Python cannot read.
+    query = select(
+        action_cases.c.case_id, cast(action_cases.c.changed_at, Text).label("changed_at")
+    ).where(_IS_WAITING, action_cases.c.access_labels.contained_by(sorted(access_labels)))
     if after is not None:
-        query = query.where(position > tuple_(after["changed_at"], after["case_id"]))
+        query = query.where(_comes_after(after))
     return query.order_by(action_cases.c.changed_at, action_cases.c.case_id).limit(count)
+
+
+def _comes_after(last: RowMapping) -> ColumnElement[bool]:
+    changed_at, case_id = action_cases.c.changed_at, action_cases.c.case_id
+    # A damaged case can have no time. PostgreSQL sorts those last, and a
+    # comparison with them is never true.
+    if last["changed_at"] is None:
+        return and_(changed_at.is_(None), case_id > last["case_id"])
+    time = cast(literal(last["changed_at"], Text), DateTime(timezone=True))
+    return or_(tuple_(changed_at, case_id) > tuple_(time, last["case_id"]), changed_at.is_(None))
 
 
 async def _add_steps(connection: AsyncConnection, case: ActionCase, *, first: int) -> None:
@@ -257,14 +278,22 @@ async def _read(
     """Return one row per step for each case, with the columns of the case repeated on each.
 
     One query, because two would see different moments when a step is stored in between.
+
+    The driver refuses some stored values while it fetches the rows, which would break the read of
+    every case. So JSON comes back as text, and a time that Python cannot read as None.
     """
-    steps = [
-        column.label(f"{_STEP}{column.name}")
-        for column in action_log.c
-        if column.name != "case_id"
-    ]
+    steps = [column for column in action_log.c if column.name != "case_id"]
+    times = [column for column in (*action_cases.c, *steps) if isinstance(column.type, DateTime)]
+    times_are_readable = and_(
+        action_cases.c.changed_at.is_not(None),
+        *(or_(time.is_(None), _is_readable(time)) for time in times),
+    )
     result = await connection.execute(
-        select(*action_cases.c, *steps)
+        select(
+            *(_fetchable(column).label(column.name) for column in action_cases.c),
+            *(_fetchable(column).label(f"{_STEP}{column.name}") for column in steps),
+            times_are_readable.label(_TIMES_ARE_READABLE),
+        )
         .select_from(action_cases.outerjoin(action_log))
         .where(action_cases.c.case_id.in_(case_ids))
         .order_by(action_cases.c.case_id, action_log.c.step)
@@ -274,23 +303,69 @@ async def _read(
     return {case_id: list(rows) for case_id, rows in grouped}
 
 
+def _fetchable(column: Column) -> ColumnElement:
+    if isinstance(column.type, JSON):
+        return cast(column, Text)
+    if isinstance(column.type, DateTime):
+        return case_when((_is_readable(column), column))
+    return column
+
+
+def _is_readable(time: Column) -> ColumnElement[bool]:
+    """Whether Python has this time. Its years go from 1 to 9999."""
+    return and_(
+        time >= literal_column("'0001-01-01 00:00:00+00'"),
+        time < literal_column("'10000-01-01 00:00:00+00'"),
+    )
+
+
+def _from_json(stored: str | None) -> object:
+    if stored is None:
+        return None
+    try:
+        return json.loads(stored, object_pairs_hook=_with_valid_names)
+    # A whole number with too many digits, a name that is not valid text, or too many levels.
+    except ValueError, RecursionError:
+        pass
+    raise _UnreadableJsonError("the stored JSON cannot be read")
+
+
+def _with_valid_names(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    for name, _ in pairs:
+        # Refuses half of a surrogate pair, with which the next step could not be saved. In a
+        # value it is allowed, because a source can send it back in a receipt.
+        name.encode()
+    return dict(pairs)
+
+
+def _values(row: RowMapping, table: Table, names: Iterable[str], prefix: str = "") -> dict:
+    return {
+        name: _from_json(row[f"{prefix}{name}"])
+        if isinstance(table.c[name].type, JSON)
+        else row[f"{prefix}{name}"]
+        for name in names
+    }
+
+
 def _to_case(rows: Sequence[RowMapping]) -> ActionCase:
     """Build the case and check it. Raises StoredActionCaseError when it is not possible."""
     row = rows[0]
     problem = StoredActionCaseError(f"the stored action case {row['case_id']!r} is not possible")
     if [step[f"{_STEP}step"] for step in rows] != list(range(1, row["steps"] + 1)):
         raise problem
+    if not all(step[_TIMES_ARE_READABLE] for step in rows):
+        raise problem
+    fields_of_case = [name for name in ActionCase.model_fields if name != "log"]
     try:
         case = ActionCase.model_validate(
-            {name: row[name] for name in ActionCase.model_fields if name != "log"}
+            _values(row, action_cases, fields_of_case)
             | {
                 "log": tuple(
-                    {name: step[f"{_STEP}{name}"] for name in ActionLogEntry.model_fields}
-                    for step in rows
+                    _values(step, action_log, ActionLogEntry.model_fields, _STEP) for step in rows
                 )
             }
         )
-    except ValidationError:
+    except ValidationError, _UnreadableJsonError:
         case = None
     # Raised out here, because an error raised above would carry the first one with stored text.
     if case is None or not case.status == row["status"] == rows[-1][f"{_STEP}status"]:

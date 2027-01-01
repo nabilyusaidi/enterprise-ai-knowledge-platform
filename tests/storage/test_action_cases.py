@@ -1,14 +1,15 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from app_rights import app_rights
 from attached_errors import text_of_error_and_attached
 from pydantic import BaseModel
-from sqlalchemy import Connection, event, insert, text
-from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy import JSON, Connection, DateTime, event, insert, text
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from knowledge_platform.core import (
@@ -37,7 +38,12 @@ from knowledge_platform.storage import (
     load_approval_queue,
     save_action_case,
 )
-from knowledge_platform.storage.action_cases import action_cases, action_log
+from knowledge_platform.storage.action_cases import (
+    _from_json,
+    _UnreadableJsonError,
+    action_cases,
+    action_log,
+)
 from knowledge_platform.storage.migrate import migrate
 
 pytestmark = pytest.mark.anyio
@@ -511,7 +517,7 @@ async def test_an_infinite_time_is_refused(app_engine: AsyncEngine, time: str) -
             )
 
 
-# Python cannot read such a time, and one such row would stop the whole queue.
+# Python cannot read such a time, so the case would count as damaged.
 @pytest.mark.parametrize("time", ["infinity", "-infinity", "0001-01-01 BC", "2026-12-29 03:00+00"])
 async def test_a_reported_time_that_is_not_before_the_step_or_unreadable_is_refused(
     app_engine: AsyncEngine, time: str
@@ -748,6 +754,324 @@ async def test_a_damaged_case_is_named_only_to_a_person_with_its_labels(
 
     async with app_engine.connect() as connection:
         assert (await load_approval_queue(connection, SOC, limit=10)).damaged == ()
+
+
+# JSON that PostgreSQL stores and Python cannot use. Each holds "secret text" where it can.
+UNREADABLE_JSON = {
+    "half a surrogate pair in a name": r'{"secret text \ud800": 1}',
+    "half a surrogate pair in an inner name": r'{"a": [{"secret text \ud800": 1}]}',
+    "a number of 4301 digits": '{"secret text": 1' + "0" * 4300 + "}",
+    "nested 10000 levels deep": '{"secret text":' * 10_000 + "1" + "}" * 10_000,
+}
+# Each column for such JSON, in the rows of `reviewable_case`, and what is stored around it.
+JSON_COLUMNS = {
+    "arguments": (
+        "UPDATE action_log SET arguments = CAST(:value AS json)"
+        " WHERE case_id = :case_id AND step = 1",
+        "VALUE",
+    ),
+    "receipt": (
+        "UPDATE action_log SET receipt = CAST(:value AS json)"
+        " WHERE case_id = :case_id AND step = 2",
+        '{"ref": {"source": "tickets", "instance": "lab", "source_id": "42"},'
+        ' "already_done": false, "previous": VALUE}',
+    ),
+    "citations": (
+        "UPDATE action_cases SET citations = CAST(:value AS json) WHERE case_id = :case_id",
+        '[{"ref": {"source": "runbooks", "instance": "repo", "source_id": "soc.md"},'
+        ' "passage": VALUE}]',
+    ),
+}
+TOO_LATE = ("10000-01-01 00:00+00", "294276-12-31 23:59:59.999999+00")
+TOO_EARLY = ("0001-12-31 23:59:59.999999+00 BC", "4714-11-24 00:00+00 BC")
+SET_CHANGED_AT = (
+    "UPDATE action_cases SET changed_at = CAST(CAST(:value AS text) AS timestamptz)"
+    " WHERE case_id = :case_id"
+)
+SET_FIRST_TIME = (
+    "UPDATE action_log SET at = CAST(CAST(:value AS text) AS timestamptz)"
+    " WHERE case_id = :case_id AND step = 1"
+)
+SET_LAST_TIME = SET_FIRST_TIME.replace("step = 1", "step = 2")
+SET_REPORTED_TIME = SET_LAST_TIME.replace("SET at", "SET reported_at")
+UNREADABLE = [
+    *(
+        pytest.param(statement, around.replace("VALUE", value), id=f"{column}: {name}")
+        for column, (statement, around) in JSON_COLUMNS.items()
+        for name, value in UNREADABLE_JSON.items()
+    ),
+    *(
+        pytest.param(statement, value, id=f"{column}: {value}")
+        for column, statement, values in (
+            ("first time", SET_FIRST_TIME, (*TOO_EARLY, *TOO_LATE)),
+            # A rule of the table keeps this one after the reported time, so it cannot be early.
+            ("last time", SET_LAST_TIME, TOO_LATE),
+            (
+                "changed_at",
+                SET_CHANGED_AT,
+                (*TOO_EARLY, *TOO_LATE, "infinity", "-infinity", None),
+            ),
+        )
+        for value in values
+    ),
+]
+
+
+def test_every_column_that_can_hold_unreadable_data_is_damaged_in_a_test() -> None:
+    found = {
+        column.name
+        for table in (action_cases, action_log)
+        for column in table.c
+        if isinstance(column.type, JSON | DateTime)
+    }
+
+    assert found == {*JSON_COLUMNS, "at", "changed_at", "reported_at"}
+
+
+def reviewable_case(case_id: str = "case-1") -> ActionCase:
+    """A waiting case with a value in every column that can hold unreadable data."""
+    return new_case(case_id, spec=SET_SUBJECT, at=LATER).done(RECEIPT, at=NOW)
+
+
+async def damage_case(
+    owner_engine: AsyncEngine, statement: str, value: str | None, case_id: str = "case-1"
+) -> None:
+    async with owner_engine.begin() as connection:
+        changed = await connection.execute(text(statement), {"value": value, "case_id": case_id})
+        assert changed.rowcount == 1
+
+
+async def _assert_only_this_case_is_damaged(
+    engine: AsyncEngine, damaged: ActionCase, good: ActionCase, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with engine.connect() as connection:
+        with pytest.raises(StoredActionCaseError, match=damaged.case_id) as loaded:
+            await load_action_case(connection, damaged.case_id, SOC)
+        with pytest.raises(StoredActionCaseError, match=damaged.case_id) as saved:
+            await save_action_case(connection, damaged.approve(person="maria", at=LATER))
+        with caplog.at_level(logging.DEBUG, logger="knowledge_platform"):
+            queue = await load_approval_queue(connection, SOC, limit=10)
+
+    for caught in (loaded, saved):
+        _assert_nothing_stored_is_attached(caught.value, damaged)
+        assert str(caught.value) == f"the stored action case {damaged.case_id!r} is not possible"
+    assert queue.cases == (good,)
+    assert queue.damaged == (damaged.case_id,)
+    assert not queue.has_more
+    assert [
+        (record.getMessage(), record.exc_info)
+        for record in caplog.records
+        if record.name.startswith("knowledge_platform")
+    ] == [(f"Stored action case is damaged case_id={damaged.case_id!r}", None)]
+
+
+@pytest.mark.parametrize(("statement", "value"), UNREADABLE)
+async def test_a_value_that_python_cannot_read_damages_only_its_own_case(
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    statement: str,
+    value: str | None,
+) -> None:
+    damaged, good = reviewable_case(), reviewable_case("good")
+    await store(app_engine, damaged, good)
+    await damage_case(owner_engine, statement, value)
+
+    await _assert_only_this_case_is_damaged(app_engine, damaged, good, caplog)
+
+
+@pytest.mark.parametrize("value", [*TOO_EARLY, *TOO_LATE, "infinity", "-infinity"])
+async def test_a_reported_time_that_python_cannot_read_damages_only_its_own_case(
+    own_database: DatabaseSettings, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    engine = create_database_engine(own_database)
+    try:
+        async with engine.begin() as connection:
+            # Without this rule the reported time can be the only damaged value.
+            await connection.execute(
+                text(
+                    "ALTER TABLE action_log DROP CONSTRAINT IF EXISTS ck_action_log_reported_time"
+                )
+            )
+            await connection.execute(text("TRUNCATE action_cases CASCADE"))
+        damaged, good = reviewable_case(), reviewable_case("good")
+        await store(engine, damaged, good)
+        await damage_case(engine, SET_REPORTED_TIME, value)
+
+        await _assert_only_this_case_is_damaged(engine, damaged, good, caplog)
+    finally:
+        await engine.dispose()
+
+
+def test_json_nested_deeper_than_python_can_read_is_an_ordinary_refusal() -> None:
+    # Deeper than PostgreSQL accepts with its default settings.
+    with pytest.raises(_UnreadableJsonError):
+        _from_json("[" * 1_000_000 + "]" * 1_000_000)
+
+
+@pytest.mark.parametrize(
+    "at", [datetime.min.replace(tzinfo=UTC), datetime.max.replace(tzinfo=UTC)]
+)
+async def test_the_first_and_the_last_time_that_python_can_read_are_not_damaged(
+    app_engine: AsyncEngine, at: datetime
+) -> None:
+    case = new_case(at=at, clock=lambda: at)
+    await store(app_engine, case)
+
+    assert await load(app_engine) == case
+    async with app_engine.connect() as connection:
+        assert (await load_approval_queue(connection, SOC, limit=10)).cases == (case,)
+
+
+async def test_a_number_of_4300_digits_is_not_damaged(app_engine: AsyncEngine) -> None:
+    receipt = RECEIPT.model_copy(update={"previous": {"value": 10**4299}})
+    case = new_case(spec=SET_SUBJECT).done(receipt, at=LATER)
+    await store(app_engine, case)
+
+    assert await load(app_engine) == case
+
+
+@contextmanager
+def _count_queries(engine: AsyncEngine) -> Iterator[list[str]]:
+    queries: list[str] = []
+
+    def remember(_connection: Connection, _cursor: object, statement: str, *_: object) -> None:
+        queries.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", remember)
+    try:
+        yield queries
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", remember)
+
+
+async def test_a_queue_without_damage_takes_two_queries(app_engine: AsyncEngine) -> None:
+    cases = [new_case(f"case-{number}") for number in range(5)]
+    await store(app_engine, *cases)
+
+    for limit in (3, 5):
+        with _count_queries(app_engine) as queries:
+            async with app_engine.connect() as connection:
+                queue = await load_approval_queue(connection, SOC, limit=limit)
+
+        assert queue.cases == tuple(cases[:limit])
+        assert len(queries) == 2
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 100])
+@pytest.mark.parametrize(
+    "times",
+    [
+        # Sorted before the good cases.
+        ("-infinity", *TOO_EARLY),
+        # Equal times are sorted by id, across pages too.
+        (TOO_EARLY[0],),
+        # Sorted after them, those without a time last.
+        (*TOO_LATE, "infinity", None),
+        ("-infinity", *TOO_EARLY, *TOO_LATE, "infinity", None),
+    ],
+    ids=["early", "one early time", "late", "early and late"],
+)
+async def test_the_queue_goes_on_after_a_page_that_ends_with_a_damaged_time(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine, times: tuple[str | None, ...], limit: int
+) -> None:
+    good = [new_case(f"good-{number:03}") for number in range(limit)]
+    # More than one page, which holds one case more than the limit.
+    damaged = [new_case(f"damaged-{number:03}") for number in range(2 * limit + 5)]
+    await store(app_engine, *good, *damaged)
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text(SET_CHANGED_AT),
+            [
+                {"case_id": case.case_id, "value": times[number % len(times)]}
+                for number, case in enumerate(damaged)
+            ],
+        )
+
+    async with app_engine.connect() as connection:
+        async with asyncio.timeout(WAIT_SECONDS):
+            queue = await load_approval_queue(connection, SOC, limit=limit)
+
+    assert queue.cases == tuple(good)
+    assert not queue.has_more
+    assert sorted(queue.damaged) == [case.case_id for case in damaged]
+
+
+async def _load_one(connection: AsyncConnection) -> object:
+    return await load_action_case(connection, "case-1", SOC)
+
+
+async def _load_queue(connection: AsyncConnection) -> object:
+    return await load_approval_queue(connection, SOC, limit=10)
+
+
+@pytest.mark.parametrize("read", [_load_one, _load_queue])
+@pytest.mark.parametrize(
+    ("end", "expected"),
+    [
+        ("pg_cancel_backend", "QueryCanceled"),
+        ("pg_terminate_backend", "AdminShutdown"),
+    ],
+)
+async def test_a_database_that_stops_answering_is_not_a_damaged_case(
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    read: Callable[[AsyncConnection], Awaitable[object]],
+    end: str,
+    expected: str,
+) -> None:
+    await store(app_engine, new_case())
+    await damage_case(
+        owner_engine,
+        JSON_COLUMNS["arguments"][0],
+        UNREADABLE_JSON["half a surrogate pair in a name"],
+    )
+
+    async with (
+        owner_engine.connect() as owner,
+        app_engine.connect() as reader,
+        app_engine.connect() as other,
+    ):
+        reader_id = await reader.scalar(text("SELECT pg_backend_pid()"))
+        # Only the log, so the read stops halfway: at the query that fetches the rows of a case.
+        await owner.execute(text("LOCK TABLE action_log"))
+        waiting = asyncio.create_task(read(reader))
+        await _wait_until_blocked(app_engine)
+        await other.execute(text(f"SELECT {end}(:id)"), {"id": reader_id})
+        with pytest.raises(OperationalError) as caught:
+            async with asyncio.timeout(WAIT_SECONDS):
+                await waiting
+
+    assert type(caught.value.orig).__name__ == expected
+    assert "damaged" not in caplog.text
+
+
+@pytest.mark.parametrize("read", [_load_one, _load_queue])
+async def test_a_refused_right_is_not_a_damaged_case(
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    read: Callable[[AsyncConnection], Awaitable[object]],
+) -> None:
+    await store(app_engine, new_case())
+    await damage_case(
+        owner_engine,
+        JSON_COLUMNS["arguments"][0],
+        UNREADABLE_JSON["half a surrogate pair in a name"],
+    )
+    async with owner_engine.begin() as owner:
+        await owner.execute(text("REVOKE SELECT ON action_log FROM knowledge_app"))
+    try:
+        async with app_engine.connect() as connection:
+            with pytest.raises(ProgrammingError) as caught:
+                await read(connection)
+    finally:
+        async with owner_engine.begin() as owner:
+            await owner.execute(text("GRANT SELECT ON action_log TO knowledge_app"))
+
+    assert type(caught.value.orig).__name__ == "InsufficientPrivilege"
+    assert "damaged" not in caplog.text
 
 
 async def test_the_queue_reads_only_waiting_cases(
