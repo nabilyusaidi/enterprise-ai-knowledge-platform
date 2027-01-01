@@ -296,12 +296,12 @@ def test_no_curl_call_of_the_scripts_or_the_guide_reads_the_settings_of_the_user
     """A settings file could switch the certificate check off, or write the passwords to a file."""
     calls = [
         (path.name, line.split("curl ", 1)[1])
-        for path in [*SCRIPT.parent.rglob("*.sh"), GUIDE]
+        for path in [*SCRIPT.parent.rglob("*.sh"), GUIDE, GUIDE.with_name("keep-odd-alerts.md")]
         for line in path.read_text(encoding="utf-8").splitlines()
         if re.match(r"\s*(\} \| )?curl ", line)
     ]
 
-    assert len(calls) >= 7
+    assert len(calls) >= 8
     assert [call for call in calls if not call[1].startswith("--disable ")] == []
     # A proxy would get the calls to the indexer. Only the download may use one.
     direct = [call for call in calls if "--location" not in call[1]]

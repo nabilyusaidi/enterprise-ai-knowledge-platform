@@ -19,11 +19,11 @@ from pathlib import Path
 import pytest
 from fake_retriever import FakeRetriever
 from wazuh_indexer import (
-    CONNECTION,
     INDEX_START,
     OTHER_TEAM,
     OWN_TEAM,
     WazuhIndexer,
+    keep_odd_alerts,
     open_test_indexer,
 )
 from wazuh_samples import ALERTS, RAW_ALERTS, SAMPLES_FOLDER, map_alert
@@ -130,6 +130,10 @@ def wazuh() -> WazuhIndexer:
     indexer = open_test_indexer()
     indexer.wait_until_ready()
     indexer.remove_all_alerts()
+    indexer.reset_pipeline()
+    # As in the lab, so that these tests search the same kind of index.
+    rules = keep_odd_alerts(indexer)
+    assert rules.returncode == 0, rules.stderr
     indexer.load(
         (INDEX_START + alert["timestamp"][:10].replace("-", "."), alert) for alert in STORED
     )
@@ -355,17 +359,11 @@ def test_no_user_can_read_another_index_or_change_an_alert(wazuh: WazuhIndexer, 
         assert wazuh.raw(user, "POST", path, content=body).status_code == 403
 
 
-def _run_setup_script(*typed: str) -> subprocess.CompletedProcess[str]:
-    connection = json.loads(Path(os.environ[CONNECTION]).read_text(encoding="utf-8"))
+def _run_setup_script(wazuh: WazuhIndexer, *typed: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 - our own script
         [SETUP_SCRIPT],
         input="".join(f"{line}\n" for line in typed),
-        env={
-            "PATH": os.environ["PATH"],
-            "INDEXER_ADDRESS": connection["url"].removeprefix("https://"),
-            "INDEXER_SERVER_NAME": connection["server_name"],
-            "INDEXER_CERTIFICATE_AUTHORITY": connection["certificate_authority"],
-        },
+        env={"PATH": os.environ["PATH"]} | wazuh.script_settings(),
         capture_output=True,
         text=True,
         timeout=60,
@@ -385,16 +383,16 @@ def test_the_setup_script_ends_the_right_to_add_false_alerts(wazuh: WazuhIndexer
         password = secrets.token_urlsafe(16)
         typed = ("team_a", "anna", wazuh.password("admin"), "yes", password, password)
         # The false alert index is found, although its name is only a second one.
-        stopped = _run_setup_script(*typed)
+        stopped = _run_setup_script(wazuh, *typed)
         assert "alerts: limited." in stopped.stderr
         wazuh.admin("DELETE", "/limited")
         typed = (*typed[:3], password, password)
-        result = _run_setup_script(*typed)
+        result = _run_setup_script(wazuh, *typed)
 
         assert result.returncode == 0, result.stderr
         # Again, for a new password: the script must know the role that it made.
         password = secrets.token_urlsafe(16)
-        again = _run_setup_script(*typed[:3], password, password)
+        again = _run_setup_script(wazuh, *typed[:3], password, password)
         assert again.returncode == 0, again.stderr
         assert "gets a new password" in again.stdout
         for method, path in (("PUT", "/limited"), ("PUT", "/limited/_doc/1")):

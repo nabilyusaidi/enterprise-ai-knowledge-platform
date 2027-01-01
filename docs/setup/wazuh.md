@@ -80,7 +80,7 @@ Every port is open to this PC only, not to the rest of the network.
 | 1514 | Events from agents |
 | 1515 | Enrolling a new agent |
 
-Enrolling an agent needs the password in `deploy/wazuh/local/authd.pass`. To add test machines and create alerts, see [Create alerts with the lab machines](lab-machines.md). To let a person see only the alerts of their team, see [this guide](live-search.md).
+Enrolling an agent needs the password in `deploy/wazuh/local/authd.pass`. To add test machines and create alerts, see [Create alerts with the lab machines](lab-machines.md). To let a person see only the alerts of their team, see [this guide](live-search.md). To store alerts with very long values or values of the wrong type too, see [Keep alerts with odd values](keep-odd-alerts.md).
 
 ## Stop, start and restart
 
