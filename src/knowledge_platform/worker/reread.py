@@ -39,7 +39,7 @@ def _arguments(given: list[str] | None) -> argparse.Namespace:
         prog="python -m knowledge_platform.worker.reread",
         description="Ask the worker to read one source again from the start.",
     )
-    parser.add_argument("source", help="for example runbooks")
+    parser.add_argument("source", help="for example assets")
     parser.add_argument("instance", help="the instance name from the pack's settings")
     parser.add_argument(
         "--remove-missing",
