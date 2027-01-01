@@ -35,11 +35,19 @@ CATALOG = text(
 
 @pytest.mark.anyio
 async def test_tables_in_the_code_match_the_migrations(owner_engine: AsyncEngine) -> None:
+    # Nothing uses these tables any more. A later migration drops them.
+    unused = {"documents", "chunks"}
+
+    def is_used(name: str | None, kind: str, _parents: object) -> bool:
+        return kind != "table" or name not in unused
+
     def differences(connection: Connection) -> list[object]:
-        return compare_metadata(MigrationContext.configure(connection), metadata)
+        context = MigrationContext.configure(connection, opts={"include_name": is_used})
+        return compare_metadata(context, metadata)
 
     async with owner_engine.connect() as connection:
         assert await connection.run_sync(differences) == []
+    assert not unused & set(metadata.tables)
 
 
 def test_a_document_without_embeddings_survives_the_migration(

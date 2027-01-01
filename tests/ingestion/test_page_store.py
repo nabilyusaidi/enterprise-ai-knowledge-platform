@@ -7,10 +7,18 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from wazuh_samples import ALERT_RECORDS, RUNBOOK_DOCUMENTS
 
-from knowledge_platform.connectors import MappedPage, PageStore, StoredPage
-from knowledge_platform.core import Document, PositionMovedError, Record, SourceRef
+from knowledge_platform.connectors import MappedPage, PageStore, StoredPage, read_source
+from knowledge_platform.core import (
+    Document,
+    PackSource,
+    PositionMovedError,
+    RawItem,
+    Record,
+    SourceRef,
+)
 from knowledge_platform.ingestion import DatabasePageStore, page_store
-from knowledge_platform.storage import ClaimLostError, load_documents, load_records
+from knowledge_platform.packs.wazuh.file_connector import FileConnector, FileItem
+from knowledge_platform.storage import ClaimLostError, load_records
 
 pytestmark = pytest.mark.anyio
 
@@ -31,13 +39,8 @@ def make_page(*items: Record, **changes: Any) -> MappedPage:  # noqa: ANN401
     return MappedPage(**(values | changes))
 
 
-def make_document_page(*items: Document, **changes: Any) -> MappedPage:  # noqa: ANN401
-    values = {"source": "runbooks", "instance": "samples", "item_type": Document}
-    return make_page(*items, **(values | changes))
-
-
 def make_store(engine: AsyncEngine, **options: Any) -> DatabasePageStore:  # noqa: ANN401
-    return DatabasePageStore(engine, embedding_model="fake-model@1", **options)
+    return DatabasePageStore(engine, **options)
 
 
 async def lose_claim(_connection: AsyncConnection) -> None:
@@ -71,19 +74,50 @@ async def test_deleted_items_go_and_count_as_changes(app_engine: AsyncEngine) ->
     assert await stored_refs(app_engine) == {SECOND.ref, THIRD.ref}
 
 
-async def test_a_document_is_stored_and_can_be_deleted(app_engine: AsyncEngine) -> None:
+async def test_documents_are_refused_and_nothing_is_kept(app_engine: AsyncEngine) -> None:
     store = make_store(app_engine)
-    document, other = RUNBOOK_DOCUMENTS[:2]
+    page = make_page(source="runbooks", item_type=Document, items=RUNBOOK_DOCUMENTS[:1])
 
-    await store.store_page(make_document_page(document, other))
-    await store.store_page(
-        make_document_page(deleted=(other.ref,), expected="1", cursor="2"),
+    with pytest.raises(TypeError, match="only records"):
+        await store.store_page(page)
+    with pytest.raises(TypeError, match="only records"):
+        await store.remove_missing("runbooks", "lab", Document, set(), expected=None)
+
+    assert await store.load_position("runbooks", "lab") is None
+
+
+async def test_a_position_that_an_older_version_saved_is_still_valid(
+    app_engine: AsyncEngine,
+) -> None:
+    """The exact text is fixed here. Another form would read every source again, or stop it."""
+    content = {"type": "machine", "name": "web-01"}
+    connector = FileConnector(
+        source="assets",
+        instance="lab",
+        read=lambda: [FileItem(source_id="machine:web-01", where="line 2", content=content)],
     )
+    saved = (
+        '{"version":1,"items":{"machine:web-01":'
+        '"2c6f611bf921b122ce8ef6f83c9bb9ebf3ad10a8849a339a5067254770f9f3db"}}'
+    )
+    async with app_engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO connector_positions (source, instance, cursor)"
+                " VALUES ('assets', 'lab', :cursor)"
+            ),
+            {"cursor": saved},
+        )
+    source = PackSource(source="assets", item_type=Record, mapping=_must_not_run)
 
-    async with app_engine.connect() as connection:
-        found = await load_documents(connection, [document.ref, other.ref])
-    assert set(found) == {document.ref}
-    assert found[document.ref].document == document
+    result = await read_source(connector, source, make_store(app_engine))
+
+    assert (result.stored, result.skipped) == (0, 0)
+    assert await make_store(app_engine).load_position("assets", "lab") == saved
+
+
+def _must_not_run(_raw: RawItem) -> Record:
+    pytest.fail("an unchanged item was read again")
 
 
 async def test_a_crash_before_the_end_loses_and_repeats_nothing(
@@ -175,21 +209,13 @@ async def test_missing_items_are_removed_from_this_source_only(app_engine: Async
     elsewhere = SECOND.model_copy(update={"ref": ref})
     await store.store_page(make_page(FIRST, SECOND))
     await store.store_page(make_page(elsewhere, instance="office"))
-    await store.store_page(make_document_page(*RUNBOOK_DOCUMENTS[:2]))
-    runbook = RUNBOOK_DOCUMENTS[0].ref
 
-    records = await store.remove_missing(
+    removed = await store.remove_missing(
         "wazuh", "lab", Record, {FIRST.ref.source_id}, expected="1"
     )
-    documents = await store.remove_missing(
-        "runbooks", "samples", Document, {runbook.source_id}, expected="1"
-    )
 
-    assert (records, documents) == (1, 1)
+    assert removed == 1
     assert await stored_refs(app_engine, [FIRST, SECOND, elsewhere]) == {FIRST.ref, ref}
-    async with app_engine.connect() as connection:
-        found = await load_documents(connection, [item.ref for item in RUNBOOK_DOCUMENTS])
-    assert set(found) == {runbook}
 
 
 async def test_a_lost_claim_removes_nothing(app_engine: AsyncEngine) -> None:

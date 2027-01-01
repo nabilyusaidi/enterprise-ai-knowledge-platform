@@ -22,7 +22,6 @@ from knowledge_platform.core import (
     Citation,
     Conclusion,
     DataAge,
-    DocumentQuery,
     FieldList,
     FieldSpec,
     FieldType,
@@ -30,7 +29,6 @@ from knowledge_platform.core import (
     FilterOperator,
     Guide,
     Investigation,
-    PassageEvidence,
     Proof,
     Record,
     RecordCount,
@@ -44,6 +42,7 @@ from knowledge_platform.core import (
     Verdict,
     VerdictRules,
 )
+from knowledge_platform.core.retrieval import DocumentQuery
 
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
 LABELS = frozenset({"soc"})
@@ -54,6 +53,8 @@ FIELDS = FieldList(
 FIRST, SECOND = 10, 11
 LONG_AGO = NOW - timedelta(minutes=120)
 AGE = DataAge(checked_at=NOW, newest_visible=NOW, newest_in_place=NOW)
+# The whole text, because a crash also says "unexpectedly".
+WRONG_TYPE = "The search returned something unexpected"
 COVERED = "This covers only records that this person may see."
 
 
@@ -109,10 +110,7 @@ class Sensors(FakeRetriever):
             return self._prepared(query)
         return await super().count_records(query)
 
-    async def search_documents(self, query: DocumentQuery) -> SearchResults[PassageEvidence]:
-        return self._prepared(query) or await super().search_documents(query)
-
-    def _prepared(self, query: RecordQuery | DocumentQuery) -> object:
+    def _prepared(self, query: RecordQuery) -> object:
         answer = self.answers.get(query.limit)
         if isinstance(answer, BaseException):
             raise answer
@@ -132,7 +130,7 @@ def query(limit: int = FIRST, *, room: str | None = "cellar", **changes: object)
 
 
 def check(
-    *searches: RecordQuery | RecordCount | DocumentQuery,
+    *searches: RecordQuery | RecordCount,
     name: str = "nearby",
     facts: tuple[str, ...] = (),
 ) -> Check:
@@ -454,35 +452,21 @@ def test_a_failed_search_does_not_stop_the_others_of_its_check() -> None:
         (query(), RetrievalError("secret-value"), "refused"),
         (query(), TemporaryRetrievalError("secret-value"), "Try again later"),
         (query(), RuntimeError("secret-value"), "RuntimeError"),
-        (query(), ["secret-value"], "unexpected"),
+        (query(), ["secret-value"], WRONG_TYPE),
         (
             query(),
-            SearchResults[PassageEvidence](
-                evidence=(
-                    PassageEvidence(
-                        ref=START.ref,
-                        kind="manual",
-                        title="secret-value",
-                        access_label="soc",
-                        passage=0,
-                        text="x",
-                        score=1.0,
-                    ),
-                ),
-                has_more=False,
-            ),
-            "unexpected",
+            SearchResults.model_construct(evidence=("secret-value",), has_more=False),
+            WRONG_TYPE,
         ),
         (query(), results(reading("secret-value", label="hr")), "may not see"),
-        (DocumentQuery(access_labels=LABELS, text="x", limit=FIRST), results(START), "unexpected"),
-        (RecordCount(query=query()), True, "unexpected"),
-        (RecordCount(query=query()), -1, "unexpected"),
-        (RecordCount(query=query()), "3", "unexpected"),
-        (RecordCount(query=query()), None, "unexpected"),
+        (RecordCount(query=query()), True, WRONG_TYPE),
+        (RecordCount(query=query()), -1, WRONG_TYPE),
+        (RecordCount(query=query()), "3", WRONG_TYPE),
+        (RecordCount(query=query()), None, WRONG_TYPE),
     ],
 )
 def test_a_failed_search_says_why_without_any_content(
-    search: RecordQuery | RecordCount | DocumentQuery,
+    search: RecordQuery | RecordCount,
     answer: object,
     problem: str,
     caplog: pytest.LogCaptureFixture,
@@ -497,6 +481,20 @@ def test_a_failed_search_says_why_without_any_content(
     assert result.verdict == "ask"
     assert "nearby" in caplog.text
     assert "secret-value" not in caplog.text + str(result)
+
+
+def test_a_check_that_asks_for_the_removed_document_search_is_refused() -> None:
+    """The plan of a check can still hold such a search, but nothing can run it."""
+    documents = DocumentQuery(access_labels=LABELS, text="brute force", limit=5)
+    sensors = Sensors()
+
+    result = run(check(documents), check(query(), name="other"), retriever=sensors)
+
+    refused, other = result.results
+    assert (refused.status, other.status) == (CheckStatus.FAILED, CheckStatus.FOUND)
+    assert refused.searches[0].problem == "The search was refused"
+    assert documents not in sensors.asked
+    assert result.verdict == "ask"
 
 
 @pytest.mark.parametrize(
@@ -541,7 +539,6 @@ def test_a_result_is_known_up_to_its_end_or_the_newest_record() -> None:
             query(room=None),
             RecordCount(query=query()),
             query(room="attic"),
-            DocumentQuery(access_labels=LABELS, text="x", limit=5),
         ),
         retriever=Sensors((START, here, elsewhere)),
     ).results[0]
@@ -554,7 +551,6 @@ def test_a_result_is_known_up_to_its_end_or_the_newest_record() -> None:
         here.occurred_at,
         # Another place than that of the record has no age of its own.
         elsewhere.occurred_at,
-        None,
     ]
     assert result.known_until == early
 
