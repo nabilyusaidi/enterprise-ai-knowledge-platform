@@ -17,7 +17,6 @@ from knowledge_platform.core.fields import (
 from knowledge_platform.core.items import (
     AccessLabel,
     FieldValue,
-    Number,
     Record,
     RequiredText,
     SourceRef,
@@ -133,7 +132,10 @@ class RecordQuery(ReadOnlyModel):
 
 
 class DocumentQuery(ReadOnlyModel):
-    """A search by keyword and meaning over documents, best match first."""
+    """Left from the removed document search, because `investigation.py` still names it.
+
+    No retriever can run it, so a check that asks for it fails.
+    """
 
     access_labels: AccessLabels
     text: RequiredText
@@ -142,7 +144,10 @@ class DocumentQuery(ReadOnlyModel):
 
 
 class Citation(ReadOnlyModel):
-    """Points back to a record, or to one passage of a document."""
+    """Points back to a record.
+
+    `passage` is always None now. Stored actions have it, and older ones can hold a number.
+    """
 
     ref: SourceRef
     passage: int | None = Field(default=None, ge=0)
@@ -160,26 +165,10 @@ class RecordEvidence(ReadOnlyModel):
         return Citation(ref=self.record.ref)
 
 
-class PassageEvidence(ReadOnlyModel):
-    """One passage of a document. `score` only compares results of the same search."""
-
-    ref: SourceRef
-    kind: RequiredText
-    title: RequiredText
-    access_label: AccessLabel
-    passage: int = Field(ge=0)
-    text: RequiredText
-    score: Number
-
-    @property
-    def citation(self) -> Citation:
-        return Citation(ref=self.ref, passage=self.passage)
+type Evidence = RecordEvidence
 
 
-type Evidence = RecordEvidence | PassageEvidence
-
-
-class SearchResults[EvidenceT: (RecordEvidence, PassageEvidence)](ReadOnlyModel):
+class SearchResults[EvidenceT: RecordEvidence](ReadOnlyModel):
     """What was found. `has_more` is true when the limit cut the list short.
 
     `unreadable` counts the items that belong in this list but could not be read.
@@ -202,5 +191,3 @@ class Retriever(Protocol):
     async def count_records(self, query: RecordQuery) -> int:
         """Count every match, also one that cannot be read. `limit` is ignored."""
         ...
-
-    async def search_documents(self, query: DocumentQuery) -> SearchResults[PassageEvidence]: ...

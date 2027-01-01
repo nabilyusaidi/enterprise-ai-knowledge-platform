@@ -4,7 +4,7 @@ The contracts between the parts of the platform. They live in `knowledge_platfor
 
 ## Records and documents
 
-Every source is mapped to one or both of two shapes. A **record** has fixed fields and is searched mostly by exact filters. A **document** is free text and is searched by meaning.
+Every source is mapped to one or both of two shapes. A **record** has fixed fields and is searched mostly by exact filters. A **document** is free text, such as a runbook. It is read from its file and not stored in the database.
 
 | Field | Record | Document | Meaning |
 | --- | --- | --- | --- |
@@ -124,20 +124,19 @@ Every call to a source has a timeout, set inside the connector.
 
 ## Retrieval
 
-Retrieval finds evidence and never writes answers. There are three ways to ask:
+Retrieval finds evidence and never writes answers. There are two ways to ask:
 
 | Method | Takes | Gives back |
 | --- | --- | --- |
 | `search_records` | `RecordQuery`: exact filters and a time range, over one source | Records, newest first, or oldest first with `oldest_first` |
 | `count_records` | The same `RecordQuery` | How many match, ignoring the limit |
-| `search_documents` | `DocumentQuery`: search text | Passages of documents, best match first |
 
-Records are found by exact filters only. Documents are found by keyword and by meaning. A question that needs both runs both searches.
+Records are found by exact filters only. There is no search over documents.
 
 Rules:
 
 - **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted. In a live search, Wazuh decides as well: see [Live alerts from Wazuh](#live-alerts-from-wazuh).
-- **Every result has a `citation`**: the `ref` of the record, or the `ref` of the document and the number of the passage.
+- **Every result has a `citation`**: the `ref` of the record. Its `passage` is always empty now. It stays because every stored action has it, and older ones can hold a number.
 - **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
 - **A search has a maximum size:** 20 filters, 50 kinds, 100 values in one `any_of` and 1,000 characters in a filter text, a kind or a source. A larger one is refused before it reaches the database. In our own database a search also stops at the time limit in the settings, and after about 70 seconds at the latest.
 - **A failed search raises `RetrievalError`.** It is a `TemporaryRetrievalError` when trying again later can help, for example after a timeout. Only the live search makes that difference. The message never contains search text or details from the source.
@@ -145,9 +144,8 @@ Rules:
 - **The time range includes `occurred_from` and stops before `occurred_before`**, so two ranges side by side never count an item twice.
 - **A record without a time never matches a time range.** In a search without a range it comes last, whether the order is newest or oldest first. PostgreSQL puts empty times first in a newest-first search, so the query has to ask for them last.
 - **Records with the same time have a fixed order.** In our own database, the one stored first counts as the oldest, also among records without a time. In a live search, the lower alert id does.
-- **`kinds` narrows the search** to any of the kinds listed, for example `runbook`. Left empty, it means all kinds.
+- **`kinds` narrows the search** to any of the kinds listed, for example `alert`. Left empty, it means all kinds.
 - **A record must match every filter.** A record without the field does not match.
-- **`score` only compares results of the same search.** It is not a percentage.
 
 A record query names one `source`, because field names belong to the pack for that source.
 
@@ -198,7 +196,7 @@ Who sees what:
 What is sent:
 
 - **One fixed kind of request**, a search over `wazuh-alerts-*`. A count is the same request without alerts, because the indexer's own count does not say when it ran out of time. Fetching by id is the same request too.
-- **Only alerts can be searched.** Another source and `search_documents` raise `RetrievalError`.
+- **Only alerts can be searched.** Another source raises `RetrievalError`.
 
 Differences from an exact search over mapped alerts:
 
@@ -416,7 +414,7 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 | `CheckPlan` part | Example |
 | --- | --- |
 | `facts`: read from the record itself, without a search | "The address is inside our network" |
-| `searches`: a `RecordQuery`, a `RecordCount` or a `DocumentQuery` | Alerts from the same address in the last 30 days |
+| `searches`: a `RecordQuery` or a `RecordCount` | Alerts from the same address in the last 30 days |
 
 - **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The result says the check did not apply. It is never left out without a word.
 - **A check cannot widen access.** `check.plan(given)` raises `AccessLabelError` when the record or a search has a label that was not given.
@@ -535,7 +533,6 @@ checked.claims, checked.removed
 - **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
 - **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
 - **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
-- **For a passage of a document, each word of it counts.**
 - **A check that did not run in full lends no values** to a claim that also cites an alert.
 
 ### Saved evidence
@@ -543,7 +540,7 @@ checked.claims, checked.removed
 | Value | Meaning |
 | --- | --- |
 | `ref` | Source, instance and id of the item |
-| Copy | The record or passage as the person saw it |
+| Copy | The record as the person saw it |
 | Hash of the copy | SHA-256 of the copy as JSON with sorted keys |
 | Hash of the source | SHA-256 of the item as the source sent it, before mapping, written the same way |
 | `read_at` | When it was read |
@@ -553,7 +550,7 @@ checked.claims, checked.removed
 - **The search has to supply the hash of the source.** Today `search_records` returns mapped records only, and `fetch_alerts` returns the hash too. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
 - **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids). Nothing uses it yet. #114 and #117 will.
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
-- **Runbooks and assets are saved the same way.** Their file is read again to compare.
+- **Assets are saved the same way.** Their file is read again to compare. A runbook cannot be saved as evidence now, because evidence is always a record.
 
 Storing it is built. The functions are in `knowledge_platform.storage`, and nothing uses them yet. Each one that reads or writes uses the caller's transaction.
 
@@ -572,7 +569,8 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 - **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so nothing may show a copy before that check is built (#114).
 - **Only the copy has a hash that is checked.** A damaged hash of the source makes an alert look changed. Damaged times are not noticed.
 - **The order of the fields is not kept**, because the JSON has sorted keys.
-- **A change to `RecordEvidence` or `PassageEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
+- **A change to `RecordEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
+- **A stored passage of a document counts as a damaged copy**, because its type was removed (#125). Its id is in `damaged` and in the log, and the other copies in the list still load.
 - **Rows are only added.** The platform's database account cannot change or delete saved evidence.
 - **A copy that would not read back unchanged is refused**, for example one with half of a surrogate pair. The hash of the source accepts such text, because a source can send it.
 - **Errors leave out the content.** `save_evidence` raises `EvidenceNotSavedError` without the database error, which holds the copy. `is_outage` says whether the database could not be used at all.

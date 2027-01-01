@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from knowledge_platform.core import (
     Evidence,
-    PassageEvidence,
     RawItem,
     Record,
     RecordEvidence,
@@ -60,14 +59,15 @@ def record(title: str = CONTENT, *, label: str = "soc") -> RecordEvidence:
     )
 
 
-PASSAGE = PassageEvidence(
-    ref=SourceRef(source="runbooks", instance="repository", source_id="ssh.md"),
-    kind="runbook",
-    title="SSH",
-    access_label="soc",
-    passage=2,
-    text="Open a ticket.",
-    score=0.8,
+OTHER = RecordEvidence(
+    record=Record(
+        ref=SourceRef(source="tickets", instance="office", source_id="42"),
+        kind="ticket",
+        title="SSH",
+        access_label="soc",
+        occurred_at=None,
+        fields={"state": "open"},
+    )
 )
 WITHOUT_TIME = RecordEvidence(
     record=Record(ref=REF, kind="asset", title="web-01", access_label="soc", occurred_at=None)
@@ -111,12 +111,12 @@ async def insert_copy(engine: AsyncEngine, copy_json: str) -> UUID:
 async def test_evidence_reads_back_unchanged_in_the_order_asked_for(
     app_engine: AsyncEngine,
 ) -> None:
-    items = (record(), PASSAGE, WITHOUT_TIME)
+    items = (record(), OTHER, WITHOUT_TIME)
     first, second, third = await save(app_engine, *items)
 
     found = await load(app_engine, third, first, second, first)
 
-    assert [saved.evidence for saved in found.evidence] == [WITHOUT_TIME, record(), PASSAGE]
+    assert [saved.evidence for saved in found.evidence] == [WITHOUT_TIME, record(), OTHER]
     # Equality treats 1e16 and 10**16 as the same value.
     assert repr(found.evidence[1].evidence) == repr(record())
     assert [saved.evidence_id for saved in found.evidence] == [third, first, second]
@@ -195,11 +195,6 @@ def unchecked_record(**changes: object) -> RecordEvidence:
     return RecordEvidence.model_construct(record=Record.model_construct(**values | changes))
 
 
-def unchecked_passage(**changes: object) -> PassageEvidence:
-    values = {name: getattr(PASSAGE, name) for name in PassageEvidence.model_fields}
-    return PassageEvidence.model_construct(**values | changes)
-
-
 @pytest.mark.parametrize("odd", [HALF_PAIR, TWO_HALVES, f"{CONTENT}\x00"])
 @pytest.mark.parametrize(
     "build",
@@ -210,8 +205,7 @@ def unchecked_passage(**changes: object) -> PassageEvidence:
         lambda odd: unchecked_record(fields={odd: "v"}),
         lambda odd: unchecked_record(fields={"x": odd}),
         lambda odd: unchecked_record(fields={"x": (odd,)}),
-        lambda odd: unchecked_passage(text=odd),
-        lambda odd: unchecked_passage(title=odd),
+        lambda odd: unchecked_record(access_label=odd),
     ],
 )
 async def test_a_copy_that_would_not_read_back_is_refused_without_its_content(
@@ -226,7 +220,7 @@ async def test_a_copy_that_would_not_read_back_is_refused_without_its_content(
     async with app_engine.begin() as connection:
         error = None
         try:
-            await save_evidence(connection, [new(PASSAGE), item])
+            await save_evidence(connection, [new(OTHER), item])
         except (EvidenceNotSavedError, ValueError) as caught:
             error = caught
         count = await connection.scalar(text("SELECT count(*) FROM saved_evidence"))
@@ -250,7 +244,7 @@ async def test_odd_but_possible_text_reads_back_unchanged(
                 update={"title": odd, "fields": {odd: odd, "list": [odd]}}
             )
         ),
-        PASSAGE.model_copy(update={"text": odd}),
+        RecordEvidence(record=OTHER.record.model_copy(update={"title": odd})),
     )
 
     found = await load(app_engine, *await save(app_engine, *items))
@@ -282,7 +276,7 @@ async def test_a_damaged_copy_is_found_and_not_shown(
     caplog: pytest.LogCaptureFixture,
     damage: str,
 ) -> None:
-    broken, whole = await save(app_engine, record(), PASSAGE)
+    broken, whole = await save(app_engine, record(), OTHER)
     # Only the owner can do this. The app account cannot.
     await run(
         owner_engine,
@@ -322,21 +316,36 @@ STORED_RECORD = (
 )
 STORED_PASSAGE = (
     '{"access_label": "soc", "kind": "runbook", "passage": 2, "ref": {"instance": "repository",'
-    ' "source": "runbooks", "source_id": "ssh.md"}, "score": 0.8, "text": "Open a ticket.",'
+    ' "source": "runbooks", "source_id": "ssh.md"}, "score": 0.8, "text": "markcontent",'
     ' "title": "SSH"}'
 )
 
 
-@pytest.mark.parametrize("copy_json", [STORED_RECORD, STORED_PASSAGE])
 async def test_evidence_in_the_first_stored_form_can_still_be_read(
-    app_engine: AsyncEngine, copy_json: str
+    app_engine: AsyncEngine,
 ) -> None:
     """Evidence is kept for 12 months. When this fails, a change to its types needs a default."""
-    evidence_id = await insert_copy(app_engine, copy_json)
+    evidence_id = await insert_copy(app_engine, STORED_RECORD)
 
     found = await load(app_engine, evidence_id)
 
     assert [saved.evidence_id for saved in found.evidence] == [evidence_id]
+
+
+async def test_a_stored_passage_is_damaged_and_the_rest_of_the_list_still_loads(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Older versions could save a passage of a document. This version has no type for it."""
+    first = await insert_copy(app_engine, STORED_RECORD)
+    passage = await insert_copy(app_engine, STORED_PASSAGE)
+    (last,) = await save(app_engine, OTHER)
+
+    found = await load(app_engine, first, passage, last)
+
+    assert [saved.evidence_id for saved in found.evidence] == [first, last]
+    assert (found.damaged, found.unavailable) == ((passage,), ())
+    assert f"Saved evidence cannot be read evidence_id={passage}" in caplog.text
+    assert CONTENT not in caplog.text + repr(found.damaged)
 
 
 async def test_a_damaged_copy_is_reported_whatever_the_labels(
@@ -405,8 +414,8 @@ async def test_the_app_account_cannot_change_or_delete_evidence(
 async def test_the_database_sets_when_evidence_was_saved(app_engine: AsyncEngine) -> None:
     async with app_engine.begin() as connection:
         started = await connection.scalar(text("SELECT now()"))
-        first = await save_evidence(connection, [new(record()), new(PASSAGE)])
-        second = await save_evidence(connection, [new(PASSAGE)])
+        first = await save_evidence(connection, [new(record()), new(OTHER)])
+        second = await save_evidence(connection, [new(OTHER)])
 
     found = await load(app_engine, *first, *second)
 

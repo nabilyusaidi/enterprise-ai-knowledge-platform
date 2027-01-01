@@ -15,7 +15,6 @@ from fake_retriever import FakeRetriever
 from wazuh_samples import ALERT_RECORDS, ALERTS, RAW_ALERTS
 
 from knowledge_platform.core import (
-    DocumentQuery,
     FieldCheckError,
     RecordQuery,
     RetrievalError,
@@ -131,7 +130,8 @@ async def matching_ids(*filters: tuple[str, str, object], **changes: object) -> 
 def test_follows_the_retriever_contract() -> None:
     retriever: Retriever = search_on(Server())
 
-    assert callable(retriever.search_documents)
+    assert callable(retriever.search_records)
+    assert callable(retriever.count_records)
 
 
 async def test_every_value_of_every_field_finds_what_the_mapped_samples_hold() -> None:
@@ -400,17 +400,14 @@ async def test_other_labels_and_kinds_find_nothing_without_a_request(
     assert server.bodies == []
 
 
-async def test_another_source_or_a_document_search_is_an_error() -> None:
+async def test_another_source_is_an_error() -> None:
     server = Server()
     search = search_on(server)
-    documents = DocumentQuery.model_validate({"access_labels": ["soc"], "text": "ssh", "limit": 5})
 
     with pytest.raises(RetrievalError, match="alerts"):
         await search.search_records(make_query(source="assets"))
     with pytest.raises(RetrievalError, match="alerts"):
         await search.count_records(make_query(source="assets"))
-    with pytest.raises(RetrievalError, match="documents"):
-        await search.search_documents(documents)
     assert server.bodies == []
 
 

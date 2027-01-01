@@ -7,14 +7,12 @@ from pydantic import ValidationError
 
 from knowledge_platform.core import (
     Citation,
-    DocumentQuery,
     FieldCheckError,
     FieldList,
     FieldSpec,
     FieldType,
     Filter,
     FilterOperator,
-    PassageEvidence,
     Record,
     RecordEvidence,
     RecordQuery,
@@ -68,34 +66,17 @@ class BrokenRetriever(FakeRetriever):
         raise RetrievalError("the database did not answer")
 
 
-PASSAGE = PassageEvidence(
-    ref=SourceRef(source="runbooks", instance="repo", source_id="ssh.md"),
-    kind="runbook",
-    title="SSH brute force",
-    access_label="soc",
-    passage=2,
-    text="Check for a successful login.",
-    score=0.8,
-)
-
-
 def retriever(*records: Record) -> Retriever:
-    return FakeRetriever(FIELDS, records, [PASSAGE])
+    return FakeRetriever(FIELDS, records)
 
 
 def test_every_result_cites_its_source() -> None:
     async def search() -> list[Citation]:
         engine = retriever(alert(1))
         records = await engine.search_records(record_query())
-        documents = await engine.search_documents(
-            DocumentQuery(access_labels=frozenset({"soc"}), text="brute force", limit=5)
-        )
-        return [item.citation for item in (*records.evidence, *documents.evidence)]
+        return [item.citation for item in records.evidence]
 
-    assert asyncio.run(search()) == [
-        Citation(ref=alert(1).ref, passage=None),
-        Citation(ref=PASSAGE.ref, passage=2),
-    ]
+    assert asyncio.run(search()) == [Citation(ref=alert(1).ref)]
 
 
 def test_items_with_another_label_are_never_returned_or_counted() -> None:
@@ -161,14 +142,11 @@ def test_each_operator_selects_the_right_records(
     assert asyncio.run(engine.count_records(record_query(filters=[item]))) == expected
 
 
-def test_kinds_narrow_both_searches() -> None:
+def test_kinds_narrow_a_search() -> None:
     engine = retriever(alert(1))
-    documents = DocumentQuery(
-        access_labels=frozenset({"soc"}), text="ssh", kinds=frozenset({"article"}), limit=5
-    )
 
     assert asyncio.run(engine.count_records(record_query(kinds=["ticket"]))) == 0
-    assert asyncio.run(engine.search_documents(documents)).evidence == ()
+    assert asyncio.run(engine.count_records(record_query(kinds=["ticket", "alert"]))) == 1
 
 
 def test_oldest_first_gives_what_happened_next() -> None:
@@ -215,8 +193,6 @@ def test_a_wrong_number_of_unreadable_items_is_refused(unreadable: object) -> No
 def test_a_search_needs_valid_access_labels(labels: object) -> None:
     with pytest.raises(ValidationError, match="access_labels"):
         record_query(access_labels=labels)
-    with pytest.raises(ValidationError, match="access_labels"):
-        DocumentQuery.model_validate({"access_labels": labels, "text": "ssh", "limit": 5})
 
 
 def test_access_labels_have_no_default() -> None:
