@@ -278,19 +278,28 @@ class Checklist(ReadOnlyModel):
     def checks_for(self, record: Record) -> tuple[Check, ...]:
         """The checks in the order for this record.
 
-        Raises CheckError when `order` fails, or does not name every check once.
+        Raises CheckError when `order` fails, or does not return a tuple with every check once.
         """
         if self.order is None:
             return self.checks
         checks = {check.name: check for check in self.checks}
+        crash = None
         try:
-            names = tuple(self.order(record))
-            is_complete = len(names) == len(checks) and set(names) == set(checks)
+            names = self.order(record)
+            # A set has another order in each run, so only a tuple is accepted.
+            is_complete = (
+                isinstance(names, tuple)
+                and len(names) == len(checks)
+                and set(names) == set(checks)
+            )
         except Exception as error:  # noqa: BLE001
             # Record content decides what the function meets, and the checks must still run.
-            raise CheckError(f"the order of the checks failed: {describe_crash(error)}") from None
+            crash = describe_crash(error)
+        # Raised here, because an error raised above would keep the first one and its text.
+        if crash is not None:
+            raise CheckError(f"the order of the checks failed: {crash}")
         if not is_complete:
-            raise CheckError("the order of the checks does not name every check once")
+            raise CheckError("the order of the checks is not a tuple that names every check once")
         return tuple(checks[name] for name in names)
 
 

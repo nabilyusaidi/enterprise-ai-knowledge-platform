@@ -356,7 +356,11 @@ def test_the_checks_run_in_the_order_the_checklist_gives() -> None:
     assert result.warnings == (COVERED,)
 
 
-@pytest.mark.parametrize("order", [crash, lambda record: ("urgent",)], ids=["crash", "too few"])
+@pytest.mark.parametrize(
+    "order",
+    [crash, lambda record: ("urgent",), lambda record: {"urgent", "nearby"}],
+    ids=["crash", "too few", "a set"],
+)
 def test_a_wrong_order_gives_a_warning_and_every_check_still_runs(
     order: Callable[[Record], tuple[str, ...]], caplog: pytest.LogCaptureFixture
 ) -> None:

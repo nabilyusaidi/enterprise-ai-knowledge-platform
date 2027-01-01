@@ -285,6 +285,9 @@ def test_a_checklist_can_order_its_checks_for_each_record() -> None:
         ("same_sensor", "unknown"),
         ("same_sensor", ["what_to_do"]),
         None,
+        # A set has no order of its own.
+        {"same_sensor", "what_to_do"},
+        frozenset({"same_sensor", "what_to_do"}),
     ],
 )
 def test_an_order_must_name_every_check_once(names: object) -> None:
@@ -292,6 +295,21 @@ def test_an_order_must_name_every_check_once(names: object) -> None:
 
     with pytest.raises(CheckError, match="order of the checks"):
         ordered(lambda given: names).checks_for(record)
+
+
+def test_an_order_that_crashes_attaches_nothing_to_its_error() -> None:
+    sensor = secrets.token_urlsafe()
+    record = to_record(raw_reading({"sensor": sensor, "value": 7}))
+
+    def broken(given: Record) -> tuple[str, ...]:
+        raise KeyError(given.fields["sensor"])
+
+    with pytest.raises(CheckError, match="KeyError") as caught:
+        ordered(broken).checks_for(record)
+
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+    assert sensor not in text_of_error_and_attached(caught.value)
 
 
 @pytest.mark.parametrize("planner", [same_sensor, what_to_do])
