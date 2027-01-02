@@ -31,11 +31,10 @@ From `deploy/platform`:
 ```bash
 docker compose exec database psql --host=127.0.0.1 --username=knowledge_app --dbname=knowledge --command="
   SELECT (SELECT count(*) FROM records WHERE source = 'wazuh') AS alerts,
-         (SELECT count(*) FROM records WHERE source = 'assets') AS assets,
-         (SELECT count(*) FROM documents) AS documents"
+         (SELECT count(*) FROM records WHERE source = 'assets') AS assets"
 ```
 
-The answer is 110, 7 and 0. In a database that an older version filled, the last number is the runbooks it stored, see [Upgrade](worker.md#upgrade).
+The answer is 110 and 7.
 
 `docker compose restart worker` compares every file with what was read before. Nothing is stored twice, and the numbers stay the same.
 

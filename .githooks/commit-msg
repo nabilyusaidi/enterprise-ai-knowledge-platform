@@ -4,7 +4,7 @@
 set -euo pipefail
 
 TYPES="feat|fix|refactor|docs|test|chore|perf|ci"
-SCOPES="core|connectors|embedding|storage|ingestion|retrieval|agent|packs|api|worker"
+SCOPES="core|connectors|storage|ingestion|retrieval|agent|packs|api|worker"
 SCOPES="$SCOPES|decisions|design|deps|repo"
 MAX_LENGTH=72
 

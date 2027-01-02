@@ -7,6 +7,7 @@ import pytest
 
 DEPLOY_FOLDER = Path(__file__).parents[1] / "deploy" / "platform"
 SETUP_TIMEOUT_SECONDS = 10
+COMPOSE_TIMEOUT_SECONDS = 30
 PRIVATE_FILE = 0o600
 # The setup script finds these commands and the stand-in for Docker, and no others.
 ALLOWED_COMMANDS = ("bash", "cat", "dirname", "grep", "mktemp", "mv", "openssl", "rm")
@@ -147,3 +148,37 @@ def test_the_server_opens_one_port_only() -> None:
     text = (DEPLOY_FOLDER / "compose.yaml").read_text(encoding="utf-8")
 
     assert text.count(":5432") == 1
+
+
+def test_an_old_settings_file_with_the_port_of_the_embedding_server_still_works(
+    tmp_path: Path,
+) -> None:
+    docker = shutil.which("docker")
+    if docker is None:
+        reason = "Docker is not installed"
+        if os.environ.get("CI"):
+            pytest.fail(reason)
+        pytest.skip(reason)
+    old = tmp_path / "old-settings"
+    names = ("DATABASE_ADMIN_PASSWORD", "DATABASE_OWNER_PASSWORD", "DATABASE_APP_PASSWORD")
+    made_up = [f"{name}=made-up" for name in names]
+    old.write_text("\n".join([*made_up, "EMBEDDINGS_PORT=8090"]), encoding="utf-8")
+
+    def compose(question: str) -> set[str]:
+        """Ask Compose for the names that it reads from the file, never for values."""
+        command = (docker, "compose", "--env-file", str(old), "--profile", "*", "config", question)
+        result = subprocess.run(  # noqa: S603 - only reads the file in this repository
+            command,
+            cwd=DEPLOY_FOLDER,
+            capture_output=True,
+            text=True,
+            timeout=COMPOSE_TIMEOUT_SECONDS,
+            check=False,
+            env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stderr == ""
+        return set(result.stdout.split())
+
+    assert compose("--services") == {"database", "migrate", "worker"}
+    assert compose("--volumes") == {"database-data"}

@@ -132,58 +132,5 @@ services:
         max-size: 10m
         max-file: "3"
 
-  # Turns text into embeddings. Needs an NVIDIA GPU, so it starts only when asked for:
-  # docker compose up --detach --wait embeddings
-  # Guide: docs/setup/embeddings.md
-  embeddings:
-    profiles: [embeddings]
-    # Text Embeddings Inference 1.10.1
-    image: ghcr.io/huggingface/text-embeddings-inference:cuda-1.10.1@sha256:e61b9db3c92578a7a87b2938fd2bef731bc342c7cdff2f21b31e74fc10155c44
-    command:
-      - --model-id=Qwen/Qwen3-Embedding-0.6B
-      - --revision=97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3
-      # Text that is too long gives an error. By default its end is dropped without one.
-      - --auto-truncate=false
-      # As long as the longest text the model accepts, or the server refuses to start.
-      - --max-batch-tokens=32768
-      - --json-output
-    # Not for ever: a start that runs out of memory would repeat and slow down the whole machine.
-    restart: on-failure:3
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    # The first start compiles code for the GPU, which takes far more memory than running.
-    mem_limit: 4g
-    memswap_limit: 6g
-    pids_limit: 512
-    # Open to this machine only.
-    ports:
-      - "127.0.0.1:${EMBEDDINGS_PORT:-8090}:80"
-    environment:
-      # Keeps the compiled GPU code, so only the first start is slow.
-      CUDA_CACHE_PATH: /data/cuda-cache
-    volumes:
-      - embedding-models:/data
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
-    healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "4", "http://127.0.0.1:80/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      # The first start downloads the model and compiles for about five minutes.
-      start_period: 10m
-      start_interval: 2s
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-
 volumes:
   database-data:
-  embedding-models:

@@ -21,6 +21,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg import sql
+from table_rows import DOCUMENT_ROWS, ROWS
 
 from knowledge_platform.storage import DatabaseAccount, DatabaseSettings, metadata
 from knowledge_platform.storage.migrate import migrate
@@ -33,27 +34,6 @@ PRIVATE_FOLDER = 0o700
 BACKUP_NAME = re.compile(r"knowledge-\d{8}T\d{6}Z\.dump")
 # A value as it could stand in a log line. It must be in the restored rows and nowhere else.
 STORED_TEXT = "tab\t, line\nbreak, \\. and 'quotes' – ünï"
-ROWS = (
-    "INSERT INTO connector_positions (source, instance, cursor) VALUES ('wazuh', 'lab', 'c-1')",
-    "INSERT INTO jobs (kind, key, payload, max_attempts) VALUES ('sync', 'k', '{\"a\": 1}', 3)",
-    "INSERT INTO action_cases (case_id, source, instance, action, approval, reason, citations,"
-    " access_labels) VALUES ('case-1', 'wazuh', 'lab', 'open_ticket', 'before', 'why', '[]',"
-    " '{soc}')",
-    "INSERT INTO action_log (case_id, step, event, at, comment, status)"
-    " VALUES ('case-1', 1, 'proposed', now(), '', 'waiting_for_approval')",
-    "INSERT INTO records (source, instance, source_id, kind, title, access_label, fields,"
-    " content_hash) VALUES ('wazuh', 'lab', 'r-1', 'alert', %(text)s, 'soc', '{\"level\": 5}',"
-    " '\\x00ff')",
-    "INSERT INTO documents (source, instance, source_id, kind, title, access_label, updated_at,"
-    " text, metadata, content_hash, chunks_hash)"
-    " VALUES ('wazuh', 'lab', 'd-1', 'runbook', 't', 'soc', now(), %(text)s, '{}', '\\x01',"
-    " '\\x02')",
-    "INSERT INTO chunks (document_id, passage, section, text, embedding, embedding_model,"
-    " splitting_version) SELECT id, 0, 'A > B', 'x',"
-    " ('[' || repeat('2.5,', 1023) || '-3]')::vector, 'model', '1' FROM documents",
-    "INSERT INTO saved_evidence (id, copy_json, copy_hash, source_hash, read_at)"
-    " VALUES (gen_random_uuid(), %(text)s, sha256('copy'), sha256('source'), now())",
-)
 
 
 @dataclass(frozen=True)
@@ -217,6 +197,39 @@ def test_a_restored_server_is_the_same(
             assert row is not None
             assert row[0] > 0, f"add a row for {table.name} to ROWS"
         assert connection.execute("SELECT title FROM records").fetchone() == (STORED_TEXT,)
+
+
+def _rows(server: Server) -> dict[str, list[tuple[object, ...]]]:
+    """Every row of every table that the code has."""
+    with server.connect(DatabaseAccount.OWNER) as connection:
+        return {
+            table.name: connection.execute(
+                sql.SQL("SELECT * FROM {} ORDER BY 1, 2").format(sql.Identifier(table.name))
+            ).fetchall()
+            for table in metadata.sorted_tables
+        }
+
+
+def test_a_backup_from_before_the_documents_were_dropped_can_be_restored_and_updated(
+    empty_server: Server, tmp_path: Path
+) -> None:
+    migrate(empty_server.settings(), revision="0011")
+    with empty_server.connect(DatabaseAccount.APP) as connection:
+        for statement in ROWS + DOCUMENT_ROWS:
+            connection.execute(statement, {"text": STORED_TEXT})
+    before = _rows(empty_server)
+    assert all(before.values())
+    file = empty_server.back_up(tmp_path / "backups")
+    _empty(empty_server)
+
+    empty_server.restore(file)
+
+    counts = "SELECT (SELECT count(*) FROM documents), (SELECT count(*) FROM chunks)"
+    assert empty_server.admin_sql(counts).strip() == "2|2"
+    migrate(empty_server.settings())
+    left = "SELECT to_regclass('documents') IS NULL AND to_regclass('chunks') IS NULL"
+    assert empty_server.admin_sql(left).strip() == "t"
+    assert _rows(empty_server) == before
 
 
 def test_the_restored_accounts_have_the_same_rights(empty_server: Server, backup: Path) -> None:

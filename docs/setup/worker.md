@@ -78,9 +78,27 @@ An older worker cannot run beside a newer one. Do these steps in this order. Wit
 
 ### From a version that read runbooks
 
-Older versions also stored runbooks and made embeddings for them. The worker no longer does either.
+Older versions also stored runbooks and made embeddings for them, with an embedding server of their own. All of that is gone.
 
-- **The old `.env` still works.** You can delete these settings from it, because nothing reads them: `EMBEDDINGS_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_BATCH_SIZE`, `EMBEDDINGS_TIMEOUT_SECONDS` and `PACK_WAZUH__RUNBOOKS_FOLDER`. Also take `runbooks` out of `WORKER_SOURCE_INTERVALS`. Until then the worker logs a warning about it at each start.
-- **Runbooks that are already stored stay in the database**, but are not updated any more. A later version deletes them. The runbook files are not touched.
+- **Step 4 deletes the stored documents**, with their chunks and embeddings. Your source files, such as the runbooks, are not touched. Alerts, assets, actions, saved evidence and the positions of the worker stay as they are.
+- **The backup of step 1 is the only way to get the stored documents back.** It still holds them, and so does every older backup. To use them, restore it with the code from before the update. The migrations of this version delete them again.
+- **The first backup after the update can be much smaller.** If it is less than half the size of the largest older one, `backup.sh` warns and keeps every old backup. That is expected once here. When the new backup is right, move the old ones away yourself, or the warning comes back each time.
+- **The old `.env` still works.** You can delete these settings from it, because nothing reads them: `EMBEDDINGS_PORT`, `EMBEDDINGS_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_BATCH_SIZE`, `EMBEDDINGS_TIMEOUT_SECONDS` and `PACK_WAZUH__RUNBOOKS_FOLDER`. Also take `runbooks` out of `WORKER_SOURCE_INTERVALS`. Until then the worker logs a warning about it at each start.
 - **An error line about a job can appear after the first start.** A read or reread of the runbooks that the old worker left open ends with `UnknownSource` in the log. Nothing needs to be done, also when the line says to ask for the reread again.
-- **The embedding server can be stopped**, from `deploy/platform`: `docker compose rm --stop embeddings`.
+
+#### Remove the old embedding server
+
+Only needed if you ever started it. Nothing removes it by itself: its container can keep running, and its volume with the model stays on the disk, also after `docker compose down --volumes`. Docker Compose does not know the server any more, so it warns with `Found orphan containers` while that container exists. These commands do not touch the database.
+
+```bash
+docker rm --force knowledge-platform-embeddings-1
+docker volume rm knowledge-platform_embedding-models
+```
+
+The second command deletes the downloaded model and the code that was compiled for the GPU. If you set `COMPOSE_PROJECT_NAME`, both names start with its value instead of `knowledge-platform`.
+
+The image takes about 8 GB. To delete it too:
+
+```bash
+docker image rm ghcr.io/huggingface/text-embeddings-inference@sha256:e61b9db3c92578a7a87b2938fd2bef731bc342c7cdff2f21b31e74fc10155c44
+```
