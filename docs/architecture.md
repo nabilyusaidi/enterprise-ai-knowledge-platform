@@ -201,12 +201,13 @@ The checks `who_acted` and `was_planned` give facts to a person. They apply to a
 | `who_acted` | `activity`, `acting_account` and `machine` of the alert. Of earlier commands: `activity`, `machine`, `acting_account`, `command`. Of earlier sign-ins: `activity`, `machine`, `account`, `source_ip` |
 | `was_planned` | `activity`, `machine` and `log` of the alert, and its time |
 
-- **A person is named only when the alert itself names one**, in `acting_account`. None of the saved alerts about a change does, and file alerts never do.
-- **Otherwise the result says that it is not known.** It then shows administrator commands and sign-ins on that machine as possible leads, not as proof. The time range is that of `just_before`: 60 minutes for commands and 2 hours for sign-ins. For each account, and for each address it signed in from, the newest one is shown, up to three of each kind. The others are counted.
-- **Planned work comes from `surroundings.toml`.** That file has a kind for software updates only. For a new account, a new service or a file, the result always says that planned work could not be checked. It says the same for software when no update is listed for that machine.
+- **A person is named only when the alert itself names one**, in `acting_account`. The alerts about a change in `samples/wazuh/alerts/` and in the building cases do not, and file alerts never do.
+- **Otherwise the result says that it is not known.** It then shows administrator commands and sign-ins on that machine as possible leads, not as proof. The time range is that of `just_before`: 60 minutes for commands and 2 hours for sign-ins. For each account, and for each address it signed in from, the newest one is shown, up to three of each kind, and every account comes once before one comes again. The others that were found are counted. A search returns the newest 100, so with more than that an older person can be missing.
+- **Planned work comes from `surroundings.toml`.** Of these changes, that file has a kind only for software updates. For a new account, a new service or a file, the result always says that planned work could not be checked. It says the same for software when no update is listed for that machine.
 - **The result never says that a change was not planned.** A time that does not fit is shown as that, because the list can be incomplete. An update that fits does not show that the change is harmless.
-- **No verdict depends on them.** The rules look at every alert that a check finds, and what was missing for a verdict names every failed check. So these two checks send no request to Wazuh, and a crash becomes the text of their result. Its status is then still "found".
+- **No verdict depends on them.** The rules look at every alert that a check finds, and what was missing for a verdict names every failed check. So these two checks send no request to Wazuh, and a crash becomes a fact in their result. Its status is then still "found". The pattern `automatic_update` was there before and reads the planned work itself.
 - **The price of that:** `who_acted` cannot see whether `just_before` failed. Its text always says that there can be more leads if that check failed or is incomplete.
+- **A lead is not checked as proof by the claim check.** A claim such as "the change was made by 'tomas'" can pass when it cites `who_acted`, because the name is in the facts. This is the limit under [What code cannot check](#citations). No model is connected yet.
 
 ### How the verdict is suggested
 

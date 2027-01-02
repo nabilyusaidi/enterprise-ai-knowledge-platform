@@ -181,8 +181,8 @@ def alert_checks(surroundings: Surroundings) -> tuple[Check, ...]:
             "Did the sign-ins on the source machine follow failures?",
             _on_source_attempts,
         ),
-        check("who_acted", "Who made the change?", _only_informs(_who_acted)),
-        check("was_planned", "Was the change planned?", _only_informs(_was_planned)),
+        check("who_acted", "Who made the change?", _informs_about_a_change(_who_acted)),
+        check("was_planned", "Was the change planned?", _informs_about_a_change(_was_planned)),
     )
 
 
@@ -614,14 +614,16 @@ def _on_source_attempts(surroundings: Surroundings, given: CheckInput) -> CheckP
     )
 
 
-def _only_informs(
+def _informs_about_a_change(
     planner: Callable[[Surroundings, CheckInput], CheckPlan],
 ) -> Callable[[Surroundings, CheckInput], CheckPlan]:
-    """For a check that no verdict may depend on. It must not search, because the rules look at
-    every alert that a check finds. It must not fail either, because what is missing for a verdict
-    names every failed check. So a crash becomes the text of its result."""
+    """For a check about a change that no verdict may depend on. It must not search, because the
+    rules look at every alert that a check finds. It must not fail either, because what is missing
+    for a verdict names every failed check. So a crash becomes a fact in its result."""
 
     def plan(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+        if given.record.fields.get("activity") not in _CHANGES:
+            return CheckPlan()
         try:
             return planner(surroundings, given)
         except Exception as error:  # noqa: BLE001
@@ -634,8 +636,6 @@ def _only_informs(
 
 def _who_acted(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     record = given.record
-    if record.fields.get("activity") not in _CHANGES:
-        return CheckPlan()
     if person := record.fields.get("acting_account"):
         return CheckPlan(
             facts=(
@@ -650,7 +650,7 @@ def _who_acted(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
             _say_leads(given, "administrator command", start, COMMAND, _ran),
             _say_leads(given, "sign-in", signed_in_from, SIGN_IN, _signed_in),
             "Leads are taken from what the other checks found, mainly just_before. If that check"
-            " failed or is incomplete, there can be more",
+            " failed or is incomplete, there can be more people and more alerts",
         )
     )
 
@@ -660,48 +660,51 @@ def _say_leads(
     what: str,
     start: datetime,
     activity: str,
-    describe: Callable[[Record], tuple[str, str]],
+    describe: Callable[[Record], str],
 ) -> str:
-    """The newest alert of each person, so that a busy one does not hide another."""
+    """The newest alert of each person and address. Each person comes once before anyone comes
+    again, so that a busy one does not hide another that was found."""
     machine, moment = given.record.fields["machine"], given.record.occurred_at
-    leads: dict[str, list[Record]] = {}
+    who = "acting_account" if activity == COMMAND else "account"
+    leads: dict[tuple[str | None, str | None], list[Record]] = {}
     for item in sorted(given.earlier, key=lambda item: item.occurred_at, reverse=True):
         if (
             item.fields.get("activity") == activity
             and item.fields["machine"] == machine
             and start <= item.occurred_at < moment + _MOMENT
         ):
-            leads.setdefault(describe(item)[0], []).append(item)
+            # A stolen account shows as a second address.
+            leads.setdefault((item.fields.get(who), item.fields.get("source_ip")), []).append(item)
     where = f"on {_quoted(machine)} from {_time(start)} until {_time(moment)}"
     if not leads:
         return f"The other checks gave no {what} {where}"
-    shown = []
-    for who, items in tuple(leads.items())[:_MOST_NAMED]:
-        number = f" (the newest of {len(items)})" if len(items) > 1 else ""
-        shown.append(f"{who}{describe(items[0])[1]} at {_time(items[0].occurred_at)}{number}")
-    more = len(leads) - len(shown)
-    named = "; ".join(shown) + (f"; and {more} more" if more else "")
-    return f"Possible leads, not proof. {what.capitalize()}s {where}: {named}"
+    first = dict(reversed(leads))
+    in_order = sorted(leads, key=lambda lead: first[lead[0]] != lead[1])
+    named = "; ".join(_say_lead(leads[lead], describe) for lead in in_order[:_MOST_NAMED])
+    more = f"; and {len(leads) - _MOST_NAMED} more" if len(leads) > _MOST_NAMED else ""
+    return f"Possible leads, not proof. {what.capitalize()}s {where}: {named}{more}"
 
 
-def _ran(item: Record) -> tuple[str, str]:
+def _say_lead(items: list[Record], describe: Callable[[Record], str]) -> str:
+    number = f" (the newest of {len(items)} found)" if len(items) > 1 else ""
+    return f"{describe(items[0])} at {_time(items[0].occurred_at)}{number}"
+
+
+def _ran(item: Record) -> str:
     command = item.fields.get("command")
     shown = _quoted(command, "command") if command else "a command that the alert does not show"
-    return _account(item.fields.get("acting_account")), f" ran {shown}"
+    return f"{_account(item.fields.get('acting_account'))} ran {shown}"
 
 
-def _signed_in(item: Record) -> tuple[str, str]:
-    """The address is part of who it was, because a stolen account comes from another one."""
+def _signed_in(item: Record) -> str:
     source = item.fields.get("source_ip", "an address that the alert does not show")
-    return f"{_account(item.fields.get('account'))} from {source}", ""
+    return f"{_account(item.fields.get('account'))} from {source}"
 
 
 def _was_planned(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     """Never says that a change was not planned: the file need not hold all planned work."""
     fields = given.record.fields
-    activity = fields.get("activity")
-    if activity not in _CHANGES:
-        return CheckPlan()
+    activity = fields["activity"]
     if activity != SOFTWARE:
         why = f"the file with planned work has no kind for {_CHANGES[activity]}"
         return CheckPlan(facts=(f"Planned work could not be checked: {why}",))
@@ -727,8 +730,8 @@ def _was_planned(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
         )
     else:
         fact = (
-            f"The change is at the time of {names}, but the alert shows no installed or upgraded"
-            " package, so it is not known whether it belongs to that work"
+            f"The change is at the time of {names}, but an installed or upgraded package could"
+            " not be read from the alert. So it is not known whether it belongs to that work"
         )
     return CheckPlan(facts=(fact,))
 

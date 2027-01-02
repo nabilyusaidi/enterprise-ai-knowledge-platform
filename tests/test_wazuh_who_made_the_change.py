@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -63,6 +63,7 @@ CHANGES = {
     "deleted file": file_alert(NOON, MAIL, "/etc/x", rule="553"),
     "changed software": installed(NOON, MAIL, "mosquitto"),
 }
+CHANGED = {record.fields["activity"] for record in CHANGES.values()}
 every_change = pytest.mark.parametrize("record", CHANGES.values(), ids=CHANGES)
 
 
@@ -146,11 +147,39 @@ def test_one_busy_person_does_not_hide_another() -> None:
     ]
     _, commands, sign_ins, _ = result_of(WHO, record, *busy, other, *same_account).facts
     assert "'/usr/bin/id 1'" in commands
-    assert "the newest of 8" in commands
+    assert "the newest of 8 found" in commands
     assert "'/usr/bin/whoami'" in commands
     # A stolen account shows as a second address.
     assert WS_TOMAS in sign_ins
     assert OUTSIDE in sign_ins
+
+
+def test_one_account_with_many_addresses_does_not_hide_another_person() -> None:
+    logins = [
+        *(sign_in(after(NOON, -n), MAIL, f"198.51.100.{n}", "tomas") for n in range(1, 6)),
+        sign_in(after(NOON, -1800), MAIL, WS_INES, "ines"),
+    ]
+    sign_ins = result_of(WHO, CHANGES["changed file"], *logins).facts[2]
+    assert f"account 'ines' from {WS_INES}" in sign_ins
+    assert "198.51.100.1 " in sign_ins
+    assert sign_ins.endswith("; and 3 more")
+
+
+def test_two_long_names_that_start_the_same_stay_two_people() -> None:
+    both = [command(after(NOON, -n), MAIL, "a" * 64 + str(n), f"/usr/bin/id {n}") for n in (1, 2)]
+    commands = result_of(WHO, CHANGES["changed file"], *both).facts[1]
+    assert "'/usr/bin/id 1'" in commands
+    assert "'/usr/bin/id 2'" in commands
+
+
+def test_two_people_without_an_address_stay_two_people() -> None:
+    both = [
+        alert("5715", after(NOON, -n), MAIL, data={"dstuser": name})
+        for n, name in enumerate(("tomas", "ines"), start=1)
+    ]
+    sign_ins = result_of(WHO, CHANGES["changed file"], *both).facts[2]
+    assert "account 'tomas' from an address that the alert does not show" in sign_ins
+    assert "account 'ines' from an address that the alert does not show" in sign_ins
 
 
 def test_more_people_than_a_text_names_are_counted() -> None:
@@ -259,16 +288,24 @@ def test_a_software_change_at_another_time_does_not_fit_and_is_not_called_unplan
     assert "can still have been planned" in text
 
 
-def test_a_removal_during_a_planned_update_is_not_explained_by_it() -> None:
-    line = "2026-10-06 06:30:00 remove mosquitto:amd64 1.0-1 <none>"
-    text = text_of(PLANNED, alert("2902", UPDATE_TIME, MAIL, log=line))
-    assert "no installed or upgraded package" in text
+@pytest.mark.parametrize(
+    ("rule", "line"),
+    [
+        ("2902", "2026-10-06 06:30:00 remove mosquitto:amd64 1.0-1 <none>"),
+        # Only lines of dpkg can be read, so the text must not say that nothing was installed.
+        ("2932", "Oct  6 06:30:00 mail-01 yum[1]: Installed: mosquitto-1.6-1.el7.x86_64"),
+    ],
+    ids=["removal", "yum"],
+)
+def test_a_change_that_cannot_be_read_as_an_update_is_not_explained(rule: str, line: str) -> None:
+    text = text_of(PLANNED, alert(rule, UPDATE_TIME, MAIL, log=line))
+    assert "could not be read from the alert" in text
     assert "fits the planned work" not in text
 
 
 @every_change
 @pytest.mark.parametrize("moment", [NOON, UPDATE_TIME])
-def test_the_result_never_says_not_planned(record: Record, moment: object) -> None:
+def test_the_result_never_says_not_planned(record: Record, moment: datetime) -> None:
     text = text_of(PLANNED, record.model_copy(update={"occurred_at": moment})).lower()
     assert "not planned" not in text
     assert "unplanned" not in text
@@ -332,7 +369,9 @@ def test_every_building_case_keeps_its_verdict_proofs_and_missing_parts(
 
     assert without_new_checks(found) == before
     for result in found.results:
-        if result.name in crashing:
+        if result.name in crashing and CASES[name].start.fields["activity"] not in CHANGED:
+            assert result.status is CheckStatus.DID_NOT_APPLY
+        elif result.name in crashing:
             assert "could not be worked out" in result.facts[0]
             assert "secret-value" not in result.facts[0]
 
@@ -395,7 +434,7 @@ def test_when_just_before_fails_the_text_says_that_there_can_be_more() -> None:
     found, _ = run_case(changed, build(SURROUNDINGS), 0)
     results = {item.name: item for item in found.results}
     assert results["just_before"].status is CheckStatus.FAILED
-    assert "failed or is incomplete, there can be more" in results[WHO].facts[-1]
+    assert "failed or is incomplete, there can be more people" in results[WHO].facts[-1]
 
 
 def test_no_rule_needs_or_cites_a_new_check() -> None:
@@ -406,7 +445,7 @@ def test_no_rule_needs_or_cites_a_new_check() -> None:
 
 
 @pytest.mark.parametrize("make", [lambda item: item, lambda item: naming(item, "tomas")])
-def test_a_planned_change_or_a_known_person_alone_is_not_noise(
+def test_a_planned_change_by_a_known_person_is_not_noise_while_someone_is_at_work(
     make: Callable[[Record], Record],
 ) -> None:
     """A trusted administrator is signed in, and the change is at the planned time."""
@@ -416,3 +455,14 @@ def test_a_planned_change_or_a_known_person_alone_is_not_noise(
     planned = next(item for item in found.results if item.name == PLANNED)
     assert "fits the planned work" in planned.facts[0]
     assert found.verdict == "needs_a_person"
+
+
+@pytest.mark.parametrize("moment", [NOON, UPDATE_TIME], ids=["another time", "planned time"])
+def test_a_software_change_with_nobody_at_work_keeps_its_verdict(
+    moment: datetime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The approved pattern `automatic_update` decides here, and not the new checks."""
+    record = installed(moment, MAIL, "mosquitto")
+    found = investigate_alerts(record, ())
+    monkeypatch.setattr("wazuh_investigation.CHECKLIST", build(SURROUNDINGS, without=True))
+    assert without_new_checks(found) == investigate_alerts(record, ())
