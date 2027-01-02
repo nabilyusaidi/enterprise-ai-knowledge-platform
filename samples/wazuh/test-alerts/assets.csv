@@ -17,3 +17,13 @@ account,priya,,medium,Ordinary user of files-02 without administrator rights,ws-
 account,kofi,,medium,Developer. May run commands as administrator on build-01 only,ws-kofi,build-01,build-01,
 account,svc-probe,,low,"Tests our alerts. Every Thursday at 05:30 scan-01 tries ten wrong passwords with it on mail-01, and then the right one. Has no administrator rights",,,,
 account,svc-backup,,high,Makes the nightly copies. Signs in from backup-01 only and has no administrator rights,backup-01,files-02 mail-01,,02:00-03:00
+machine,web-01,10.20.30.14,high,"Our public website. Open to the internet, so strangers try to sign in all day with names that do not exist",,,,
+machine,db-01,10.20.30.15,high,Database with the customer records,,,,
+machine,ws-mei,10.20.30.55,medium,Workstation of mei,,,,
+machine,ws-omar,10.20.30.56,medium,Workstation of omar,,,,
+machine,ws-yara,10.20.30.57,medium,Workstation of yara,,,,
+account,mei,,high,"Looks after the database. May run commands as administrator on db-01 only, works from 08:00 to 17:00",ws-mei,db-01,db-01,08:00-17:00
+account,omar,,medium,Looks after the website. May run commands as administrator on web-01 only,ws-omar,web-01,web-01,
+account,yara,,medium,Starts on 14 December 2026. Ordinary user of files-02 without administrator rights,ws-yara,files-02,,
+account,rafael,,medium,"Outside technician for db-01 without administrator rights. Signs in from another company, only on days agreed with ines by telephone",,db-01,,
+account,svc-deploy,,medium,"Puts new versions of the website on web-01. Signs in from build-01 only, always with a key, and has no administrator rights",build-01,web-01,,

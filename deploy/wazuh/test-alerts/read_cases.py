@@ -1,6 +1,7 @@
 """Reads the hand-written test cases and refuses the ones that cannot be made.
 
-Every error names the case, and the event when one is to blame.
+Every error names the case, and the event when one is to blame. An error in a closed part names
+only the part and the number of the case, unless the reader was asked for that part.
 """
 
 import csv
@@ -10,12 +11,15 @@ import posixpath
 import re
 import tomllib
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-PARTS = ("building", "kept-aside")
+PARTS = ("building", "kept-aside", "kept-aside-2")
+# Whoever writes rules may not see these cases, also not in an error message.
+CLOSED_PARTS = frozenset({"kept-aside", "kept-aside-2"})
 KINDS = (
     "changed-file",
     "failed-logins",
@@ -38,6 +42,8 @@ LOCAL_NETWORKS = (ipaddress.ip_network("0.0.0.0/32"), ipaddress.ip_network("127.
 IP_ADDRESS = re.compile(r"(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)")
 
 _CASE_ID = re.compile(r"[a-z][a-z0-9-]*")
+# Any other id could tell what a closed case is about.
+_CASE_NUMBER = re.compile(r"[a-z]\d+")
 _REQUIRED = {"id", "kind", "machine", "begins", "verdict", "reason", "start", "events"}
 _OPTIONAL = {
     "start_rule",
@@ -142,25 +148,55 @@ def read_machines(path: Path) -> dict[str, Machine]:
     return machines
 
 
-def read_cases(folder: Path) -> list[Case]:
-    """Reads the cases of both parts."""
+@contextmanager
+def hide_closed(part: str, asked: str | None, case_id: str | None = None) -> Iterator[None]:
+    """Lets an error in a closed part name only the part and the case, unless it was asked for."""
+    if part not in CLOSED_PARTS or part == asked:
+        yield
+        return
+    place = part
+    if case_id is not None:
+        is_number = _CASE_NUMBER.fullmatch(case_id)
+        place = f"case {case_id} in {part}" if is_number else f"a case without a number in {part}"
+    try:
+        yield
+    except OSError:
+        # Names a file, and never what is in it.
+        raise
+    except Exception:  # noqa: BLE001 - any error text could show what the case tells
+        text = f"something is wrong with {place}. To see what, run make_alerts.py --part {part}"
+        raise ValueError(text) from None
+
+
+def read_cases(folder: Path, asked: str | None = None) -> list[Case]:
+    """Reads the cases of every part. Errors in a closed part stay vague, unless it is `asked`."""
     machines = read_machines(folder / "assets.csv")
     cases = []
     for part in PARTS:
-        path = folder / part / "cases.toml"
-        try:
-            content = tomllib.loads(path.read_text(encoding="utf-8"))
-            _check_names(content, {"case"}, {"checked_by"})
-            tables = _tables("case", content["case"])
-            if not tables:
-                raise ValueError("there are no cases")
-        except ValueError as error:
-            raise ValueError(f"{part}/cases.toml: {error}") from None
-        cases += [read_case(table, part, machines) for table in tables]
+        with hide_closed(part, asked):
+            tables = _read_tables(folder / part / "cases.toml", part)
+        for table in tables:
+            with hide_closed(part, asked, str(table.get("id"))):
+                case = read_case(table, part, machines)
+                if part in CLOSED_PARTS and not _CASE_NUMBER.fullmatch(case.id):
+                    raise ValueError(f"case {case.id}: the id must be a number such as n01")
+                cases.append(case)
     counts = Counter(case.id for case in cases)
     if repeated := sorted(name for name, count in counts.items() if count > 1):
         raise ValueError(f"case ids used more than once: {', '.join(repeated)}")
     return cases
+
+
+def _read_tables(path: Path, part: str) -> list[Mapping[str, object]]:
+    try:
+        content = tomllib.loads(path.read_text(encoding="utf-8"))
+        _check_names(content, {"case"}, {"checked_by"})
+        tables = _tables("case", content["case"])
+        if not tables:
+            raise ValueError("there are no cases")
+    except ValueError as error:
+        raise ValueError(f"{part}/cases.toml: {error}") from None
+    return tables
 
 
 def read_case(table: Mapping[str, object], part: str, machines: Mapping[str, Machine]) -> Case:
