@@ -1,8 +1,11 @@
 """Makes the test alerts from the hand-written cases, with a temporary Wazuh server.
 
-Usage: uv run python deploy/wazuh/test-alerts/make_alerts.py            makes and saves all cases
-       uv run python deploy/wazuh/test-alerts/make_alerts.py --check    only reads the cases
-       uv run python deploy/wazuh/test-alerts/make_alerts.py --case b01 shows one case
+Usage: uv run python deploy/wazuh/test-alerts/make_alerts.py
+
+    (nothing)         makes and saves all cases
+    --part building   makes and saves only the cases of one part
+    --check           only reads the cases
+    --case b01        shows one case
 
 Each machine of a case gets its own container, without a network, which is removed afterwards.
 The lab is not used. Nothing is saved unless every case succeeds.
@@ -28,7 +31,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from plan_steps import AUTH_LOG, DPKG_LOG, SECOND_US, Plan, Step, file_mode, plan_case
-from read_cases import PARTS, Case, Machine, read_cases, read_machines, unknown_addresses
+from read_cases import (
+    PARTS,
+    Case,
+    Machine,
+    hide_closed,
+    read_cases,
+    read_machines,
+    unknown_addresses,
+)
 
 FOLDER = Path(__file__).resolve().parent
 CASES_FOLDER = FOLDER.parents[2] / "samples" / "wazuh" / "test-alerts"
@@ -376,18 +387,26 @@ def _collect(
     )
 
 
-def read_plans(cases: list[Case]) -> dict[str, list[Plan]]:
-    plans = {case.id: plan_case(case) for case in cases}
+def read_plans(cases: list[Case], asked: str | None = None) -> dict[str, list[Plan]]:
+    plans = {}
     for case in cases:
-        check_lines(case, plans[case.id])
+        with hide_closed(case.part, asked, case.id):
+            plans[case.id] = plan_case(case)
+            check_lines(case, plans[case.id])
     return plans
 
 
 def make_all(
-    cases: list[Case], machines: Mapping[str, Machine], servers: Servers
+    cases: list[Case],
+    machines: Mapping[str, Machine],
+    servers: Servers,
+    asked: str | None = None,
 ) -> dict[str, CaseAlerts]:
-    """Makes the alerts of every case, a few servers at a time. The first failure ends it."""
-    plans = read_plans(cases)
+    """Makes the alerts of every case, a few servers at a time. The first failure ends it.
+
+    An error in a closed part stays vague, unless the part is `asked`.
+    """
+    plans = read_plans(cases, asked)
     jobs: dict[str, list[Future]] = {case.id: [] for case in cases}
     waiting = []
     with ThreadPoolExecutor(SERVERS_AT_ONCE) as pool:
@@ -396,7 +415,7 @@ def make_all(
             with _no_interruption():
                 for case in cases:
                     for plan in plans[case.id]:
-                        job = pool.submit(_play_one, case.id, plan, servers)
+                        job = pool.submit(_play_one, case, plan, servers, asked)
                         waiting.append(job)
                         jobs[case.id].append(job)
             done, _ = wait(waiting, return_when=FIRST_EXCEPTION)
@@ -406,12 +425,11 @@ def make_all(
             pool.shutdown(wait=False, cancel_futures=True)
             _remove_all(waiting, servers)
             raise
-        made = {
-            case.id: collect(
-                case, plans[case.id], [job.result() for job in jobs[case.id]], machines
-            )
-            for case in cases
-        }
+        made = {}
+        for case in cases:
+            results = [job.result() for job in jobs[case.id]]
+            with hide_closed(case.part, asked, case.id):
+                made[case.id] = collect(case, plans[case.id], results, machines)
     ids = [alert["id"] for case in made.values() for alert in case.alerts]
     if len(ids) != len(set(ids)):
         raise ValueError("two alerts have the same id. Give the cases different times")
@@ -442,22 +460,52 @@ def _no_interruption() -> Iterator[None]:
             signal.signal(number, handler)
 
 
-def _play_one(case_id: str, plan: Plan, servers: Servers) -> Mapping[str, object]:
-    try:
-        result = servers.play(plan)
-        check_answer(result, plan)
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        raise RuntimeError(f"case {case_id}: {error}") from None
-    sys.stdout.write(f"{case_id}: {plan.machine} is done\n")
+def _play_one(case: Case, plan: Plan, servers: Servers, asked: str | None) -> Mapping[str, object]:
+    with hide_closed(case.part, asked, case.id):
+        try:
+            result = servers.play(plan)
+            check_answer(result, plan)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError(f"case {case.id}: {error}") from None
+    sys.stdout.write(f"{case.id}: {plan.machine} is done\n")
     return result
 
 
+def check_saved_ids(made: Mapping[str, CaseAlerts], folder: Path, part: str) -> None:
+    """Refuses an alert of this part whose id a saved alert of another part has."""
+    new = {alert["id"] for case in made.values() for alert in case.alerts}
+    for other in PARTS:
+        if other != part and not new.isdisjoint(_saved_ids(folder, other)):
+            # No id, because it holds the time of a case that may be closed.
+            raise ValueError(
+                f"an alert of {part} has the same id as a saved alert of {other}. "
+                "Give the cases different times"
+            )
+
+
+def _saved_ids(folder: Path, part: str) -> set[str]:
+    """Returns nothing for a part without alerts, such as a new one."""
+    ids = set()
+    for path in (folder / part / "alerts").glob("*.json"):
+        try:
+            alerts = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(alerts, list) or not alerts:
+                raise ValueError("not a list of alerts")
+            ids |= {alert["id"] for alert in alerts}
+        except ValueError, TypeError, KeyError:
+            raise ValueError(f"the saved alerts of {part} cannot be read") from None
+    return ids
+
+
 def save(cases: list[Case], made: Mapping[str, CaseAlerts], folder: Path) -> None:
-    """Replaces the alerts of both parts. Everything is written before anything is replaced."""
+    """Replaces the alerts of each part that has a case here, and leaves the other parts alone.
+
+    Everything is written before anything is replaced.
+    """
     run = uuid.uuid4().hex[:8]
     ready = []
     try:
-        for part in PARTS:
+        for part in dict.fromkeys(case.part for case in cases):
             members = [case for case in cases if case.part == part]
             alerts, index, evidence = (
                 folder / part / f"{name}.{run}.new" for name in ("alerts", "index", "evidence")
@@ -545,19 +593,23 @@ def describe(made: CaseAlerts) -> str:
 
 def run(arguments: argparse.Namespace, folder: Path, servers: Servers) -> int:
     machines = read_machines(folder / "assets.csv")
-    cases = read_cases(folder)
+    asked = arguments.part
+    cases = [case for case in read_cases(folder, asked) if asked in (None, case.part)]
     if arguments.case:
         cases = [case for case in cases if case.id == arguments.case]
         if not cases:
-            raise ValueError(f"there is no case {arguments.case}")
+            place = f" in {asked}" if asked else ""
+            raise ValueError(f"there is no case {arguments.case}{place}")
     if arguments.check:
-        read_plans(cases)
+        read_plans(cases, asked)
         sys.stdout.write(f"{len(cases)} cases are correct\n")
         return 0
-    made = make_all(cases, machines, servers)
+    made = make_all(cases, machines, servers, asked)
     if arguments.case:
         sys.stdout.write(describe(made[arguments.case]))
         return 0
+    if asked:
+        check_saved_ids(made, folder, asked)
     save(cases, made, folder)
     return 0
 
@@ -580,6 +632,7 @@ def _interrupt(_signal: int, _frame: object) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Make the test alerts from the written cases.")
     parser.add_argument("--case", help="show the alerts of one case, without saving")
+    parser.add_argument("--part", choices=PARTS, help="only the cases of this part")
     parser.add_argument("--check", action="store_true", help="only read the cases")
     parser.add_argument("--folder", type=Path, default=CASES_FOLDER, help="where the cases are")
     arguments = parser.parse_args()
