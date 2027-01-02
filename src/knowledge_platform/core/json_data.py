@@ -1,4 +1,7 @@
-"""Nested JSON that cannot be changed after it is accepted."""
+"""Nested JSON that cannot be changed after it is accepted.
+
+`without_unstorable` also removes the values from a result that cannot be stored.
+"""
 
 import math
 from collections.abc import Mapping
@@ -131,7 +134,9 @@ class _Cleaner:
     def clean(self, value: object, place: _Place, *, depth: int, inside: frozenset[int]) -> object:
         """Copy the value. `inside` has the ids of what holds it, to find one that holds itself."""
         self._count(value)
-        if depth > MAX_DEPTH or id(value) in inside:
+        is_full = isinstance(value, Mapping | list | tuple) and len(value) > 0
+        # What a list or dict on the last level holds would be one level too deep.
+        if (is_full and depth >= MAX_DEPTH) or id(value) in inside:
             return self._leave_out(place)
         if isinstance(value, Mapping):
             inside |= {id(value)}
@@ -159,7 +164,7 @@ class _Cleaner:
 
     def _count(self, part: object) -> None:
         self._values += 1
-        self._characters += len(part) if isinstance(part, str) else 0
+        self._characters += _length(part)
         if self._values > _MAX_VALUES or self._characters > _MAX_CHARACTERS:
             raise _TooManyValuesError
 
@@ -168,6 +173,16 @@ class _Cleaner:
         if len(self.places) < MAX_PLACES:
             self.places.append(str(place))
         return _LEFT_OUT
+
+
+def _length(part: object) -> int:
+    """About how many characters a text or a whole number that is kept takes in JSON."""
+    if isinstance(part, str):
+        return len(part)
+    if isinstance(part, int) and _is_storable(part):
+        # Counted from the bits, because writing out a long number is slow.
+        return int(part.bit_length() * math.log10(2)) + 1
+    return 0
 
 
 def _is_storable(value: object) -> bool:

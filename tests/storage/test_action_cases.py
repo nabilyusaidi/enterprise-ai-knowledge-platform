@@ -26,14 +26,15 @@ from knowledge_platform.core import (
     SourceRef,
     UnexpectedResultError,
 )
-from knowledge_platform.core.actions import (
+from knowledge_platform.core.action_limits import (
     MAX_CASE_BYTES,
     MAX_CASE_ID_BYTES,
     MAX_COMMENT_LENGTH,
     MAX_PREVIOUS_BYTES,
     MAX_STEPS,
-    _stored_bytes,
+    stored_bytes,
 )
+from knowledge_platform.core.json_data import MAX_DEPTH
 from knowledge_platform.storage import (
     ActionCaseExistsError,
     DatabaseSettings,
@@ -1483,6 +1484,9 @@ async def test_a_stored_receipt_with_a_broken_character_still_loads_and_goes_on(
     saved = found.log[-1].receipt
     assert saved is not None
     assert saved.previous == {"kept": 1}
+    # The reader is told, although the stored row has no such note.
+    assert saved.values_left_out is not None
+    assert saved.values_left_out.places == ("previous.subject",)
     assert await load(app_engine) == approved
 
 
@@ -1558,15 +1562,14 @@ def _rejected_while_it_ran() -> ActionCase:
 
 
 def _corrected_since() -> ActionCase:
-    ran = new_case(spec=SET_SUBJECT).start(at=NOW).done(OTHER_RECEIPT, key=KEY, at=NOW)
+    other_ticket = SourceRef(source="tickets", instance="lab", source_id="43")
+    other = RECEIPT.model_copy(update={"ref": other_ticket})
+    ran = new_case(spec=SET_SUBJECT).start(at=NOW).done(other, key=KEY, at=NOW)
     return ran.correct(SET_SUBJECT, person="maria", at=NOW, arguments={"subject": "New"})
 
 
 def _failed_at_the_same_time() -> ActionCase:
     return new_case(spec=SET_SUBJECT).start(at=NOW).failed(key=KEY, at=NOW, comment="Timeout")
-
-
-OTHER_RECEIPT = RECEIPT.model_copy(update={"already_done": True})
 
 
 @pytest.mark.parametrize(
@@ -1589,6 +1592,45 @@ async def test_an_unexpected_result_is_saved_and_waits_for_a_person(
     assert waiting.log[-1].receipt == RECEIPT
     with pytest.raises(ActionStateError, match="already in the log"):
         waiting.done(RECEIPT, key=KEY, at=NOW, comment="Done")
+
+
+def _nested(levels: int) -> object:
+    return [_nested(levels - 1)] if levels else []
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        NOW - timedelta(days=1),
+        datetime(1, 1, 1, tzinfo=UTC),
+        datetime(9999, 12, 31, tzinfo=UTC),
+        None,
+    ],
+    ids=["a day late", "the first year", "the last year", "no time"],
+)
+@pytest.mark.parametrize("source_id", ["42", "\x00"])
+async def test_a_result_with_an_odd_time_or_id_and_deep_values_is_saved_whole(
+    app_engine: AsyncEngine, at: datetime, source_id: str
+) -> None:
+    receipt = ActionReceipt.model_validate(
+        {
+            "ref": {"source": "tickets", "instance": "lab", "source_id": source_id},
+            "already_done": False,
+            "previous": {"deepest": _nested(MAX_DEPTH - 1), "too deep": _nested(MAX_DEPTH + 9)},
+        }
+    )
+    started = new_case(spec=SET_SUBJECT).start(at=NOW)
+    await store(app_engine, started)
+    with pytest.raises(UnexpectedResultError) as caught:
+        started.done(receipt, key=KEY, at=at, clock=lambda: LATER)
+
+    await save(app_engine, caught.value.case)
+
+    found = await load(app_engine)
+    assert found == caught.value.case
+    assert found.log[-1].receipt == receipt
+    corrected = found.correct(SET_SUBJECT, person="maria", at=LATER, arguments={"subject": "New"})
+    assert await save(app_engine, corrected.start(at=LATER)) == await load(app_engine)
 
 
 # The texts and the JSON of every row of a case, as PostgreSQL holds them.
@@ -1637,8 +1679,8 @@ async def test_the_size_is_counted_as_postgresql_stores_it_and_stays_within_the_
         stored = await connection.scalar(STORED_BYTES)
 
     # What is counted for the fixed columns is a little more than they take.
-    assert stored < _stored_bytes(closed) < stored + 200 * (len(closed.log) + 1)
-    assert MAX_CASE_BYTES * 0.75 < _stored_bytes(closed) <= MAX_CASE_BYTES
+    assert stored < stored_bytes(closed) < stored + 200 * (len(closed.log) + 1)
+    assert MAX_CASE_BYTES * 0.75 < stored_bytes(closed) <= MAX_CASE_BYTES
 
 
 async def test_a_case_from_before_the_limits_still_loads_and_keeps_its_result(

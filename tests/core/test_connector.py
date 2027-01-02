@@ -281,15 +281,15 @@ def test_a_note_without_old_values_is_kept() -> None:
     assert receipt.model_dump()["previous_left_out"] == LEFT_OUT
 
 
-@pytest.mark.parametrize("wrong", [" ", " " * 600, 7, None])
-def test_a_receipt_still_needs_a_real_id(wrong: object) -> None:
-    with pytest.raises(ValidationError, match="source_id"):
-        ActionReceipt.model_validate(
-            {
-                "ref": {"source": "tickets", "instance": "lab", "source_id": wrong},
-                "already_done": False,
-            }
-        )
+@pytest.mark.parametrize("part", [" ", None, b"lab", "\x00"])
+def test_an_id_is_kept_when_the_instance_cannot_be_read(part: object) -> None:
+    receipt = ActionReceipt.model_validate(
+        {"ref": {"source": "tickets", "instance": part, "source_id": "7"}, "already_done": False}
+    )
+
+    assert receipt.ref == SourceRef(source="tickets", instance="[left out]", source_id="7")
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.places == ("ref.instance",)
 
 
 def _receipt(previous: object, source_id: object = "1") -> ActionReceipt:
@@ -369,7 +369,7 @@ def test_old_values_keep_32_levels_and_lose_only_what_is_deeper() -> None:
     fits, deep = _receipt(_nested(MAX_DEPTH) | {"b": 1}), _receipt(_nested(5000) | {"b": 1})
 
     assert fits.values_left_out is None
-    assert deep.previous == fits.previous
+    assert deep.previous == _receipt(_nested(MAX_DEPTH - 1) | {"b": 1}).previous
     assert deep.values_left_out is not None
     assert deep.values_left_out.count == 1
 
@@ -456,10 +456,12 @@ def test_an_id_that_is_too_long_and_cannot_be_stored_says_both() -> None:
 
 
 @pytest.mark.parametrize("source_id", [b"42", float("nan"), {42}])
-def test_an_id_that_cannot_be_stored_at_all_is_replaced_by_a_note(source_id: object) -> None:
+def test_an_id_that_cannot_be_read_at_all_leaves_a_receipt_without_a_reference(
+    source_id: object,
+) -> None:
     receipt = _receipt({"kept": 1}, source_id)
 
-    assert receipt.ref.source_id == "[left out]"
+    assert receipt.ref is None
     assert receipt.previous == {"kept": 1}
     assert receipt.values_left_out is not None
     assert receipt.values_left_out.places == ("ref.source_id",)

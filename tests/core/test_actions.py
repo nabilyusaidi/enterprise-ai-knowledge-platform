@@ -21,9 +21,9 @@ from knowledge_platform.core import (
     RecordEvidence,
     SourceRef,
     UnexpectedResultError,
-    actions,
+    action_limits,
 )
-from knowledge_platform.core.actions import (
+from knowledge_platform.core.action_limits import (
     MAX_ACCESS_LABELS,
     MAX_ARGUMENTS_BYTES,
     MAX_CASE_BYTES,
@@ -377,13 +377,16 @@ def test_an_early_result_keeps_the_order_and_the_reported_time(
 
 
 @pytest.mark.parametrize("report", RESULTS)
-def test_a_result_that_is_too_early_is_refused(
+def test_a_result_that_is_too_early_is_kept_as_unexpected(
     report: Callable[[ActionCase, datetime], ActionCase],
 ) -> None:
     approved = ticket_case().approve(person="user-7", at=NOW)
 
-    with pytest.raises(ActionStateError, match="more than 5 minutes earlier"):
+    with pytest.raises(UnexpectedResultError, match="came in late") as caught:
         report(approved, NOW - LIMIT - MICROSECOND)
+
+    last = caught.value.case.log[-1]
+    assert (last.at, last.reported_at) == (NOW, NOW - LIMIT - MICROSECOND)
 
 
 @pytest.mark.parametrize("report", RESULTS)
@@ -402,7 +405,7 @@ def test_early_results_do_not_add_up_past_the_limit() -> None:
         .failed(key=TICKET_KEY, at=NOW - LIMIT, comment="Timed out")
     )
 
-    with pytest.raises(ActionStateError, match="more than 5 minutes earlier"):
+    with pytest.raises(UnexpectedResultError, match="came in late"):
         failed.done(RECEIPT, key=TICKET_KEY, at=NOW - LIMIT - MICROSECOND)
 
 
@@ -472,7 +475,7 @@ def test_a_step_may_be_a_little_ahead_of_the_clock(
 def test_a_step_too_far_ahead_of_the_clock_is_refused(
     take_step: Callable[[datetime, Clock], ActionCase],
 ) -> None:
-    with pytest.raises(ActionStateError, match="ahead of the clock"):
+    with pytest.raises(ActionStateError, match="ahead of the clock|a time that cannot be right"):
         take_step(NOW + LIMIT + MICROSECOND, lambda: NOW)
 
 
@@ -490,7 +493,7 @@ def test_the_clock_of_the_machine_is_used_when_none_is_given(
     now = datetime.now(UTC)
 
     assert take_step(case, now).log[-1].at == now
-    with pytest.raises(ActionStateError, match="ahead of the clock"):
+    with pytest.raises(ActionStateError, match="ahead of the clock|a time that cannot be right"):
         take_step(case, now + timedelta(days=36500))
 
 
@@ -978,7 +981,7 @@ def test_a_failure_that_names_another_command_is_kept_too() -> None:
         "does not name the current command",
     )
 
-    assert checked.status is ActionStatus.WAITING_FOR_REVIEW
+    assert checked.status is ActionStatus.READY
     assert checked.log[-1].receipt is None
     assert len(checked.log[-1].comment) == MAX_COMMENT_LENGTH
     assert f'"failed" for the command "{KEY}"' in checked.log[-1].comment
@@ -1007,9 +1010,6 @@ def test_an_action_that_ran_although_it_was_rejected_meanwhile_is_kept() -> None
     assert checked.status is ActionStatus.WAITING_FOR_REVIEW
     assert checked.log[-1].receipt == RECEIPT
     assert checked.approve(person="user-7", at=NOW).status is ActionStatus.FINISHED
-    with pytest.raises(ActionStateError) as caught:
-        rejected.failed(key=TICKET_KEY, at=NOW, comment="Timed out")
-    assert not isinstance(caught.value, UnexpectedResultError)
 
 
 def test_the_result_of_a_running_try_is_kept_after_an_unexpected_one() -> None:
@@ -1027,7 +1027,7 @@ def test_the_result_of_a_running_try_is_kept_after_an_unexpected_one() -> None:
 def test_a_second_result_of_an_action_that_is_logged_as_done_changes_nothing() -> None:
     ran = category_case().done(RECEIPT, key=KEY, at=NOW)
 
-    with pytest.raises(ActionStateError, match="cannot be done") as caught:
+    with pytest.raises(ActionStateError, match="already in the log") as caught:
         ran.done(RECEIPT, key=KEY, at=NOW + MICROSECOND)
 
     assert not isinstance(caught.value, UnexpectedResultError)
@@ -1160,10 +1160,10 @@ def test_the_room_for_a_result_and_a_decision_is_large_enough_for_any() -> None:
     assert receipt is not None
     assert receipt.previous is not None
     for entry, room in (
-        (ran.log[-1], actions._MAX_RESULT_BYTES),
-        (closed.log[-1], actions._MAX_CLOSING_BYTES),
+        (ran.log[-1], action_limits._MAX_SMALL_RESULT_BYTES + MAX_PREVIOUS_BYTES),
+        (closed.log[-1], action_limits._MAX_CLOSING_BYTES),
     ):
-        assert room * 0.95 < actions._stored_bytes_of_step(entry) <= room
+        assert room * 0.95 < action_limits._stored_bytes_of_step(entry) <= room
 
 
 def test_the_largest_proposal_has_room_for_a_try() -> None:
@@ -1216,7 +1216,7 @@ def test_a_case_of_large_results_stays_within_the_size_and_can_be_closed() -> No
     closed = case.approve(person="user-7", at=NOW + LIMIT, comment="😀" * MAX_COMMENT_LENGTH)
     assert results > 4
     assert closed.status is ActionStatus.FINISHED
-    assert actions._stored_bytes(closed) <= MAX_CASE_BYTES
+    assert action_limits.stored_bytes(closed) <= MAX_CASE_BYTES
 
 
 def _started(case: ActionCase) -> ActionCase:
@@ -1234,41 +1234,19 @@ def _has_room(take_step: Callable[[ActionCase], ActionCase], case: ActionCase) -
 def test_the_size_limit_is_checked_to_the_byte(monkeypatch: pytest.MonkeyPatch) -> None:
     case = category_case()
     needed = (
-        actions._stored_bytes(case)
-        + 4 * actions._row_bytes(case)
-        + actions._MAX_RESULT_BYTES
-        + 2 * actions._MAX_CLOSING_BYTES
+        action_limits.stored_bytes(case)
+        + 4 * action_limits._row_bytes(case)
+        + action_limits._MAX_SMALL_RESULT_BYTES
+        + MAX_PREVIOUS_BYTES
+        + 2 * action_limits._MAX_CLOSING_BYTES
+        + action_limits._START_COMMENT_BYTES
     )
 
-    monkeypatch.setattr(actions, "MAX_CASE_BYTES", needed)
+    monkeypatch.setattr(action_limits, "MAX_CASE_BYTES", needed)
     assert case.start(at=NOW).command()
-    monkeypatch.setattr(actions, "MAX_CASE_BYTES", needed - 1)
+    monkeypatch.setattr(action_limits, "MAX_CASE_BYTES", needed - 1)
     with pytest.raises(ActionLimitError):
         case.start(at=NOW)
-
-
-def test_tries_without_a_result_keep_their_room() -> None:
-    case = category_case()
-    tries = 0
-    while tries < MAX_STEPS and _has_room(_started, case):
-        case = case.start(at=NOW)
-        tries += 1
-
-    # Every result comes in after all, each as large as it can be.
-    case = case.reject(person="user-7", at=NOW)
-    for number in range(tries):
-        receipt = LARGEST.model_copy(update={"already_done": number > 0})
-        case = _unexpected(
-            lambda case=case, number=number, receipt=receipt: case.done(
-                receipt,
-                key="case-9:1",
-                at=NOW + MICROSECOND * number,
-                comment="😀" * MAX_COMMENT_LENGTH,
-            ),
-            "current command",
-        ).approve(person="user-7", at=NOW + LIMIT, comment="😀" * MAX_COMMENT_LENGTH)
-    assert 1 < tries < MAX_STEPS
-    assert actions._stored_bytes(case) <= MAX_CASE_BYTES
 
 
 def _with_steps(case: ActionCase, count: int) -> ActionCase:

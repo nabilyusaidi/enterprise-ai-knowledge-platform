@@ -93,9 +93,7 @@ def storable_text(text: str, max_length: int) -> str:
     second time changes nothing. The hash keeps two texts apart that are the same without these
     parts.
     """
-    kept = text.replace("\x00", "")
-    if not is_storable_text(kept):
-        kept = kept.encode("utf-8", "ignore").decode()
+    kept = _without_broken_characters(text)
     done = ["characters left out"] if kept != text else []
     if not done and len(text) <= max_length:
         return text
@@ -105,6 +103,11 @@ def storable_text(text: str, max_length: int) -> str:
         note = f"[{', '.join([*done, 'shortened', f'sha256 {digest}'])}]"
     start = kept[: max_length - len(note) - 1]
     return f"{start} {note}" if start.strip() else note
+
+
+def _without_broken_characters(text: str) -> str:
+    kept = text.replace("\x00", "")
+    return kept if is_storable_text(kept) else kept.encode("utf-8", "ignore").decode()
 
 
 # A change of these lengths in SourceRef has the same effect as one of _HASH_LENGTH.
@@ -126,32 +129,34 @@ MAX_RECEIPT_BYTES_BESIDE_PREVIOUS = (
 NOT_STORABLE = "[left out]"
 
 
-def _storable_ref(ref: Mapping[object, object]) -> tuple[Mapping[object, object], tuple[str, ...]]:
+def _storable_ref(
+    ref: Mapping[object, object],
+) -> tuple[Mapping[object, object] | None, tuple[str, ...]]:
     """Return the ref as it can be stored, and the parts in which something was left out.
 
-    A part that is blank, missing or a plain number stays as it is, and is then refused. A note in
-    its place would make it look like a real one.
+    Without a readable id there is no ref: a note in its place would look like a real id. An
+    unreadable source or instance becomes a note, so that the id is still kept.
     """
-    cleaned = {name: _storable_part(name, part) for name, part in ref.items()}
-    return cleaned, tuple(
-        f"ref.{name}"
-        for name, part in ref.items()
-        if name in _MAX_REF_LENGTHS and not _is_kept(part)
-    )
+    cleaned: dict[object, object] = {}
+    places: list[str] = []
+    for name, max_length in _MAX_REF_LENGTHS.items():
+        part = ref.get(name)
+        text = _id_as_text(part) if name == "source_id" else part
+        readable = _without_broken_characters(text) if isinstance(text, str) else ""
+        cleaned[name] = storable_text(text, max_length) if readable.strip() else NOT_STORABLE
+        if readable != text or not readable.strip():
+            places.append(f"ref.{name}")
+        if name == "source_id" and not readable.strip():
+            return None, (*places,)
+    if ref.keys() - _MAX_REF_LENGTHS.keys():
+        places.append("ref")
+    return cleaned, tuple(places)
 
 
-def _storable_part(name: object, part: object) -> object:
-    if name not in _MAX_REF_LENGTHS:
-        return part
-    if isinstance(part, str):
-        return storable_text(part, _MAX_REF_LENGTHS[name]) if part.strip() else part
-    return part if _is_kept(part) else NOT_STORABLE
-
-
-def _is_kept(part: object) -> bool:
-    if isinstance(part, str) and "\x00" in part:
-        return False
-    return without_unstorable(part, "").left_out == 0
+def _id_as_text(part: object) -> object:
+    """Many sources number their items, so a plain number is an id too."""
+    is_number = isinstance(part, int) and not isinstance(part, bool)
+    return str(part) if is_number and without_unstorable(part, "").left_out == 0 else part
 
 
 class LeftOut(ReadOnlyModel):
@@ -165,8 +170,9 @@ class ValuesLeftOut(ReadOnlyModel):
     """Values that cannot be stored: how many, and the places of the first ones in the receipt."""
 
     count: int = Field(ge=1)
+    # Left out of repr, because a place holds names from the old values.
     places: tuple[Annotated[str, Field(max_length=MAX_PLACE_LENGTH)], ...] = Field(
-        min_length=1, max_length=MAX_PLACES
+        min_length=1, max_length=MAX_PLACES, repr=False
     )
 
 
@@ -174,17 +180,18 @@ class ActionReceipt(ReadOnlyModel):
     """The item that was created or changed. `already_done` is true for a repeated key.
 
     `previous` holds the old values when the action edited an item, so a person can restore them.
-    When they were too large to save, it is None and `previous_left_out` is set. A person then
-    cannot undo the action with this receipt.
+    When they were too large to save, or the case had no room for them, it is None and
+    `previous_left_out` is set. A person then cannot undo the action with this receipt.
 
     A value that cannot be stored is left out, such as bytes, NaN or a broken character, and
     `values_left_out` is set. Everything else stays.
 
     An id that is too long or has such a character is made to fit, but only when `ref` is a dict:
-    see `ActionConnector.perform`.
+    see `ActionConnector.perform`. Without a readable id `ref` is None, and a person has to find
+    the item.
     """
 
-    ref: SourceRef
+    ref: SourceRef | None
     already_done: bool
     previous: JsonObject | None = Field(default=None, repr=False)
     # Neither is written when empty, so a version without these fields can still read the receipt.
@@ -202,10 +209,15 @@ class ActionReceipt(ReadOnlyModel):
         previous, count, places = without_unstorable(data.get("previous"), "previous")
         if previous is not None and not isinstance(previous, Mapping):
             previous, count, places = None, 1, ("previous",)
-        cleaned = {**data, "previous": previous}
-        if isinstance(ref := data.get("ref"), Mapping):
-            cleaned["ref"], places_in_ref = _storable_ref(ref)
-            count, places = count + len(places_in_ref), places_in_ref + places
+        ref, places_in_ref = data.get("ref"), ()
+        if isinstance(ref, Mapping):
+            ref, places_in_ref = _storable_ref(ref)
+        elif not isinstance(ref, SourceRef):
+            # A stored receipt without a ref says so already.
+            is_noted = ref is None and data.get("values_left_out") is not None
+            ref, places_in_ref = None, () if is_noted else ("ref",)
+        count, places = count + len(places_in_ref), places_in_ref + places
+        cleaned = {**data, "ref": ref, "previous": previous}
         if count:
             cleaned["values_left_out"] = _added_up(data.get("values_left_out"), count, places)
         if previous is not None:
@@ -247,7 +259,8 @@ class ActionConnector(Connector, Protocol):
         """Carry out the action once. A repeated key returns the first result.
 
         The connector looks for the key in the source before acting, because an earlier attempt
-        may have worked although its answer was lost.
+        may have worked although its answer was lost. After a timeout the same command comes again,
+        and its receipt then names the item that is there.
 
         Give the receipt its `ref` as a dict: `ActionReceipt(ref={"source": ..., "instance": ...,
         "source_id": ...}, ...)`. An id that is too long or has a character that cannot be stored

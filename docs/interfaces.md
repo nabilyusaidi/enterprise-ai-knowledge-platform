@@ -352,7 +352,7 @@ An `ActionSpec` describes an action a pack offers: its name, the source it chang
 | `waiting_for_review` | Approve (`finished`), correct (`ready`, so it runs again) |
 | `finished`, `rejected` | None |
 
-An unexpected result can come in at any status, see below. The case then goes to `waiting_for_review`. Only a case in `waiting_for_approval` stays there.
+An unexpected result can come in at any status, see below. After an unexpected `done` the case goes to `waiting_for_review`, and only a case in `waiting_for_approval` stays there. An unexpected `failed` never changes the status, because nothing ran.
 
 To run an action:
 
@@ -360,15 +360,21 @@ To run an action:
 2. Save the case and commit. When two tries start at the same time, the second one gets `OutdatedActionCaseError` here, before anything runs.
 3. `case.command()` gives the connector its command.
 4. Log the result with `case.done(receipt, key=command.key, at=...)` or `case.failed(key=command.key, at=..., comment=...)`, and save the case.
+5. After a crash or a timeout, when nobody knows whether the action ran, log nothing and go back to step 1. The command has the same key, so the connector finds the item that is there. Log what it answers.
+
+`failed` is only for an action that surely did not run, for example because the source refused it.
 
 - **An impossible step raises `ActionStateError`**, for example running a rejected action, a decision earlier than the step before, or a correction that changes nothing.
-- **A result may be up to 5 minutes earlier than the last step**, because the clocks of two machines can differ. A result is `done` or `failed`. The log then keeps the time of the last step in `at`, so the order stays right, and the reported time in `reported_at`. For every other step `reported_at` is empty.
-- **A result that is more than 5 minutes early is refused** with `ActionStateError`, although the action ran. Nothing is logged and the case stays `ready`, so it can run again, and a person can still reject it. The caller must report this error and keep the receipt. Once the clock of that machine is right, the action can be run again. The key is the same, so the connector can tell that it has already run. The new try must send a new time, because the old one is refused again. Its receipt may lack the old values (`previous`), so keep the first receipt.
+- **A result is never refused for its time.** A result is `done` or `failed`. One that is earlier than the last step is logged with the time of that step in `at`, so the order stays right, and with its own time in `reported_at`. For every other step `reported_at` is empty. Up to 5 minutes is normal, because the clocks of two machines can differ. Earlier than that it is an unexpected result. So is one with a time that cannot be right: more than 5 minutes ahead of the platform's clock, or no time with a time zone. It gets the time at which it came in, and the time that was sent is in the comment.
 - **A result names the command it belongs to**, with the `key` of that command. A late result of the old arguments can therefore never close a case that was corrected since.
 - **Every new try sends a new time**, also after a try that failed. Two results of one command with the same time cannot be told apart from one that changed on the way.
-- **A result that breaks either rule raises `UnexpectedResultError`**, and so does a first `done` for a case that is not `ready`, such as an action that was rejected while it ran. A `failed` that comes in while a person still has to review the case raises it too. The message says what is wrong. The error has a `case`, in which the result is logged as `unexpected`, with its receipt and with a comment that says that a person must check it. **The caller must save that case**, or nobody can see that the action ran. It then waits in the approval queue. Approving it closes the case, and nothing more runs. Correcting it, also with the same arguments, lets the action run again with a new key. Do not write the error object to a log, because its `case` holds the arguments and the reason.
-- **A result that is already in the log is refused** with `ActionStateError`. It was saved the first time, so nothing is lost. It is the same result when the command, the event and the time that was sent are the same, and also the receipt for `done`, or the comment for `failed`. Both are compared after they were made smaller, so a large result is recognised too. A second `done` for a command that is logged as done is refused as well, unless it has the time of the first and another receipt.
-- **A new step may be at most 5 minutes ahead of the platform's clock**, the proposal included. A step further ahead raises `ActionStateError`, because it would block every later step. For a result this means the same as being too early: the action ran, but that is not in the log. After a step that is up to 5 minutes ahead, a decision by a person is refused until the platform's clock has passed the time of that step. `propose`, `approve`, `reject`, `correct`, `done` and `failed` take a `clock`, so a test can set the time. Without it they use the clock of the computer the platform runs on. Loading a stored case does not look at the clock.
+- **A result that does not fit raises `UnexpectedResultError`:** it names another command, comes too late, has the time of an earlier try, has no readable id, names a second item, or comes in while the case is not `ready`. The message says what is wrong. The error has a `case`, in which the result is logged as `unexpected`, with its receipt and with a comment that says what came in. **The caller must save that case**, or nobody can see that the action ran. Do not write the error object to a log, because its `case` holds the arguments and the reason.
+- **After an unexpected `done`, a person must check it.** They look in the source system first. A correction gives a new command with a new key, so the connector cannot find the item that an earlier command made, and can make a second one. What their decision does depends on the status:
+  - In `waiting_for_review`, approving closes the case, and nothing more runs. Correcting it, also with the same arguments, lets the action run again.
+  - In `waiting_for_approval`, nobody has approved the action yet. Approving or correcting it lets the action run, although it may have run already. Rejecting it closes the case.
+- **An unexpected `failed` is only shown in the case.** A rejected case stays rejected, and a `ready` one can go on.
+- **A result that is already in the log is refused** with `ActionStateError`. It was saved the first time, so nothing is lost. A `done` is the same when the command and the item in the receipt (`ref`) are the same. There are two exceptions. A receipt with other old values that is not marked `already_done` says that the action ran twice, so it is saved as unexpected. When the first one came in as unexpected and the case is `ready` for that command since, it is logged as `done`, so that the case can be finished. A `done` without a `ref` is the same when the time and the whole receipt are. A `failed` is the same when the command, the time and the comment are. Texts and old values are compared after they were made smaller, so a large result is recognised too.
+- **A proposal, a start or a decision may be at most 5 minutes ahead of the platform's clock.** One further ahead raises `ActionStateError`, because it would block every later step. After a step that is up to 5 minutes ahead, also a result, a start and a decision are refused until the platform's clock has passed the time of that step. Every step takes a `clock`, so a test can set the time. Without it they use the clock of the computer the platform runs on. Loading a stored case does not look at the clock.
 - **An action that already ran is corrected, not rejected.** The receipt in the log holds the old values, and correcting it back to them undoes it. When `previous_left_out` is set, the old values were not saved, and a person has to find them in the source.
 - **The log is the record.** Each entry has the event, the time, the reported time of an early result, the person who decided, and the arguments when they were set or changed. The status is worked out from the log, so the two cannot disagree. A stored case with an impossible history is rejected when it is loaded.
 - **What was approved is what runs.** Arguments cannot be changed after approval. Arguments with invisible characters, or values that would change when stored, are rejected with `InputError`. Passwords and other secrets never go in arguments.
@@ -378,7 +384,7 @@ To run an action:
 
 ### Limits of a saved action
 
-Most limits are constants in `core/actions.py`. Three others are older and also used elsewhere: the action name in `core/fields.py` (`FieldName`), and the access label (`AccessLabel`) and the item in a receipt (`SourceRef`) in `core/items.py`.
+Most limits are constants in `core/action_limits.py`. Three others are older and also used elsewhere: the action name in `core/fields.py` (`FieldName`), and the access label (`AccessLabel`) and the item in a receipt (`SourceRef`) in `core/items.py`.
 
 | Part | Limit | Over the limit |
 | --- | --- | --- |
@@ -392,15 +398,15 @@ Most limits are constants in `core/actions.py`. Three others are older and also 
 | Person | 300 bytes | Refused |
 | Comment of a decision | 4,000 characters | Refused |
 | Comment of `done` or `failed` | 4,000 characters | Shortened |
-| Old values in a receipt (`previous`) | 500,000 bytes of JSON | Left out |
+| Old values in a receipt (`previous`) | 500,000 bytes of JSON, and the room that the case has, see below | Left out |
 | Item in a receipt (`ref`) | 63 characters for the source and for the instance, 512 for the id | Shortened |
 
 - **The case id, source, instance and person are counted in bytes**, because the case id is part of a database index, and that has a limit in bytes. An item id in a receipt or citation is in no index of these tables and keeps the limit of `SourceRef`, in characters. JSON is counted as it is stored: a letter outside ASCII, such as é, takes 6 bytes, and an emoji takes 12.
 - **A part over its limit raises `InputError`** when an action is proposed or a person decides. It names each part and its limit, and never repeats the text. Nothing is logged.
 - **A result is never refused for its size**, because the action already ran or was already tried. A shortened text keeps its start and ends with `[shortened, sha256 ...]`.
-- **`previous_left_out` in the receipt shows that the old values were left out.** It holds their size and their SHA-256. `previous` is then `None`, so a person cannot use the receipt to undo the action. Without `previous_left_out`, a `previous` of `None` means that the connector gave no old values. When nothing was left out, the stored receipt does not have the key `previous_left_out`. Old values with a whole number of more than 4,300 digits are left out too, because Python cannot write it as JSON.
+- **`previous_left_out` in the receipt shows that the old values were left out.** It holds their size and their SHA-256. `previous` is then `None`, so a person cannot use the receipt to undo the action. Without `previous_left_out`, a `previous` of `None` means that the connector gave no old values. When nothing was left out, the stored receipt does not have the key `previous_left_out`.
 - **Old values over 100,000 bytes are kept, but cannot be put back with a correction**, because they are over the limit for arguments. A person restores them in the source.
-- **The same result is always made smaller in the same way**, so it is still recognised when it is delivered again, and saving it twice still counts as saved. The hash keeps two large results apart. After a change of the limit for `previous`, of the lengths in `SourceRef`, or of the length of the hash, a result that was made smaller before is no longer recognised. A change of the limit for comments affects only failed results and unexpected ones, because a `done` result is recognised by its receipt.
+- **The same text is always shortened in the same way**, so a result is still recognised when it is delivered again, and saving it twice still counts as saved. After a change of the lengths in `SourceRef` or of the length of the hash, a result that was shortened before is no longer recognised. A change of the limit for comments affects only failed results, because a `done` result is recognised by its receipt.
 - **A stored case over a limit still loads.** Its results are still saved, and a person can still close it. Only a new try, and a decision that leads to one, is refused.
 
 A whole case has two limits, decided on 2027-01-02:
@@ -410,11 +416,12 @@ A whole case has two limits, decided on 2027-01-02:
 | Steps of a case | 100 | A new try is refused before it runs, with `ActionLimitError` |
 | A case in total | 4,000,000 bytes | The same |
 
-- **The room is checked when a try starts**, never when its result comes in. A try starts only when these fit too: its result and the decision after it, each as large as they can be, and a person who rejects the case meanwhile. So a try needs 4 free steps and about 571,000 free bytes. Starting and failing takes 2 steps, so an approved action can be tried 48 times.
-- **A try without a result keeps its room**, because the result can still come in. After a few tries that never reported back, a case has no room for another one. So log `failed` after a crash or a timeout too. Otherwise a person has to reject the case and propose the action again. The new case has a new key, so they first look in the source whether the action already ran.
+- **The room is checked when a try starts**, never when its result comes in. A try starts only when all of this fits too: one result of the largest size, a result without old values for each other try that has not reported yet, the decision after each of them, and a person who rejects the case meanwhile. So a first try needs 4 free steps and about 570,000 free bytes, and each other open try 2 steps and about 54,000 bytes. Starting and failing takes 2 steps, so an approved action can be tried 48 times. About 32 tries can be open at the same time.
+- **A second result can lose its old values**, when the case has no room for them. The receipt then has `previous_left_out`, and always keeps the item (`ref`).
+- **A try without a result keeps its room**, because the result can still come in. Only a result of that same command gives it back, and only when its time is not that of an earlier result. When too many tries never reported back, a person has to reject the case and propose the action again. The new case has a new key, so they first look in the source whether the action already ran.
 - **An approval or correction is refused too when the action could never run**, with the same error. Rejecting, and approving after a review, always work.
 - **The size is that of the texts in UTF-8 and of the JSON as it is written**, before PostgreSQL compresses it. For the numbers, times and fixed words in a row, 200 bytes are counted.
-- **A result that no try asked for is saved even over a limit**, for example one that names a command that never started.
+- **An unexpected result is never refused, so it can take a case over a limit.** This happens when no try asked for it, for example when it names a command that never started. A result that was logged without a start can do the same. The case can still be closed, but no new try starts.
 
 ### Values that cannot be stored
 
@@ -423,14 +430,15 @@ A whole case has two limits, decided on 2027-01-02:
 | Half of a surrogate pair (a broken character) | Everywhere: in the old values, their names, the comment and `ref` |
 | Character 0 | In the comment and in `ref`. The old values keep it, because a JSON column accepts it |
 | NaN, an infinite number, a whole number of more than 4,300 digits | In the old values |
-| Bytes, a date, a set, or another value that JSON does not have | In the old values. A comment or id of bytes becomes `[left out]` |
+| Bytes, a date, a set, or another value that JSON does not have | In the old values. A comment of bytes becomes `[left out]` |
 | A name that is not text | In the old values, together with its value |
 | More than 32 levels, or a list or object that contains itself | In the old values, from that level on |
 
-- **In the old values, only that value goes.** In an object its name goes too. In a list `null` takes its place, so the others keep their position. Old values that are no object, or have more than a million parts or 20 million characters, are left out as a whole.
+- **In the old values, only that value goes.** In an object its name goes too. In a list `null` takes its place, so the others keep their position. Old values that are no object, or have more than a million parts or 20 million characters and digits, are left out as a whole.
 - **`values_left_out` in the receipt says so**: `count` is how many, and `places` names the first 10, such as `previous.rows[3].subject`. When nothing was left out, the stored receipt does not have this key. An older version of the platform cannot read a receipt that has it.
 - **In a comment or id, the broken characters are removed**, and the text ends with `[characters left out, sha256 ...]`.
-- **An id that is missing, blank or a plain number is still an error.** A note in its place would look like a real id.
+- **An id with nothing readable left is refused as an id**, because a note in its place would look like a real one. The result is still saved, as unexpected and with `ref` empty, and a person has to find the item in the source. An id of only invisible characters is unexpected too, but stays in `ref`. A plain number is kept as text. A source or instance that cannot be read becomes `[left out]`, and the id stays.
+- **An older version could store a broken character in the old values.** Such a receipt still loads, without that value. The loaded receipt says so in `values_left_out`, but the stored row does not, and it still has the value.
 - **A proposal or a decision with such a value is refused**, because nothing has run yet.
 
 ### Storing cases

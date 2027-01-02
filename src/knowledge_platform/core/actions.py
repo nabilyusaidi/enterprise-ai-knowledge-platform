@@ -1,13 +1,14 @@
 """The action contract: the platform proposes, a person decides, and every step is logged."""
 
 import json
+import re
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from hashlib import sha256
-from itertools import accumulate, pairwise
+from itertools import accumulate, pairwise, takewhile
 from types import MappingProxyType
-from typing import Annotated, NamedTuple, Self
+from typing import Annotated, Self
 from unicodedata import category
 from uuid import uuid4
 
@@ -21,52 +22,32 @@ from pydantic import (
     model_validator,
 )
 
+from knowledge_platform.core.action_limits import (
+    MAX_CASE_BYTES,
+    MAX_COMMENT_LENGTH,
+    MAX_STEPS,
+    case_sizes,
+    has_room_for_a_try,
+    has_room_for_old_values,
+    refuse_too_large,
+    step_sizes,
+    storable_comment,
+    within_its_limit,
+    without_old_values,
+)
 from knowledge_platform.core.base import ReadOnlyModel
 from knowledge_platform.core.connector import (
-    MAX_RECEIPT_BYTES_BESIDE_PREVIOUS,
     NOT_STORABLE,
     ActionCommand,
     ActionReceipt,
-    LeftOut,
     storable_text,
 )
 from knowledge_platform.core.fields import FieldName
 from knowledge_platform.core.items import Integer, Number, RequiredText, Text, UtcDatetime
-from knowledge_platform.core.json_data import JsonObject, freeze, thaw
+from knowledge_platform.core.json_data import JsonObject, freeze
 from knowledge_platform.core.retrieval import AccessLabels, Citation, Evidence
 from knowledge_platform.core.tools import UNKNOWN, InputError, check_input
 
-# The limits of a saved action, also listed in docs/interfaces.md. They apply to a new proposal and
-# a new step only, so a stored case that is larger still loads.
-# The limits of a comment and of `previous` also decide how a result is made smaller. With another
-# value, a result that was made smaller before the change is not recognised when it is sent again,
-# and a person then has to check it. For the comment this is so for failed results only, because a
-# done result is recognised by its receipt.
-# The case id is part of database indexes, which refuse an entry of about 2,700 bytes.
-MAX_CASE_ID_BYTES = 200
-# As many bytes as a SourceRef takes characters, so the names always fit in the receipt.
-MAX_SOURCE_BYTES = 63
-MAX_INSTANCE_BYTES = 63
-MAX_PERSON_BYTES = 300
-MAX_REASON_LENGTH = 4_000
-MAX_COMMENT_LENGTH = 4_000
-MAX_CITATIONS = 200
-MAX_ACCESS_LABELS = 50
-# Of the JSON as it is stored, where a letter outside ASCII takes 6 or 12 bytes.
-MAX_ARGUMENTS_BYTES = 100_000
-# Higher than for the arguments, because without the old values nobody can undo the action.
-MAX_PREVIOUS_BYTES = 500_000
-# Of a whole case. Checked before a try starts, never for a result: see `ActionCase.start`.
-MAX_STEPS = 100
-MAX_CASE_BYTES = 4_000_000
-
-# Texts are stored in UTF-8, so a character takes up to 4 bytes.
-_MAX_COMMENT_BYTES = 4 * MAX_COMMENT_LENGTH
-_MAX_RESULT_BYTES = MAX_PREVIOUS_BYTES + MAX_RECEIPT_BYTES_BESIDE_PREVIOUS + _MAX_COMMENT_BYTES
-# A decision that closes a case has no arguments.
-_MAX_CLOSING_BYTES = MAX_PERSON_BYTES + _MAX_COMMENT_BYTES
-# More than the columns of a fixed kind take in a row: numbers, times, event, status and mode.
-_ROW_BYTES = 200
 _MAX_KEY_LENGTH = 300
 
 
@@ -93,6 +74,7 @@ type Clock = Callable[[], datetime]
 # How far two clocks may differ. Stored cases are checked with it too, so a lower value would
 # make some of them unreadable.
 _CLOCK_DIFFERENCE = timedelta(minutes=5)
+_UTC_TIME = TypeAdapter[datetime](UtcDatetime)
 _STORABLE = TypeAdapter[dict[str, object]](dict[VisibleText, _Storable])
 
 
@@ -105,10 +87,11 @@ class ActionLimitError(ActionStateError):
 
 
 class UnexpectedResultError(ActionStateError):
-    """A result that does not fit the case, so a person must check it.
+    """A result that does not fit the case.
 
-    `case` has the result as its last step, and waits for a person. The caller saves it, or nobody
-    can see that the action ran.
+    `case` has the result as its last step. The caller saves it, or nobody can see that the action
+    ran. After a `done` the case then waits for a person, who must check it. A `failed` is only
+    shown, because nothing ran.
     """
 
     def __init__(self, message: str, case: ActionCase) -> None:
@@ -148,7 +131,8 @@ _DECISIONS = frozenset({ActionEvent.APPROVED, ActionEvent.REJECTED, ActionEvent.
 _RESULTS = frozenset({ActionEvent.DONE, ActionEvent.FAILED, ActionEvent.UNEXPECTED})
 _WITH_ARGUMENTS = frozenset({ActionEvent.PROPOSED, ActionEvent.CORRECTED})
 
-# DONE is missing: where it leads depends on whether a person has decided yet.
+# DONE is missing: where it leads depends on whether a person has decided yet. UNEXPECTED is for
+# one with a receipt. Without a receipt nothing ran, and the status stays as it is.
 _NEXT_STATUS = MappingProxyType(
     {
         (ActionStatus.WAITING_FOR_APPROVAL, ActionEvent.APPROVED): ActionStatus.READY,
@@ -172,14 +156,26 @@ _NEXT_STATUS = MappingProxyType(
     }
 )
 
+# The start of the comment of an unexpected result. It names the command, so it is read again.
+_NOTE_STARTS = MappingProxyType(
+    {
+        ActionEvent.DONE: "A person must check this result.",
+        ActionEvent.FAILED: "This result does not fit the case.",
+    }
+)
+_NOTE = re.compile(
+    rf"(?:{'|'.join(re.escape(start) for start in _NOTE_STARTS.values())})"
+    r' It says "(?:done|failed)" for the command ("(?:[^"\\]|\\.)*+")\.'
+)
+
 
 class ActionLogEntry(ReadOnlyModel):
     """One step.
 
     `person` is set for decisions, `arguments` when they were set or changed, and `receipt` when
     the action was carried out. An unexpected result has a receipt when one came with it.
-    `reported_at` is set for a result that came in with a time before the last step, because the
-    clocks of two machines differ. `at` is then the time of that last step.
+    `reported_at` is set for a result that came in with a time before the last step, because it
+    was late or the clocks of two machines differ. `at` is then the time of that last step.
     """
 
     event: ActionEvent
@@ -202,6 +198,8 @@ class ActionLogEntry(ReadOnlyModel):
             not may_have_receipt and self.receipt is not None
         ):
             raise ValueError("a receipt belongs to a done action only")
+        if needs_receipt and self.receipt is not None and self.receipt.ref is None:
+            raise ValueError("a done action needs a receipt with a reference")
         if self.reported_at is not None:
             if self.event not in _RESULTS:
                 raise ValueError("a reported time belongs to a result only")
@@ -216,11 +214,12 @@ class ActionCase(ReadOnlyModel):
     The status is worked out from the log, so the two can never disagree. A person needs every
     label in `access_labels` to see the case, because its text may quote the evidence.
 
-    Every new step is compared with `clock`, the platform's own, and refused when it is more than
-    5 minutes ahead. Loading a stored case never looks at the clock.
+    Every new step is compared with `clock`, the platform's own, and a start or a decision is
+    refused when it is more than 5 minutes ahead. Loading a stored case never looks at the clock.
 
-    A decision that is too large raises InputError. A result is never refused for its size, because
-    the action already ran: what is too large is shortened or left out, and the step says so.
+    A decision that is too large raises InputError. A result is never refused for its size or its
+    time, because the action already ran: what is too large is shortened or left out, and the step
+    says so.
 
     A try is logged with `start` and saved before it runs. Only then does `command` return what to
     do, and the result names the key of that command.
@@ -274,11 +273,7 @@ class ActionCase(ReadOnlyModel):
             raise ValueError(f"expected the spec of {self.action}, got {spec.name}")
         checked = spec.check(arguments)
         # After an unexpected result, the person can have the same arguments carried out again.
-        runs_again = (
-            self.status is ActionStatus.WAITING_FOR_REVIEW
-            and self.log[-1].event is ActionEvent.UNEXPECTED
-        )
-        if freeze(checked) == self._versions[-1] and not runs_again:
+        if freeze(checked) == self._versions[-1] and not self._has_result_to_check():
             raise ActionStateError("the arguments are the same, so approve instead")
         return self._add(
             ActionEvent.CORRECTED,
@@ -294,12 +289,15 @@ class ActionCase(ReadOnlyModel):
 
         Of two tries that start at the same time, storage then refuses one before it runs. Raises
         ActionLimitError when the case could go over a limit with the result of this try and the
-        decision after it, or with those of earlier tries that have no result yet. This holds as
-        long as every result has a start of its own: a result itself is never refused for a limit.
+        decision after it, or with those of earlier tries that have no result yet. A result itself
+        is never refused, so one that no try asked for can still take a case over a limit.
+
+        After a crash or a timeout nobody knows whether the action ran. Start another try then: its
+        command has the same key, so the connector finds the item that is there.
         """
         if self.status is not ActionStatus.READY:
             raise ActionStateError(f"an action that is {self.status} cannot run")
-        _refuse_without_room(self)
+        self._refuse_without_room()
         # The id keeps two tries apart that start in the same microsecond.
         return self._add(ActionEvent.STARTED, at=at, clock=clock, comment=f"Try {uuid4().hex}")
 
@@ -312,18 +310,22 @@ class ActionCase(ReadOnlyModel):
         comment: str = "",
         clock: Clock = _utc_now,
     ) -> Self:
-        """Log that the action ran. `at` may be up to 5 minutes before the last step.
+        """Log that the action ran.
 
-        `key` is the one of the command that ran. Every try sends its own time. Raises
-        UnexpectedResultError for a result that breaks either rule, or that came when the case was
-        closed already. The case in that error must be saved.
+        `key` is the one of the command that ran, and `at` is the time of the result. Every try
+        sends its own time. Raises UnexpectedResultError when the result does not fit the case:
+        another key, a second item, a time that is too late or too far ahead, no readable id, or a
+        case that is not ready. The case in that error must be saved.
         """
         return self._add_result(
             ActionEvent.DONE, key=key, at=at, clock=clock, receipt=receipt, comment=comment
         )
 
     def failed(self, *, key: str, at: datetime, comment: str, clock: Clock = _utc_now) -> Self:
-        """Log that the action did not run. The rules for `key` and `at` are those of `done`."""
+        """Log that the action surely did not run. The rules for `key` and `at` are as in `done`.
+
+        Not for a crash or a timeout: see `start`.
+        """
         return self._add_result(ActionEvent.FAILED, key=key, at=at, clock=clock, comment=comment)
 
     def command(self) -> ActionCommand:
@@ -372,11 +374,12 @@ class ActionCase(ReadOnlyModel):
         entry = ActionLogEntry(
             event=event, at=at, person=person, arguments=arguments, comment=comment
         )
-        _refuse_too_large(_step_sizes(entry))
-        case = self._with(entry, clock)
+        refuse_too_large(step_sizes(entry))
+        _refuse_future(entry, clock)
+        case = self._with(entry)
         if event in _DECISIONS and case.status is ActionStatus.READY:
             # A person must not approve what can never run.
-            _refuse_without_room(case)
+            case._refuse_without_room()
         return case
 
     def _add_result(
@@ -389,50 +392,115 @@ class ActionCase(ReadOnlyModel):
         comment: str,
         receipt: ActionReceipt | None = None,
     ) -> Self:
-        entry = _made_smaller(
-            ActionLogEntry(event=event, at=at, receipt=receipt, comment=_storable_comment(comment))
+        now = clock()
+        sent_at = _usable_time(at, now)
+        last = self.log[-1]
+        receipt = receipt and within_its_limit(receipt)
+        comment = storable_comment(comment)
+        plain_note = _note_to_check(event, key)
+        note_with_time = f"{plain_note} {_note_of_wrong_time(at)}"
+        note = plain_note if sent_at is not None else note_with_time
+        placed = {
+            "at": max(last.at, now if sent_at is None else sent_at),
+            "reported_at": sent_at if sent_at is not None and sent_at < last.at else None,
+            "receipt": receipt,
+        }
+        unexpected = ActionLogEntry(
+            event=ActionEvent.UNEXPECTED, comment=_after_note(note, comment), **placed
         )
-        unexpected = entry.model_copy(
-            update={
-                "event": ActionEvent.UNEXPECTED,
-                "comment": _comment_to_check(event, key, comment),
-            }
-        )
-        earlier = self._results_of(key)
-        if any(_is_same_result(entry, logged) for logged in earlier) or any(
-            _is_same_result(unexpected, logged, note=_note_to_check(event, key))
-            for logged in self.log
+        problem = self._problem_with(receipt, key, sent_at)
+        if (
+            any(_is_same_result(unexpected, comment, logged) for logged in self._results_of(key))
+            or any(
+                _is_same_unexpected(receipt, comment, plain_note, logged)
+                for logged in self.log
+                if sent_at == _sent_at(logged)
+            )
+            # It can come again when a time that was too far ahead has passed.
+            or any(
+                _is_same_unexpected(receipt, comment, note_with_time, logged)
+                for logged in self.log
+            )
+            # A result that does fit now is logged, or the case could never be finished.
+            or (problem is not None and self._has_item(receipt, key))
         ):
             raise ActionStateError("this result is already in the log")
-        problem = self._problem_with(entry, key, earlier)
         if problem is None:
-            return self._with(entry, clock)
-        raise UnexpectedResultError(
-            f"{problem}, so a person must check it", self._with(unexpected, clock)
-        )
+            return self._with(ActionLogEntry(event=event, comment=comment, **placed))
+        follows = "the case stays as it is" if receipt is None else "a person must check it"
+        raise UnexpectedResultError(f"{problem}, so {follows}", self._with_unexpected(unexpected))
 
     def _problem_with(
-        self, result: ActionLogEntry, key: str, earlier: tuple[ActionLogEntry, ...]
+        self, receipt: ActionReceipt | None, key: str, sent_at: datetime | None
     ) -> str | None:
+        """Say why a result cannot be logged as `done` or `failed`."""
         if key != self._key(len(self._versions)):
             return "the result does not name the current command"
-        if any(result.at == _sent_at(logged) for logged in earlier):
-            return "the result has the time of an earlier try"
-        if self.status is ActionStatus.READY or any(
-            logged.event is ActionEvent.DONE for logged in earlier
-        ):
-            return None
-        # Such as an action that was rejected while it ran. A failure matters only to a person who
-        # has to decide still.
-        if result.event is ActionEvent.DONE or self.status is ActionStatus.WAITING_FOR_REVIEW:
+        if sent_at is None:
+            return "the result has a time that cannot be right"
+        if receipt is not None and not _has_readable_id(receipt):
+            return "the result has no readable id"
+        # Such as an action that was rejected while it ran.
+        if self.status is not ActionStatus.READY:
             return f"a result came in, but the case is {self.status}"
+        if any(sent_at == _sent_at(logged) for logged in self._results_of(key)):
+            return "the result has the time of an earlier try"
+        if self.log[-1].at - sent_at > _CLOCK_DIFFERENCE:
+            return "the result came in late, after other steps"
         return None
 
-    def _with(self, entry: ActionLogEntry, clock: Clock) -> Self:
-        _refuse_future(entry, clock)
-        last = self.log[-1]
-        if entry.event in _RESULTS and entry.at < last.at:
-            entry = entry.model_copy(update={"at": last.at, "reported_at": entry.at})
+    def _has_item(self, receipt: ActionReceipt | None, key: str) -> bool:
+        """Whether an unexpected result of this command names the same item."""
+        return receipt is not None and any(
+            _named_command(logged) == _readable_key(key)
+            and logged.receipt is not None
+            and _is_same_item(receipt, logged.receipt)
+            for logged in self.log
+        )
+
+    def _with_unexpected(self, entry: ActionLogEntry) -> Self:
+        case = self._with(entry)
+        if entry.receipt is None or entry.receipt.previous is None:
+            return case
+        before, after = self._open_tries().total(), case._open_tries().total()
+        if has_room_for_old_values(case, after, belongs_to_a_try=after < before):
+            return case
+        smaller = without_old_values(entry.receipt)
+        return self._with(entry.model_copy(update={"receipt": smaller}))
+
+    def _open_tries(self) -> Counter[str]:
+        """How many tries of each command started and have no result yet."""
+        open_tries: Counter[str] = Counter()
+        reported: set[tuple[str, datetime]] = set()
+        version = 0
+        for entry in self.log:
+            version += entry.arguments is not None
+            key = _named_command(entry) or _readable_key(self._key(version))
+            if entry.event is ActionEvent.STARTED:
+                open_tries[key] += 1
+            elif entry.event in _RESULTS:
+                # Only a result of a try gives room back. One with the time of an earlier result
+                # can be that result again. Older cases have results without a start.
+                if open_tries[key] > 0 and (key, _sent_at(entry)) not in reported:
+                    open_tries[key] -= 1
+                reported.add((key, _sent_at(entry)))
+        return open_tries
+
+    def _refuse_without_room(self) -> None:
+        if not has_room_for_a_try(self, self._open_tries().total()):
+            raise ActionLimitError(
+                f"the case has no room for another try and its result, because it may have at most"
+                f" {MAX_STEPS} steps and {MAX_CASE_BYTES} bytes, so close it and propose it again"
+            )
+
+    def _has_result_to_check(self) -> bool:
+        """Whether an unexpected `done` came in since the last decision."""
+        since = takewhile(lambda entry: entry.event not in _DECISIONS, reversed(self.log))
+        return self.status is ActionStatus.WAITING_FOR_REVIEW and any(
+            entry.event is ActionEvent.UNEXPECTED and entry.receipt is not None for entry in since
+        )
+
+    def _with(self, entry: ActionLogEntry) -> Self:
         log = (*self.log, entry)
         _status_after(self.approval, log)
         return self.model_copy(update={"log": log})
@@ -502,142 +570,8 @@ class ActionSpec(ReadOnlyModel):
             access_labels=frozenset(item.access_label for item in evidence),
             log=(proposed,),
         )
-        _refuse_too_large(_case_sizes(case) | _step_sizes(proposed))
+        refuse_too_large(case_sizes(case) | step_sizes(proposed))
         return case
-
-
-class _Size(NamedTuple):
-    found: int
-    limit: int
-    unit: str
-
-
-def _case_sizes(case: ActionCase) -> dict[str, _Size]:
-    return {
-        "case_id": _Size(len(case.case_id.encode()), MAX_CASE_ID_BYTES, "bytes"),
-        "source": _Size(len(case.source.encode()), MAX_SOURCE_BYTES, "bytes"),
-        "instance": _Size(len(case.instance.encode()), MAX_INSTANCE_BYTES, "bytes"),
-        "reason": _Size(len(case.reason), MAX_REASON_LENGTH, "characters"),
-        "citations": _Size(len(case.citations), MAX_CITATIONS, "items"),
-        "access_labels": _Size(len(case.access_labels), MAX_ACCESS_LABELS, "items"),
-    }
-
-
-def _step_sizes(entry: ActionLogEntry) -> dict[str, _Size]:
-    arguments = "" if entry.arguments is None else _stored_json(entry.arguments)
-    return {
-        "person": _Size(len((entry.person or "").encode()), MAX_PERSON_BYTES, "bytes"),
-        "comment": _Size(len(entry.comment), MAX_COMMENT_LENGTH, "characters"),
-        "arguments": _Size(len(arguments), MAX_ARGUMENTS_BYTES, "bytes"),
-    }
-
-
-def _refuse_too_large(sizes: Mapping[str, _Size]) -> None:
-    problems = {
-        name: f"has more than {size.limit} {size.unit}"
-        for name, size in sizes.items()
-        if size.found > size.limit
-    }
-    if problems:
-        raise InputError(problems)
-
-
-def _stored_json(value: object) -> str:
-    """The JSON in the size the database stores it. It is ASCII, so its length is in bytes."""
-    return json.dumps(thaw(value), sort_keys=True)
-
-
-def _stored_bytes(case: ActionCase) -> int:
-    """The size of the case in the database, before PostgreSQL compresses it."""
-    texts = (case.source, case.instance, case.action, case.reason, *case.access_labels)
-    citations = [citation.model_dump(mode="json") for citation in case.citations]
-    return (
-        sum(len(text.encode()) for text in texts)
-        + len(_stored_json(citations))
-        + sum(_stored_bytes_of_step(entry) for entry in case.log)
-        + _row_bytes(case) * (1 + len(case.log))
-    )
-
-
-def _stored_bytes_of_step(entry: ActionLogEntry) -> int:
-    parts = (entry.arguments, entry.receipt and entry.receipt.model_dump(mode="json"))
-    return sum(len(text.encode()) for text in (entry.person or "", entry.comment)) + sum(
-        len(_stored_json(part)) for part in parts if part is not None
-    )
-
-
-def _row_bytes(case: ActionCase) -> int:
-    return _ROW_BYTES + len(case.case_id.encode())
-
-
-def _refuse_without_room(case: ActionCase) -> None:
-    """Refuse a new try unless everything that can follow it fits too.
-
-    That is the start, a result and the decision after it for each try without a result, and a
-    person who rejects the case meanwhile.
-    """
-    tries = 1 + _tries_without_result(case.log)
-    new_steps = 1 + 2 * tries + 1
-    new_bytes = (
-        new_steps * _row_bytes(case)
-        + tries * (_MAX_RESULT_BYTES + _MAX_CLOSING_BYTES)
-        + _MAX_CLOSING_BYTES
-    )
-    if len(case.log) + new_steps > MAX_STEPS or _stored_bytes(case) + new_bytes > MAX_CASE_BYTES:
-        raise ActionLimitError(
-            f"the case has no room for another try and its result, because it may have at most"
-            f" {MAX_STEPS} steps and {MAX_CASE_BYTES} bytes, so close it and propose it again"
-        )
-
-
-def _tries_without_result(log: tuple[ActionLogEntry, ...]) -> int:
-    count = 0
-    for entry in log:
-        if entry.event is ActionEvent.STARTED:
-            count += 1
-        elif entry.event in _RESULTS:
-            # A case from before tries were logged has results only.
-            count = max(0, count - 1)
-    return count
-
-
-def _note_to_check(event: ActionEvent, key: object) -> str:
-    """Say what came in. It never depends on the case, so the same result is recognised again."""
-    named = storable_text(key, _MAX_KEY_LENGTH) if isinstance(key, str) else NOT_STORABLE
-    return f'A person must check this result. It says "{event}" for the command "{named}".'
-
-
-def _comment_to_check(event: ActionEvent, key: object, comment: object) -> str:
-    note = _note_to_check(event, key)
-    if not isinstance(comment, str):
-        return f"{note} {NOT_STORABLE}"
-    kept = storable_text(comment, MAX_COMMENT_LENGTH - len(note) - 1)
-    return f"{note} {kept}" if kept else note
-
-
-def _made_smaller(result: ActionLogEntry) -> ActionLogEntry:
-    """Return the result with every part within its limit. A second time changes nothing."""
-    receipt = result.receipt and _without_large_previous(result.receipt)
-    return result.model_copy(
-        update={"receipt": receipt, "comment": _storable_comment(result.comment)}
-    )
-
-
-def _storable_comment(comment: object) -> str:
-    """The comment of a result is often the text of an error, so it can hold anything."""
-    if not isinstance(comment, str):
-        return NOT_STORABLE
-    return storable_text(comment, MAX_COMMENT_LENGTH)
-
-
-def _without_large_previous(receipt: ActionReceipt) -> ActionReceipt:
-    if receipt.previous is None:
-        return receipt
-    stored = _stored_json(receipt.previous)
-    if len(stored) <= MAX_PREVIOUS_BYTES:
-        return receipt
-    left_out = LeftOut(size_bytes=len(stored), sha256=sha256(stored.encode()).hexdigest())
-    return receipt.model_copy(update={"previous": None, "previous_left_out": left_out})
 
 
 def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:
@@ -645,20 +579,90 @@ def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:
         raise ActionStateError("a step cannot be more than 5 minutes ahead of the clock")
 
 
+def _usable_time(at: object, now: datetime) -> datetime | None:
+    """The time of a result, or None when it is no real time or too far ahead to be right."""
+    try:
+        sent_at = _UTC_TIME.validate_python(at)
+    except ValidationError:
+        return None
+    return sent_at if sent_at - now <= _CLOCK_DIFFERENCE else None
+
+
 def _sent_at(logged: ActionLogEntry) -> datetime:
     return logged.reported_at or logged.at
 
 
-def _is_same_result(new: ActionLogEntry, logged: ActionLogEntry, *, note: str = "") -> bool:
-    """Whether `new` was delivered before. Logging it twice could reopen or close a case."""
-    if new.event is not logged.event or new.at != _sent_at(logged):
+def _readable_key(key: object) -> str:
+    return storable_text(key, _MAX_KEY_LENGTH) if isinstance(key, str) else NOT_STORABLE
+
+
+def _note_to_check(event: ActionEvent, key: object) -> str:
+    """Say what came in. It never depends on the case, so the same result is recognised again."""
+    start = _NOTE_STARTS[event]
+    # As JSON, because a key with a quotation mark could look like another key.
+    named = json.dumps(_readable_key(key), ensure_ascii=False)
+    return f'{start} It says "{event}" for the command {named}.'
+
+
+def _note_of_wrong_time(at: object) -> str:
+    """The step has the time at which the result came in, so the one that was sent goes here."""
+    sent = at.isoformat() if isinstance(at, datetime) else NOT_STORABLE
+    return f"It was sent with the time {sent}."
+
+
+def _after_note(note: str, comment: str) -> str:
+    return f"{note} {storable_text(comment, MAX_COMMENT_LENGTH - len(note) - 1)}".rstrip()
+
+
+def _named_command(entry: ActionLogEntry) -> str | None:
+    """The key that an unexpected result came with, from the note of the platform."""
+    found = _NOTE.match(entry.comment) if entry.event is ActionEvent.UNEXPECTED else None
+    return None if found is None else json.loads(found[1])
+
+
+def _has_readable_id(receipt: ActionReceipt) -> bool:
+    """Whether a person can see the id. Control characters, invisible ones and spaces are not."""
+    return receipt.ref is not None and any(
+        category(character)[0] not in "CZ" for character in receipt.ref.source_id
+    )
+
+
+def _is_same_item(new: ActionReceipt, logged: ActionReceipt) -> bool:
+    """Whether a receipt says nothing new about a command, given one that is in the log.
+
+    With other old values, and not marked as already done, the action ran a second time.
+    """
+    if new.ref is None or new.ref != logged.ref:
         return False
-    # `new` was made smaller. A result logged before there were limits was not.
-    logged = _made_smaller(logged)
-    if new.receipt is None:
-        return logged.receipt is None and new.comment == logged.comment
-    # The receipt tells two results apart. Of the comment only the note of the platform counts.
-    return new.receipt == logged.receipt and logged.comment.startswith(note)
+    # By their hash, because the room in the case decides whether the values themselves are kept.
+    hashes = (without_old_values(receipt).previous_left_out for receipt in (new, logged))
+    return new.already_done or next(hashes) == next(hashes)
+
+
+def _is_same_result(new: ActionLogEntry, comment: str, logged: ActionLogEntry) -> bool:
+    """Whether `new`, an unexpected result with this comment, was logged as expected before."""
+    if new.receipt is None or logged.receipt is None:
+        return (
+            new.receipt is logged.receipt
+            and _sent_at(new) == _sent_at(logged)
+            # A failure logged before there were limits was not shortened.
+            and comment == storable_comment(logged.comment)
+        )
+    return _is_same_item(new.receipt, logged.receipt)
+
+
+def _is_same_unexpected(
+    receipt: ActionReceipt | None, comment: str, note: str, logged: ActionLogEntry
+) -> bool:
+    """Whether this result was logged as unexpected before, with this note of the platform."""
+    if logged.event is not ActionEvent.UNEXPECTED or not logged.comment.startswith(note):
+        return False
+    if receipt is None or logged.receipt is None:
+        return receipt is logged.receipt and logged.comment == _after_note(note, comment)
+    # Without a reference, only an equal receipt is the same.
+    return _is_same_item(receipt, logged.receipt) or (
+        without_old_values(receipt) == without_old_values(logged.receipt)
+    )
 
 
 def _check_order(earlier: ActionLogEntry, entry: ActionLogEntry) -> None:
@@ -668,10 +672,9 @@ def _check_order(earlier: ActionLogEntry, entry: ActionLogEntry) -> None:
         return
     if entry.at != earlier.at:
         raise ActionStateError("an early result must have the time of the step before it")
-    if earlier.at - entry.reported_at > _CLOCK_DIFFERENCE:
-        raise ActionStateError(
-            "a result cannot be more than 5 minutes earlier than the step before it"
-        )
+    is_late = earlier.at - entry.reported_at > _CLOCK_DIFFERENCE
+    if is_late and entry.event is not ActionEvent.UNEXPECTED:
+        raise ActionStateError("a result that is more than 5 minutes early must be unexpected")
 
 
 def _status_after(approval: ApprovalMode, log: tuple[ActionLogEntry, ...]) -> ActionStatus:
@@ -685,6 +688,8 @@ def _status_after(approval: ApprovalMode, log: tuple[ActionLogEntry, ...]) -> Ac
         decided = decided or entry.event in _DECISIONS
         if status is ActionStatus.READY and entry.event is ActionEvent.DONE:
             status = ActionStatus.FINISHED if decided else ActionStatus.WAITING_FOR_REVIEW
+            continue
+        if entry.event is ActionEvent.UNEXPECTED and entry.receipt is None:
             continue
         following = _NEXT_STATUS.get((status, entry.event))
         if following is None:
