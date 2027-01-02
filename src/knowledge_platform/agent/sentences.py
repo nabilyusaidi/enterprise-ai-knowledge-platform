@@ -117,7 +117,10 @@ def _say_what_was_found(
         none = _UNSEEN.format(records="other records")
     # Without a description, the sentence does not say what was searched for.
     what = outcome.description or f"One search for {_question(result)}"
-    text = f"{what}, {say_range(start, end)}: {found if count else none}."
+    # The clock of a source can run ahead of ours.
+    is_range = start is None or start < end
+    when = say_range(start, end) if is_range else f"from about {say_time(start)}"
+    text = f"{what}, {when}: {found if count else none}."
     if end < planned_end:
         text = f"{text} The time until {say_time(planned_end)} was not over yet."
     known = outcome.known_until

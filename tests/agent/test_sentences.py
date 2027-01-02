@@ -18,6 +18,7 @@ from knowledge_platform.core import (
     RecordQuery,
     SearchOutcome,
     SourceRef,
+    say_time,
 )
 
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
@@ -245,6 +246,33 @@ def test_a_search_without_a_start_or_an_end(changes: dict, told: str) -> None:
     ((text,), _) = written(check(NOTHING, search(0, search=query)))
 
     assert told in text
+
+
+@pytest.mark.parametrize(
+    ("start", "told"),
+    [
+        # The clock of the source runs ahead of ours.
+        (NOW + timedelta(minutes=2), "from about 12:02 UTC on 1 January 2027"),
+        (NOW + timedelta(seconds=3), "from about 12:00 UTC on 1 January 2027"),
+        (NOW, "from about 12:00 UTC on 1 January 2027"),
+    ],
+)
+@pytest.mark.parametrize("before_the_minute", [timedelta(0), timedelta(seconds=2)])
+def test_a_range_never_runs_backwards(
+    start: datetime, told: str, before_the_minute: timedelta
+) -> None:
+    query = QUERY.model_copy(
+        update={"occurred_from": start, "occurred_before": start + timedelta(hours=1)}
+    )
+    result = check(NOTHING, search(0, search=query, known_until=NOW))
+    age = DataAge(checked_at=NOW - before_the_minute, newest_visible=None, newest_in_place=None)
+    found = investigation(result).model_copy(update={"data_age": age})
+    (claim,) = write_sentences(found).offered
+
+    assert claim.text == (
+        f"Sign-ins on 'mail-01', {told}: no other records that this person may see."
+        f" The time until {say_time(start + timedelta(hours=1))} was not over yet.{MISSING}"
+    )
 
 
 # The sources
