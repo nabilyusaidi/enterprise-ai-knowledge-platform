@@ -262,7 +262,7 @@ store.end(session_id)  # sign-out, or when Wazuh refuses the login
 | `API_SESSION_LIMIT` | Sessions at the same time. 1 to 1,000, 100 by default |
 
 - **The store does not check the login.** Call `start` only after Wazuh has accepted it.
-- **A person has at most 3 sessions**, decided by the project owner on 2027-01-02. A fourth `start` with the same name ends the one that started first. The name counts exactly as it is written, because Wazuh can have `anna` and `Anna` as two people. Wazuh refused every other spelling of a name that was tried: another case, spaces, wide letters and an invisible character. So nobody gets more sessions that way.
+- **A person has at most 3 sessions**, decided by the project owner on 2027-01-02. A fourth `start` with the same name ends the one that started first. The name counts exactly as it is written, because Wazuh can have `anna` and `Anna` as two people. Wazuh refused every other spelling of a name that was tried: another case, spaces, wide letters and an invisible character. So with Wazuh's own users nobody gets more sessions that way. With a company directory, where a name can be written in several ways, one person could hold more than 3.
 - **`find` counts as use**, unless it is called with `counts_as_use=False`. It raises `NoSessionError` for a session that has ended and for one that never existed, without saying which.
 - **`start` raises `TooManySessionsError` when no place is free.** No other person is signed out.
 - **`end` accepts a session that has already ended**, so signing out twice is no error.
