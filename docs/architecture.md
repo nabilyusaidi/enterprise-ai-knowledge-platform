@@ -324,9 +324,9 @@ Code checks every claim before a person sees the report:
 2. Every address, name, number and time that code recognises in the claim is somewhere in the cited evidence. Code does not know what a value stands for: see "What code cannot check".
 3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording. When it names several checks, all of them ran in full.
 
-These three checks and the count of removed claims are built. No model is connected to them yet, and no report shows the count (#115).
+These three checks and the count of removed claims are built. A model can be asked with `explain`, but no report shows its text or the count yet (#115).
 
-- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one.
+- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one. Code removes a claim that names a check that found nothing, and a claim with a word such as "no", "nothing" or "harmless". A model can say the same in other words, and code does not notice that.
 - **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
 - **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
 - **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text. Two more examples:
@@ -377,7 +377,13 @@ Nothing of this is built yet. The reasons and the remaining risks are in [the re
 
 ### Model and instructions
 
-Each text and each proposed action stores which model wrote it, the exact version of the model and its settings, and the version of the instructions. When no model was used, it says so. The version of the rules is stored with the suggested verdict. Nothing of this is built yet.
+Each text and each proposed action stores which model wrote it, the exact version of the model and its settings, and the version of the instructions. When no model was used, it says so. The version of the rules is stored with the suggested verdict. `explain` returns these values for a text. Storing them is not built yet.
+
+- **Where the model runs** (decided on 2027-01-02): an open model on our own graphics card with vLLM. The first one to try is `Qwen/Qwen3-8B-AWQ`. The [guide](setup/model.md) starts it.
+- **Only the server of the settings is asked.** An unencrypted connection is allowed only to the same computer. Every other address needs https, with a certificate from the authority in the settings. Redirects and proxies are not used.
+- **What the model gets:** the checks that ran in full, with their evidence. It does not get the verdict, the failed or incomplete checks, or any tool.
+- **The version is part of the name** the server must use for the model, so a server that was started with another version refuses the question. The server cannot prove which files it loaded.
+- **No wrong statement may change a person's decision** (decided on 2027-01-02). A person reads the explanations of 15 building alerts before the text is used. That is not done yet.
 
 ### How each rule is proved
 
@@ -443,7 +449,7 @@ One Python package, `knowledge_platform`. This extends the layout in decision re
 | `storage` | Database access and migrations |
 | `ingestion` | Writing records together with the position of their source |
 | `retrieval` | No code yet. The searches, with their check of the access labels, are in `storage` for stored records and in `packs.wazuh` for alerts in Wazuh |
-| `agent` | Runs checklists and suggests the verdict. Later also model calls, tool loop and approvals |
+| `agent` | Runs checklists, suggests the verdict, and asks the model for an explanation. Later also the tool loop and approvals |
 | `packs` | One subpackage per use case, for example `packs.wazuh` |
 | `api` | The FastAPI application |
 | `worker` | The worker process |
@@ -481,10 +487,10 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 - Ingestion in small batches: each source is checked every 60 seconds, which can be changed per source
 - Runbooks as Markdown files and the asset list as a CSV file, until a real deployment needs another source
 - What the rules must know about our network comes from the asset list and `surroundings.toml`. The pack builds its checklist from them with `alert_checklist(surroundings)`
+- An open language model on our own hardware with vLLM, first `Qwen/Qwen3-8B-AWQ` ([guide](setup/model.md)). Nothing is sent to a hosted model
 
 **Proposed:**
 
-- A hosted language model for answers and the AI agent. The data is lab data only: no company or client data goes to it
 - An access label on every record and document from the start
 - Investigations and approved outside actions run as worker jobs, and each action has a unique key so a retry is safe
 - Volume: one Wazuh instance in a lab, thousands of alerts a day at most, kept for at least 90 days
@@ -494,7 +500,6 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Item | Decided when |
 | --- | --- |
 | Agent framework or our own tool loop | During AI agent work |
-| Which language model: hosted, or an open model run on our own hardware with vLLM | During AI agent work |
 | Which actions the Wazuh pack offers, and the approval mode of each | During the Wazuh pack |
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |

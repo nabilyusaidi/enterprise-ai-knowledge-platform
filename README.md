@@ -70,6 +70,7 @@ The platform:
 - [Run the worker](docs/setup/worker.md), which reads the sources into the database
 - [Load the samples](docs/setup/samples.md), to see it work with the saved alerts and asset list
 - [Run the embedding server](docs/setup/embeddings.md), which needs an NVIDIA GPU. The platform does not use it now
+- [Run the language model](docs/setup/model.md), which needs an NVIDIA GPU. No report uses it yet
 - [Back up and restore the database](docs/setup/backups.md)
 
 The Wazuh lab:

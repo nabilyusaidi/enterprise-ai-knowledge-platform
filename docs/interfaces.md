@@ -544,7 +544,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks, the check of claims and the question to the model are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome`, `Claim` and `ExplanationOutcome`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -596,6 +596,38 @@ checked.claims, checked.removed
 - **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
 - **A check that did not run in full lends no values** to a claim that also cites an alert.
 
+### Explanation
+
+```python
+settings = load_model_settings(os.environ)  # None when no address is set
+client = ModelClient(settings) if settings else None
+outcome = await explain(investigation, client)
+```
+
+`explain` is part of `knowledge_platform.agent`, and no report uses it yet. It never raises for a model that is missing, silent, slow or wrong. One `ModelClient` serves many calls and is closed at the end. A wrong setting raises `ModelSettingsError` at the start. The settings and their limits are in the [guide](setup/model.md#settings).
+
+| `ExplanationOutcome` | Meaning |
+| --- | --- |
+| `claims` | The claims that may be shown |
+| `removed` | How many claims code took out |
+| `problem` | Why there are no claims, or none when there are some |
+| `reason` | The problem in words, without any text from the server |
+| `origin` | The name and exact version of the model, its settings and the version of the instructions. Empty when no model is set up. Also there when the model was asked and gave no usable answer |
+
+| `problem` | When |
+| --- | --- |
+| `no_model` | No address is set |
+| `no_answer` | The server cannot be reached, its certificate is wrong, or it refused the question. Also a fault in our own code |
+| `too_slow` | The time limit for all calls together was reached |
+| `too_large` | The question or the answer is over its limit. Nothing is cut |
+| `invalid_answer` | The answer has another form or comes from another model, or no claim is left |
+
+- **The instructions and the evidence are two messages.** The evidence is JSON under the name `untrusted_data`, in ASCII and without `<` and `>`. Text in a record can then not imitate the marks that end a message for the model.
+- **The model names short numbers** such as `R1` for a record, and the names of checks. Code turns them back into a `Citation`. A claim with a source that was not offered is removed.
+- **A check that found nothing is sent, but is no source.** Code writes that sentence.
+- **A claim with a forbidden word is removed.** The list is in `agent/instructions.py`, and the instructions show it to the model.
+- **A second call is made only after a fault that can pass:** no connection, or status 408, 429 or 5xx.
+
 ### Saved evidence
 
 | Value | Meaning |
@@ -644,4 +676,4 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 
 ### Origin of a text or an action
 
-The model's name and exact version, its settings, and a SHA-256 of the full instructions without the evidence. When no model was used, all of them are empty.
+The model's name and exact version, its settings, and a SHA-256 of the full instructions without the evidence. When no model was used, all of them are empty. For a text, `explain` returns them as `origin`. Storing them is not built.
