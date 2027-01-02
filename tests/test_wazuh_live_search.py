@@ -35,7 +35,9 @@ from knowledge_platform.core import (
     RecordQuery,
     RetrievalError,
     Retriever,
+    SavedItem,
     SourceRef,
+    SourceState,
     TemporaryRetrievalError,
 )
 from knowledge_platform.packs.wazuh import AlertSearch
@@ -122,9 +124,13 @@ def _in_order(alerts: Iterable[dict]) -> list[Record]:
 
 RECORDS = _in_order(STORED)
 OWN_RECORDS = _in_order(alert for alert in STORED if _team(alert) == OWN_TEAM)
+SOURCE_HASHES = {
+    map_alert(alert).ref: sha256(json.dumps(alert, sort_keys=True).encode()).digest()
+    for alert in STORED
+}
 EXPECTED = {
-    "everything": FakeRetriever(ALERTS.field_list, RECORDS),
-    "limited": FakeRetriever(ALERTS.field_list, OWN_RECORDS),
+    "everything": FakeRetriever(ALERTS.field_list, RECORDS, SOURCE_HASHES),
+    "limited": FakeRetriever(ALERTS.field_list, OWN_RECORDS, SOURCE_HASHES),
 }
 
 
@@ -488,6 +494,38 @@ async def test_an_alert_that_is_restricted_and_then_deleted(
         restricted["everything"].copies[0].source_hash != before["limited"].copies[0].source_hash
     )
     assert deleted == {"everything": nothing, "limited": nothing}
+
+
+async def test_saved_alerts_that_are_restricted_changed_and_deleted(
+    wazuh: WazuhIndexer, live: dict[str, AlertSearch]
+) -> None:
+    kept, moved, edited, removed = alerts = [
+        _changed(_with_rule("5760"), number, agent={"labels": {"team": OWN_TEAM}})
+        for number in range(904, 908)
+    ]
+    items = [SavedItem(ref=_ref(alert), source_hash=_hash(alert)) for alert in alerts]
+
+    def only(alert: Mapping) -> dict:
+        return {"query": {"term": {"id": alert["id"]}}}
+
+    with wazuh.own_index(*alerts) as index:
+        before = {user: await search.check_saved(items) for user, search in live.items()}
+        for alert, change in (
+            (moved, f"ctx._source.agent.labels.team = '{OTHER_TEAM}'"),
+            (edited, "ctx._source.full_log = 'edited'"),
+        ):
+            body = only(alert) | {"script": {"source": change}}
+            wazuh.admin("POST", f"/{index}/_update_by_query?refresh=true", body)
+        wazuh.admin("POST", f"/{index}/_delete_by_query?refresh=true", only(removed))
+        after = {user: await search.check_saved(items) for user, search in live.items()}
+
+    for user in live:
+        assert list(before[user].values()) == [SourceState.UNCHANGED] * 4
+        assert after[user] == {
+            item: SourceState.UNCHANGED if item == items[0] else SourceState.NOT_CONFIRMED
+            for item in items
+        }
+    assert kept["id"] == items[0].ref.source_id
 
 
 async def test_an_id_that_both_teams_have(

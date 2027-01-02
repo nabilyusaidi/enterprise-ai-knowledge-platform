@@ -8,6 +8,7 @@ from uuid import UUID, uuid7
 import pytest
 from app_rights import app_rights
 from attached_errors import text_of_error_and_attached
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -123,6 +124,25 @@ async def test_evidence_reads_back_unchanged_in_the_order_asked_for(
     assert {saved.source_hash for saved in found.evidence} == {hash_source_item(RAW)}
     assert {saved.read_at for saved in found.evidence} == {READ_AT}
     assert (found.damaged, found.unavailable) == ((), ())
+
+
+async def test_evidence_that_carries_its_source_hash_is_saved_in_the_same_form(
+    app_engine: AsyncEngine,
+) -> None:
+    carried = OTHER.model_copy(update={"source_hash": hash_source_item(RAW)})
+
+    found = await load(app_engine, *await save(app_engine, carried, OTHER))
+
+    first, second = found.evidence
+    assert first.evidence == second.evidence == OTHER
+    assert first.source_hash == hash_source_item(RAW)
+
+
+def test_evidence_with_the_source_hash_of_another_item_is_refused() -> None:
+    carried = OTHER.model_copy(update={"source_hash": bytes(32)})
+
+    with pytest.raises(ValidationError, match="source_hash"):
+        new(carried)
 
 
 async def test_nothing_to_save_stores_nothing(app_engine: AsyncEngine) -> None:

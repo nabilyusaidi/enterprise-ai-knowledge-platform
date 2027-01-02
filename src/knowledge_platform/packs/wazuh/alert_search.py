@@ -25,8 +25,10 @@ from knowledge_platform.core import (
     RecordEvidence,
     RecordQuery,
     RetrievalError,
+    SavedItem,
     SearchResults,
     SourceRef,
+    SourceState,
     check_filters,
 )
 from knowledge_platform.packs.wazuh.indexer import Hit, Indexer
@@ -110,6 +112,8 @@ class FetchedAlert:
 class AlertSearch:
     """The retriever for live alerts. It sees what the login of its indexer connection may see."""
 
+    source = ALERTS.source
+
     def __init__(self, indexer: Indexer) -> None:
         self._indexer = indexer
 
@@ -157,6 +161,21 @@ class AlertSearch:
         # In a thread, so that alerts with long texts hold up other work for a shorter time.
         return await asyncio.to_thread(self._to_fetched, wanted, answer.hits)
 
+    async def check_saved(self, items: Iterable[SavedItem]) -> dict[SavedItem, SourceState]:
+        """Say for each saved alert whether this person may still read it, in one request.
+
+        Never `CHANGED`: another hash can also come from another alert with the same id, while the
+        saved one is hidden from this person.
+        """
+        wanted = tuple(items)
+        found = {alert.ref: alert for alert in await self.fetch_alerts(i.ref for i in wanted)}
+        return {
+            item: SourceState.UNCHANGED
+            if found[item.ref].confirms(item.source_hash)
+            else SourceState.NOT_CONFIRMED
+            for item in wanted
+        }
+
     def _to_fetched(
         self, wanted: Iterable[SourceRef], hits: Iterable[Hit]
     ) -> tuple[FetchedAlert, ...]:
@@ -176,7 +195,7 @@ class AlertSearch:
 
     def _to_copy(self, hit: Hit) -> AlertCopy | None:
         evidence = self._to_evidence(hit)
-        return None if evidence is None else AlertCopy(evidence, _source_hash(hit.source))
+        return None if evidence is None else AlertCopy(evidence, evidence.source_hash)
 
     def _to_evidences(self, hits: Iterable[Hit]) -> list[RecordEvidence | None]:
         return [self._to_evidence(hit) for hit in hits]
@@ -188,7 +207,10 @@ class AlertSearch:
                 instance=self._indexer.instance,
                 source_id=hit.source.get("id"),
             )
-            return RecordEvidence(record=ALERTS.map(RawItem(ref=ref, payload=hit.source)))
+            return RecordEvidence(
+                record=ALERTS.map(RawItem(ref=ref, payload=hit.source)),
+                source_hash=_source_hash(hit.source),
+            )
         except ValidationError, MappingError, RecursionError:
             # Without the error, because an alert can hold any text.
             logger.warning("Alert cannot be read index=%.200r document=%.200r", hit.index, hit.id)
