@@ -262,7 +262,7 @@ store.end(session_id)  # sign-out, or when Wazuh refuses the login
 | `API_SESSION_LIMIT` | Sessions at the same time. 1 to 1,000, 100 by default |
 
 - **The store does not check the login.** Call `start` only after Wazuh has accepted it.
-- **A person has at most 3 sessions**, decided by the project owner on 2027-01-02. A fourth `start` with the same name ends the one that started first. The name counts exactly as it is written, because Wazuh can have `anna` and `Anna` as two people. Wazuh refused another spelling of a name that it has, so nobody gets more sessions that way.
+- **A person has at most 3 sessions**, decided by the project owner on 2027-01-02. A fourth `start` with the same name ends the one that started first. The name counts exactly as it is written, because Wazuh can have `anna` and `Anna` as two people. Wazuh refused every other spelling of a name that was tried: another case, spaces, wide letters and an invisible character. So nobody gets more sessions that way.
 - **`find` counts as use**, unless it is called with `counts_as_use=False`. It raises `NoSessionError` for a session that has ended and for one that never existed, without saying which.
 - **`start` raises `TooManySessionsError` when no place is free.** No other person is signed out.
 - **`end` accepts a session that has already ended**, so signing out twice is no error.
@@ -304,7 +304,7 @@ Both answer 204 without a body when they worked. The other answers of the sign-i
 - **Only a password that Wazuh refused counts.** A Wazuh that is down counts for nobody.
 - **An attempt that waits for Wazuh takes a place**, so many attempts at the same time cannot pass a limit. When the attempts that still wait take the last places, one more gets the 503 `The sign-in is busy`. It does not count as an attempt.
 - **A right password does not clear the count.** Otherwise a person could sign in with their own name between guesses at other names.
-- **Another spelling makes no new name** for the limit: upper or lower case, more spaces, wide letters, or characters that nobody sees.
+- **Another spelling makes no new name** for the limit: upper or lower case, more spaces, wide letters, or invisible format characters, such as a space without width.
 - **An IPv6 address counts together with its network of 64 bits**, because one customer usually has all of it.
 - **At most 10,000 names and 10,000 addresses are counted.** When a list is full, a new name or address is refused. Dropping an old one would open a way around the limit.
 - **Somebody can block the name of another person** with three wrong passwords, each time for 15 minutes. A session that is already open goes on.

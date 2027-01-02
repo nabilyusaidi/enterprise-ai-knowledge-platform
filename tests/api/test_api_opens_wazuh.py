@@ -17,11 +17,12 @@ CONNECTIONS = frozenset({"Indexer", "WazuhConnection"})
 # Each place that may open a connection, or hand one out, as file and name in that file.
 MAY_OPEN = frozenset(
     {
-        ("app.py", "create_app"),
         ("person_wazuh.py", "WazuhConnection"),
         ("person_wazuh.py", "person_indexer"),
     }
 )
+# The line in `create_app` that sets the connection up. Its routes are looked at as all others.
+SETS_UP = ("app.py", "app.state.wazuh = WazuhConnection(")
 # The sign-in has no session yet. It may only check a login.
 MAY_CHECK = frozenset({("sign_in.py", "sign_in")})
 
@@ -30,8 +31,13 @@ def openings(file: str, code: str) -> Iterator[str]:
     """Each place in the code that opens a connection, or could do it."""
     for statement in ast.parse(code).body:
         place = (file, getattr(statement, "name", ""))
-        if place not in MAY_OPEN:
-            for line, found in _openings(statement, place in MAY_CHECK, is_type=False):
+        if place in MAY_OPEN:
+            continue
+        parts = statement.body if place == ("app.py", "create_app") else [statement]
+        for part in parts:
+            if (file, ast.unparse(part)[: len(SETS_UP[1])]) == SETS_UP:
+                continue
+            for line, found in _openings(part, place in MAY_CHECK, is_type=False):
                 yield f"{file}:{line} {found}"
 
 
@@ -46,7 +52,7 @@ def _openings(node: ast.AST, may_check: bool, *, is_type: bool) -> Iterator[tupl
         # Goes on behind `state.wazuh`, which may be used for this.
         node = node.value.value if _is_wazuh(node.value) else node
     name = getattr(node, "attr", getattr(node, "id", None))
-    if (name in CONNECTIONS and not is_type) or _is_wazuh(node):
+    if (name in CONNECTIONS and not is_type) or _is_wazuh(node) or _is_name_of_a_class(node):
         yield node.lineno, name or "wazuh"
     for field, value in ast.iter_fields(node):
         # An annotation names the class without opening anything. A call inside it does open.
@@ -67,6 +73,10 @@ def _is_wazuh(node: ast.AST) -> bool:
     return (isinstance(node, ast.Attribute) and node.attr == "wazuh") or (
         isinstance(node, ast.Constant) and node.value == "wazuh"
     )
+
+
+def _is_name_of_a_class(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value in CONNECTIONS
 
 
 def test_only_person_indexer_opens_wazuh_for_a_session() -> None:
@@ -91,6 +101,7 @@ def test_only_person_indexer_opens_wazuh_for_a_session() -> None:
         "make = partial(Indexer, settings)",
         "async with request.app.state.wazuh.open(request.state.login) as indexer: ...",
         "connection = request.app.state.wazuh",
+        "connection = getattr(wazuh_pack, 'Indexer')",
         "connection = getattr(request.app.state, 'wazuh')",
         "connection = request.app.state['wazuh']",
         "await request.app.state.wazuh.check(request.state.login)",
@@ -101,6 +112,15 @@ def test_only_person_indexer_opens_wazuh_for_a_session() -> None:
 def test_the_check_above_finds_every_other_way(line: str) -> None:
     assert list(openings("alerts.py", f"async def route(request):\n    {line}"))
     assert list(openings("alerts.py", f"async def person_indexer(request):\n    {line}"))
+
+
+def test_the_check_above_also_looks_at_the_routes_in_create_app() -> None:
+    set_up = "def create_app():\n    app.state.wazuh = WazuhConnection(settings)\n"
+    route = "    @app.get('/alerts')\n    async def alerts(request):\n"
+    opens = "        async with app.state.wazuh.open(request.state.login) as indexer: ...\n"
+
+    assert list(openings("app.py", set_up)) == []
+    assert list(openings("app.py", set_up + route + opens))
 
 
 def test_the_check_above_finds_a_connection_in_a_dependency() -> None:

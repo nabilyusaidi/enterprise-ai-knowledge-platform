@@ -81,12 +81,25 @@ def test_a_changed_password_is_refused(client: TestClient, wazuh: WazuhIndexer) 
         wazuh.admin("DELETE", user)
 
 
+@pytest.mark.parametrize(
+    "spelling", ["LIMITED", " limited", "limited ", "ｌｉｍｉｔｅｄ", "lim\u200bited"]
+)
+def test_another_spelling_of_a_name_opens_no_session(
+    client: TestClient, wazuh: WazuhIndexer, spelling: str
+) -> None:
+    """Otherwise a person could have more than three sessions."""
+    assert sign_in(client, spelling, wazuh.password("limited")) == 401
+
+
 def test_names_that_differ_only_in_case_are_two_people_in_wazuh(
     client: TestClient, wazuh: WazuhIndexer
 ) -> None:
     """So the sessions of a person are counted by the exact name."""
     users = "/_plugins/_security/api/internalusers/"
-    passwords = {name: wazuh.password("limited") + name for name in ("twin", "TWIN")}
+    passwords = {
+        "twin": wazuh.password("limited") + "-first",
+        "TWIN": wazuh.password("limited") + "-second",
+    }
     try:
         wazuh.admin("PUT", users + "twin", {"password": passwords["twin"]})
         assert sign_in(client, "TWIN", passwords["twin"]) == 401
