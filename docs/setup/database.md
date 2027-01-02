@@ -1,6 +1,6 @@
 # Set up the database
 
-This guide starts PostgreSQL 18 with pgvector on one PC with Docker. The choice is explained in decision record [0007](../decisions/0007-database-access.md).
+This guide starts PostgreSQL 18 with pgvector on one PC with Docker. The choice is explained in decision record [0007](../decisions/0007-database-access.md). Only older migrations use pgvector, but they run on every new database, so it has to stay.
 
 ## Start
 
@@ -17,7 +17,7 @@ Then create or update the tables, from the root of the repository:
 uv run --env-file deploy/platform/.env python -m knowledge_platform.storage.migrate
 ```
 
-Run this command again after every update. It does nothing when the tables are up to date.
+Run this command again after every update. It does nothing when the tables are up to date. If an older version stored runbooks in this database, the update deletes those stored documents, so make a backup and read the [upgrade note](worker.md#from-a-version-that-read-runbooks) first.
 
 Before each later run, make a backup with `deploy/platform/backup.sh`. The first run needs none, because there are no tables yet. Migrations have no undo step, so a backup is the only way back. See [Back up and restore the database](backups.md).
 
@@ -25,12 +25,13 @@ The database listens on `127.0.0.1` only, on port 5442. To use another port, cha
 
 ### When the update cannot run
 
-The command then usually prints one line that starts with `ERROR`, and ends with exit code 1. The two messages below mean that nothing in the database was changed.
+The command then usually prints one line that starts with `ERROR`, and ends with exit code 1. The three messages below mean that nothing in the database was changed.
 
 | Message | Cause | What to do |
 | --- | --- | --- |
 | `The database is newer than this code, which does not know its version '...'` | You went back to an older version of the code after an update | Use the newer code again. To stay on the older code, [restore a backup](backups.md) from before the update. What was stored after that backup is then lost |
 | `The migration stopped and changed nothing. The database refused a step: ...` | Something in the database does not fit the update. For example, `relation "action_cases" already exists` means that a table with that name was made in another way | Read the name in the message. If you made that table or rule yourself, rename or remove it, after a backup. Then run the command again. If you did not make it, keep it, go back to the code from before the update, and report the message |
+| `The migration stopped and changed nothing. Something else uses what this update deletes: ...` | A view or table that was made by hand uses a table that the update deletes. For example, `view my_view depends on table documents` | If you made it yourself, remove it, after a backup. Then run the command again |
 
 Sometimes the line gives only the kind of error and its code, because the full message can hold stored data. To read it, run `docker compose logs database` from `deploy/platform`, and check it before you share it.
 

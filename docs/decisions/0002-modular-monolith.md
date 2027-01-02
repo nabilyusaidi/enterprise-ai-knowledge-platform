@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
+- **Note of 2027-01-02:** the worker makes no embeddings any more, and no embedding model runs beside the database (#125, decided in [0009](0009-ask-wazuh-directly.md)). The two processes stay
 
 ## Context
 

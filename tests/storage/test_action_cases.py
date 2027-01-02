@@ -2,7 +2,7 @@ import asyncio
 import logging
 import tracemalloc
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from knowledge_platform.core import (
     ActionCase,
+    ActionEvent,
+    ActionLimitError,
     ActionReceipt,
     ActionSpec,
     ActionStateError,
@@ -23,12 +25,17 @@ from knowledge_platform.core import (
     Record,
     RecordEvidence,
     SourceRef,
+    UnexpectedResultError,
 )
-from knowledge_platform.core.actions import (
+from knowledge_platform.core.action_limits import (
+    MAX_CASE_BYTES,
     MAX_CASE_ID_BYTES,
     MAX_COMMENT_LENGTH,
     MAX_PREVIOUS_BYTES,
+    MAX_STEPS,
+    stored_bytes,
 )
+from knowledge_platform.core.json_data import MAX_DEPTH
 from knowledge_platform.storage import (
     ActionCaseExistsError,
     DatabaseSettings,
@@ -54,6 +61,8 @@ NOW = datetime(2026, 12, 29, 3, 0, 0, 123456, tzinfo=UTC)
 LATER = NOW + timedelta(minutes=5)
 SOC = frozenset({"soc"})
 WAIT_SECONDS = 5
+# The key of the first command of the case that most tests use.
+KEY = "case-1:1"
 
 
 class TicketInput(BaseModel):
@@ -77,8 +86,8 @@ SET_SUBJECT = ActionSpec(
 RECEIPT = ActionReceipt(
     ref=SourceRef(source="tickets", instance="lab", source_id="42"),
     already_done=False,
-    # A source can send characters that a text column refuses.
-    previous={"subject": "old \x00 \ud800", "tags": ["a", None]},
+    # A source can send a character that a text column refuses and a JSON column does not.
+    previous={"subject": "old \x00", "name \x00": "é😀", "tags": ["a", None]},
 )
 
 
@@ -143,8 +152,10 @@ async def test_a_long_history_reads_back_unchanged(app_engine: AsyncEngine) -> N
         lambda case: case.correct(
             CREATE_TICKET, person="maria", at=LATER, arguments={"subject": "New"}, comment="Typo"
         ),
-        lambda case: case.failed(at=LATER, comment="Timeout"),
-        lambda case: case.done(RECEIPT, at=LATER),
+        lambda case: case.start(at=LATER),
+        lambda case: case.failed(key="case-1:2", at=LATER, comment="Timeout"),
+        lambda case: case.start(at=LATER),
+        lambda case: case.done(RECEIPT, key="case-1:2", at=LATER - timedelta(seconds=1)),
     ]
     for step in steps:
         case = step(case)
@@ -160,7 +171,7 @@ async def test_a_long_history_reads_back_unchanged(app_engine: AsyncEngine) -> N
 async def test_an_early_result_reads_back_with_both_times(
     owner_engine: AsyncEngine, app_engine: AsyncEngine, early: timedelta
 ) -> None:
-    case = new_case(spec=SET_SUBJECT, at=LATER).done(RECEIPT, at=LATER - early)
+    case = new_case(spec=SET_SUBJECT, at=LATER).done(RECEIPT, key=KEY, at=LATER - early)
     await store(app_engine, case)
 
     assert await load(app_engine) == case
@@ -175,7 +186,7 @@ async def test_an_early_result_reads_back_with_both_times(
 async def test_an_early_failure_reads_back_with_both_times(app_engine: AsyncEngine) -> None:
     approved = new_case().approve(person="maria", at=LATER)
     await store(app_engine, approved)
-    failed = approved.failed(at=NOW, comment="Timeout")
+    failed = approved.failed(key=KEY, at=NOW, comment="Timeout")
     async with app_engine.begin() as connection:
         await save_action_case(connection, failed)
 
@@ -192,7 +203,7 @@ async def test_a_result_delivered_again_is_recognised_in_a_stored_case(
 ) -> None:
     corrected = (
         new_case(spec=SET_SUBJECT)
-        .done(RECEIPT, at=NOW - early)
+        .done(RECEIPT, key=KEY, at=NOW - early)
         .correct(
             SET_SUBJECT,
             person="maria",
@@ -205,7 +216,7 @@ async def test_a_result_delivered_again_is_recognised_in_a_stored_case(
 
     assert found is not None
     with pytest.raises(ActionStateError, match="already in the log"):
-        found.done(RECEIPT, at=NOW - early)
+        found.done(RECEIPT, key=KEY, at=NOW - early)
 
 
 async def test_saving_the_same_early_result_again_changes_nothing(app_engine: AsyncEngine) -> None:
@@ -214,7 +225,7 @@ async def test_saving_the_same_early_result_again_changes_nothing(app_engine: As
 
     for _ in range(2):
         # Worked out again each time, as by a worker that did not hear the first save succeed.
-        ran = approved.done(RECEIPT, at=NOW)
+        ran = approved.done(RECEIPT, key=KEY, at=NOW)
         async with app_engine.begin() as connection:
             await save_action_case(connection, ran)
 
@@ -226,7 +237,7 @@ async def test_the_same_early_result_twice_at_the_same_moment_counts_once(
 ) -> None:
     approved = new_case().approve(person="maria", at=LATER)
     await store(app_engine, approved)
-    ran = approved.done(RECEIPT, at=NOW)
+    ran = approved.done(RECEIPT, key=KEY, at=NOW)
 
     await _decide_at_the_same_moment(app_engine, ran, ran, first_commits=True)
 
@@ -235,12 +246,12 @@ async def test_the_same_early_result_twice_at_the_same_moment_counts_once(
 
 async def test_results_with_another_reported_time_are_different(app_engine: AsyncEngine) -> None:
     approved = new_case().approve(person="maria", at=LATER)
-    await store(app_engine, approved.done(RECEIPT, at=NOW))
+    await store(app_engine, approved.done(RECEIPT, key=KEY, at=NOW))
 
     async with app_engine.connect() as connection:
         with pytest.raises(OutdatedActionCaseError):
             await save_action_case(
-                connection, approved.done(RECEIPT, at=NOW + timedelta(seconds=1))
+                connection, approved.done(RECEIPT, key=KEY, at=NOW + timedelta(seconds=1))
             )
 
 
@@ -259,7 +270,7 @@ async def test_a_case_from_before_the_reported_time_still_loads(
 ) -> None:
     # A migration starts an event loop of its own, so it cannot run inside this one.
     await asyncio.to_thread(migrate, empty_database, revision="0010")
-    case = new_case().approve(person="maria", at=LATER).done(RECEIPT, at=LATER)
+    case = new_case().approve(person="maria", at=LATER).done(RECEIPT, key=KEY, at=LATER)
     engine = create_database_engine(empty_database)
     try:
         async with engine.begin() as connection:
@@ -290,7 +301,7 @@ async def test_a_case_from_before_the_reported_time_still_loads(
 async def test_several_steps_can_be_saved_together(app_engine: AsyncEngine) -> None:
     case = new_case()
     await store(app_engine, case)
-    case = case.approve(person="maria", at=LATER).done(RECEIPT, at=LATER)
+    case = case.approve(person="maria", at=LATER).done(RECEIPT, key=KEY, at=LATER)
 
     async with app_engine.begin() as connection:
         await save_action_case(connection, case)
@@ -415,7 +426,7 @@ async def test_a_retry_counts_as_saved_after_a_later_step(app_engine: AsyncEngin
     case = new_case()
     await store(app_engine, case)
     approved = case.approve(person="maria", at=LATER)
-    finished = approved.done(RECEIPT, at=LATER)
+    finished = approved.done(RECEIPT, key=KEY, at=LATER)
 
     for version in (approved, finished, approved):
         async with app_engine.begin() as connection:
@@ -430,7 +441,7 @@ async def test_values_that_only_python_calls_equal_are_different(
 ) -> None:
     def ran(value: object) -> ActionCase:
         receipt = RECEIPT.model_copy(update={"previous": {"value": value}})
-        return new_case(spec=SET_SUBJECT).done(receipt, at=LATER)
+        return new_case(spec=SET_SUBJECT).done(receipt, key=KEY, at=LATER)
 
     await store(app_engine, ran(stored))
 
@@ -602,15 +613,17 @@ async def test_a_hidden_case_does_not_use_up_the_limit(app_engine: AsyncEngine) 
 
 async def test_the_queue_holds_only_cases_that_wait_for_a_person(app_engine: AsyncEngine) -> None:
     proposed = new_case("proposed")
-    ran = new_case("ran", spec=SET_SUBJECT).done(RECEIPT, at=LATER)
+    ran = new_case("ran", spec=SET_SUBJECT).done(RECEIPT, key="ran:1", at=LATER)
     others = [
         new_case("ready", spec=SET_SUBJECT),
-        new_case("failed", spec=SET_SUBJECT).failed(at=LATER, comment="Timeout"),
+        new_case("failed", spec=SET_SUBJECT).failed(key="failed:1", at=LATER, comment="Timeout"),
         new_case("approved").approve(person="maria", at=LATER),
         new_case("rejected").reject(person="maria", at=LATER),
-        new_case("finished").approve(person="maria", at=LATER).done(RECEIPT, at=LATER),
+        new_case("finished")
+        .approve(person="maria", at=LATER)
+        .done(RECEIPT, key="finished:1", at=LATER),
         new_case("reviewed", spec=SET_SUBJECT)
-        .done(RECEIPT, at=LATER)
+        .done(RECEIPT, key="reviewed:1", at=LATER)
         .approve(person="maria", at=LATER),
     ]
     await store(app_engine, *others, ran, proposed)
@@ -832,7 +845,7 @@ def test_every_column_that_can_hold_unreadable_data_is_damaged_in_a_test() -> No
 
 def reviewable_case(case_id: str = "case-1") -> ActionCase:
     """A waiting case with a value in every column that can hold unreadable data."""
-    return new_case(case_id, spec=SET_SUBJECT, at=LATER).done(RECEIPT, at=NOW)
+    return new_case(case_id, spec=SET_SUBJECT, at=LATER).done(RECEIPT, key=f"{case_id}:1", at=NOW)
 
 
 async def damage_case(
@@ -950,7 +963,7 @@ async def test_the_first_and_the_last_time_that_python_can_read_are_not_damaged(
 
 async def test_a_number_of_4300_digits_is_not_damaged(app_engine: AsyncEngine) -> None:
     receipt = RECEIPT.model_copy(update={"previous": {"value": 10**4299}})
-    case = new_case(spec=SET_SUBJECT).done(receipt, at=LATER)
+    case = new_case(spec=SET_SUBJECT).done(receipt, key=KEY, at=LATER)
     await store(app_engine, case)
 
     assert await load(app_engine) == case
@@ -1252,7 +1265,7 @@ async def test_a_receipt_made_smaller_is_saved_once_and_recognised(
 
     for _ in range(2):
         # Worked out again each time, as by a worker that did not hear the first save succeed.
-        ran = proposed.done(receipt, at=NOW)
+        ran = proposed.done(receipt, key=KEY, at=NOW)
         async with app_engine.begin() as connection:
             await save_action_case(connection, ran)
     corrected = ran.correct(SET_SUBJECT, person="maria", at=LATER, arguments={"subject": "New"})
@@ -1263,13 +1276,13 @@ async def test_a_receipt_made_smaller_is_saved_once_and_recognised(
     assert found == corrected
     assert found is not None
     with pytest.raises(ActionStateError, match="already in the log"):
-        found.done(receipt, at=NOW)
+        found.done(receipt, key=KEY, at=NOW)
 
 
 async def test_the_saved_receipt_shows_that_the_old_values_were_left_out(
     app_engine: AsyncEngine,
 ) -> None:
-    await store(app_engine, new_case(spec=SET_SUBJECT).done(LARGE, at=NOW))
+    await store(app_engine, new_case(spec=SET_SUBJECT).done(LARGE, key=KEY, at=NOW))
 
     async with app_engine.connect() as connection:
         saved = await connection.scalar(text("SELECT receipt FROM action_log WHERE step = 2"))
@@ -1282,7 +1295,7 @@ async def test_the_saved_receipt_shows_that_the_old_values_were_left_out(
 async def test_a_saved_receipt_with_nothing_left_out_has_no_new_key(
     app_engine: AsyncEngine,
 ) -> None:
-    await store(app_engine, new_case(spec=SET_SUBJECT).done(RECEIPT, at=NOW))
+    await store(app_engine, new_case(spec=SET_SUBJECT).done(RECEIPT, key=KEY, at=NOW))
 
     async with app_engine.connect() as connection:
         saved = await connection.scalar(text("SELECT receipt FROM action_log WHERE step = 2"))
@@ -1295,10 +1308,10 @@ async def test_a_shortened_failure_is_saved_once_and_recognised(app_engine: Asyn
     await store(app_engine, proposed)
 
     for _ in range(2):
-        failed = proposed.failed(at=NOW, comment=LONG_COMMENT)
+        failed = proposed.failed(key=KEY, at=NOW, comment=LONG_COMMENT)
         async with app_engine.begin() as connection:
             await save_action_case(connection, failed)
-    corrected = failed.done(RECEIPT, at=NOW).correct(
+    corrected = failed.done(RECEIPT, key=KEY, at=NOW + timedelta(seconds=1)).correct(
         SET_SUBJECT, person="maria", at=LATER, arguments={"subject": "New"}
     )
     async with app_engine.begin() as connection:
@@ -1309,14 +1322,14 @@ async def test_a_shortened_failure_is_saved_once_and_recognised(app_engine: Asyn
     assert found is not None
     assert len(found.log[1].comment) == MAX_COMMENT_LENGTH
     with pytest.raises(ActionStateError, match="already in the log"):
-        found.failed(at=NOW, comment=LONG_COMMENT)
+        found.failed(key=KEY, at=NOW, comment=LONG_COMMENT)
 
 
 async def test_a_stored_case_over_the_limits_is_not_damaged(
     owner_engine: AsyncEngine, app_engine: AsyncEngine
 ) -> None:
     case_id = "x" * (MAX_CASE_ID_BYTES + 1)
-    small = new_case(spec=SET_SUBJECT).done(RECEIPT, at=NOW).model_dump()
+    small = new_case(spec=SET_SUBJECT).done(RECEIPT, key=KEY, at=NOW).model_dump()
     proposed, done = small["log"]
     # Built without propose and done, as the rows from before the limits were.
     case = ActionCase.model_validate(
@@ -1351,3 +1364,402 @@ async def test_a_stored_case_over_the_limits_is_not_damaged(
     async with app_engine.begin() as connection:
         await save_action_case(connection, approved)
     assert await load(app_engine, case_id) == approved
+
+
+def _holding_itself() -> dict[str, object]:
+    value: dict[str, object] = {"kept": 1}
+    value["again"] = value
+    return value
+
+
+def _nested(levels: int) -> dict[str, object]:
+    value: dict[str, object] = {}
+    for _ in range(levels):
+        value = {"a": value}
+    return value
+
+
+UNSTORABLE: dict[str, dict[object, object]] = {
+    "broken character in a text": {"gone": "\ud800"},
+    "broken character in a name": {"\ud800": 1},
+    "broken character deep inside": {"rows": [{"\udfff": 1, "gone": ["\ud800"]}]},
+    "not a number": {"gone": float("nan")},
+    "infinite": {"gone": float("inf")},
+    "bytes": {"gone": b"\x00\xff"},
+    "bytes in a name": {b"gone": 1},
+    "more than 32 levels": _nested(40),
+    "too many digits": {"gone": 10**4300},
+    "holds itself": _holding_itself(),
+    "set": {"gone": {1}},
+}
+
+
+@pytest.mark.parametrize("values", UNSTORABLE.values(), ids=UNSTORABLE)
+async def test_an_action_that_ran_is_saved_without_the_value_that_cannot_be_stored(
+    app_engine: AsyncEngine, values: dict[str, object]
+) -> None:
+    proposed = new_case(spec=SET_SUBJECT)
+    await store(app_engine, proposed)
+    receipt = ActionReceipt(
+        ref={"source": "tickets", "instance": "lab", "source_id": "4\x002\ud800"},
+        already_done=False,
+        previous={"subject": "old", "values": values},
+    )
+
+    for _ in range(2):
+        # Worked out again each time, as by a worker that did not hear the first save succeed.
+        ran = proposed.done(receipt, key=KEY, at=NOW, comment="Done \x00\ud800")
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, ran)
+    found = await load(app_engine)
+
+    assert found == ran
+    assert found is not None
+    assert found.status is ActionStatus.WAITING_FOR_REVIEW
+    saved = found.log[-1].receipt
+    assert saved is not None
+    assert saved.previous is not None
+    assert saved.previous["subject"] == "old"
+    assert saved.values_left_out is not None
+    assert saved.values_left_out.places[0] == "ref.source_id"
+    assert saved.values_left_out.places[1].startswith("previous.values")
+    assert "characters left out" in found.log[-1].comment
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, found.approve(person="maria", at=LATER))
+    async with app_engine.connect() as connection:
+        written = await connection.scalar(
+            text("SELECT receipt ->> 'values_left_out' FROM action_log WHERE step = 2")
+        )
+    assert "ref.source_id" in written
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["\x00", {"\x00": "\x00"}, 10**4300 - 1, -(2**63) - 1, 1.7976931348623157e308, 5e-324, -0.0],
+    ids=[
+        "character 0",
+        "character 0 in a name",
+        "4300 digits",
+        "over 64 bits",
+        "large",
+        "small",
+        "-0",
+    ],
+)
+async def test_an_unusual_old_value_that_can_be_stored_is_kept(
+    app_engine: AsyncEngine, value: object
+) -> None:
+    receipt = RECEIPT.model_copy(update={"previous": {"value": value}})
+    case = new_case(spec=SET_SUBJECT).done(receipt, key=KEY, at=NOW)
+    await store(app_engine, case)
+
+    found = await load(app_engine)
+
+    assert found is not None
+    saved = found.log[-1].receipt
+    assert saved is not None
+    assert saved.values_left_out is None
+    assert repr(saved.previous) == repr(receipt.previous)
+
+
+async def test_a_stored_receipt_with_a_broken_character_still_loads_and_goes_on(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Older versions stored a broken character in a text of the old values."""
+    await store(app_engine, new_case(spec=SET_SUBJECT).done(RECEIPT, key=KEY, at=NOW))
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("UPDATE action_log SET receipt = CAST(:value AS json) WHERE step = 2"),
+            {
+                "value": r'{"ref": {"source": "tickets", "instance": "lab", "source_id": "42"},'
+                r' "already_done": false, "previous": {"kept": 1, "subject": "old \ud800"}}'
+            },
+        )
+
+    found = await load(app_engine)
+    assert found is not None
+    approved = found.approve(person="maria", at=LATER)
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, approved)
+
+    saved = found.log[-1].receipt
+    assert saved is not None
+    assert saved.previous == {"kept": 1}
+    # The reader is told, although the stored row has no such note.
+    assert saved.values_left_out is not None
+    assert saved.values_left_out.places == ("previous.subject",)
+    assert await load(app_engine) == approved
+
+
+async def save(engine: AsyncEngine, case: ActionCase) -> ActionCase:
+    async with engine.begin() as connection:
+        await save_action_case(connection, case)
+    return case
+
+
+def _before_the_last_try() -> ActionCase:
+    """A case with failed tries and room for exactly one more."""
+    case = new_case().approve(person="maria", at=NOW)
+    while len(case.log) < MAX_STEPS - 4:
+        sent = NOW + timedelta(microseconds=len(case.log))
+        case = case.start(at=sent).failed(key=KEY, at=sent, comment="Timeout")
+    return case
+
+
+async def test_two_tries_at_the_same_moment_cannot_both_use_the_last_free_step(
+    app_engine: AsyncEngine,
+) -> None:
+    await store(app_engine, _before_the_last_try())
+    # Each worker loads the case by itself and sees room for its try, at the same time.
+    first, second = await load(app_engine), await load(app_engine)
+    assert first is not None
+    assert second is not None
+    first, second = first.start(at=LATER), second.start(at=LATER)
+
+    with pytest.raises(OutdatedActionCaseError):
+        await _decide_at_the_same_moment(app_engine, first, second, first_commits=True)
+
+    stored = await load(app_engine)
+    assert stored == first
+    assert stored is not None
+    with pytest.raises(ActionLimitError):
+        stored.start(at=LATER)
+    # The one that runs can save its result, and a person can still reject it meanwhile.
+    rejected = await save(app_engine, stored.reject(person="maria", at=LATER))
+    with pytest.raises(UnexpectedResultError) as caught:
+        rejected.done(RECEIPT, key=KEY, at=LATER)
+    await save(app_engine, caught.value.case)
+    closed = await save(app_engine, caught.value.case.approve(person="maria", at=LATER))
+    assert await load(app_engine) == closed
+    assert len(closed.log) == MAX_STEPS
+
+
+async def test_the_second_try_gets_the_step_when_the_first_is_undone(
+    app_engine: AsyncEngine,
+) -> None:
+    case = _before_the_last_try()
+    await store(app_engine, case)
+    second = case.start(at=LATER)
+
+    await _decide_at_the_same_moment(app_engine, case.start(at=LATER), second, first_commits=False)
+
+    assert await load(app_engine) == second
+
+
+async def test_saving_the_start_of_a_try_again_changes_nothing(app_engine: AsyncEngine) -> None:
+    case = new_case(spec=SET_SUBJECT)
+    await store(app_engine, case)
+    started = case.start(at=LATER)
+
+    for _ in range(2):
+        await save(app_engine, started)
+
+    assert await load(app_engine) == started
+
+
+def _rejected_while_it_ran() -> ActionCase:
+    started = new_case().approve(person="maria", at=NOW).start(at=NOW)
+    return started.reject(person="maria", at=NOW)
+
+
+def _corrected_since() -> ActionCase:
+    other_ticket = SourceRef(source="tickets", instance="lab", source_id="43")
+    other = RECEIPT.model_copy(update={"ref": other_ticket})
+    ran = new_case(spec=SET_SUBJECT).start(at=NOW).done(other, key=KEY, at=NOW)
+    return ran.correct(SET_SUBJECT, person="maria", at=NOW, arguments={"subject": "New"})
+
+
+def _failed_at_the_same_time() -> ActionCase:
+    return new_case(spec=SET_SUBJECT).start(at=NOW).failed(key=KEY, at=NOW, comment="Timeout")
+
+
+@pytest.mark.parametrize(
+    "before", [_rejected_while_it_ran, _corrected_since, _failed_at_the_same_time]
+)
+async def test_an_unexpected_result_is_saved_and_waits_for_a_person(
+    app_engine: AsyncEngine, before: Callable[[], ActionCase]
+) -> None:
+    case = before()
+    await store(app_engine, case)
+    with pytest.raises(UnexpectedResultError) as caught:
+        case.done(RECEIPT, key=KEY, at=NOW, comment="Done")
+
+    await save(app_engine, caught.value.case)
+
+    async with app_engine.connect() as connection:
+        queue = await load_approval_queue(connection, SOC, limit=10)
+    (waiting,) = queue.cases
+    assert waiting == caught.value.case
+    assert waiting.log[-1].receipt == RECEIPT
+    with pytest.raises(ActionStateError, match="already in the log"):
+        waiting.done(RECEIPT, key=KEY, at=NOW, comment="Done")
+
+
+@pytest.mark.parametrize("receipt", [RECEIPT, None], ids=["done", "failed"])
+async def test_a_result_is_logged_again_on_the_newest_case_until_it_is_saved(
+    app_engine: AsyncEngine, receipt: ActionReceipt | None
+) -> None:
+    """The steps for a worker in docs/interfaces.md, while people change the case."""
+    running = new_case(spec=SET_SUBJECT).start(at=NOW)
+    await store(app_engine, running)
+
+    def rejects(case: ActionCase) -> ActionCase:
+        return case.reject(person="maria", at=NOW)
+
+    def reports_another_result(case: ActionCase) -> ActionCase:
+        with pytest.raises(UnexpectedResultError) as caught:
+            case.failed(key="case-9:1", at=NOW, comment="Refused")
+        return caught.value.case
+
+    meanwhile = [rejects, reports_another_result]
+    outdated = 0
+    case: ActionCase | None = running
+    while True:
+        assert case is not None
+        try:
+            if receipt is None:
+                logged = case.failed(key=KEY, at=NOW, comment="No such field")
+            else:
+                logged = case.done(receipt, key=KEY, at=NOW)
+        except UnexpectedResultError as error:
+            logged = error.case
+        except ActionStateError as error:
+            assert str(error) == "this result is already in the log"  # noqa: PT017
+            break
+        if meanwhile:
+            newest = await load(app_engine)
+            assert newest is not None
+            await save(app_engine, meanwhile.pop(0)(newest))
+        try:
+            await save(app_engine, logged)
+        except OutdatedActionCaseError:
+            outdated += 1
+        case = await load(app_engine)
+
+    assert outdated == 2
+    events = [entry.event for entry in case.log[-3:]]
+    assert events == [ActionEvent.REJECTED, ActionEvent.UNEXPECTED, ActionEvent.UNEXPECTED]
+    assert case.log[-1].receipt == receipt
+    is_waiting = case.status is ActionStatus.WAITING_FOR_REVIEW
+    assert is_waiting == (receipt is not None)
+
+
+def _nested_lists(levels: int) -> object:
+    return [_nested_lists(levels - 1)] if levels else []
+
+
+@pytest.mark.parametrize(
+    "at",
+    [
+        NOW - timedelta(days=1),
+        datetime(1, 1, 1, tzinfo=UTC),
+        datetime(9999, 12, 31, tzinfo=UTC),
+        None,
+    ],
+    ids=["a day late", "the first year", "the last year", "no time"],
+)
+@pytest.mark.parametrize("source_id", ["42", "\x00"])
+async def test_a_result_with_an_odd_time_or_id_and_deep_values_is_saved_whole(
+    app_engine: AsyncEngine, at: datetime, source_id: str
+) -> None:
+    receipt = ActionReceipt.model_validate(
+        {
+            "ref": {"source": "tickets", "instance": "lab", "source_id": source_id},
+            "already_done": False,
+            "previous": {
+                "deepest": _nested_lists(MAX_DEPTH - 1),
+                "too deep": _nested_lists(MAX_DEPTH + 9),
+            },
+        }
+    )
+    started = new_case(spec=SET_SUBJECT).start(at=NOW)
+    await store(app_engine, started)
+    with pytest.raises(UnexpectedResultError) as caught:
+        started.done(receipt, key=KEY, at=at, clock=lambda: LATER)
+
+    await save(app_engine, caught.value.case)
+
+    found = await load(app_engine)
+    assert found == caught.value.case
+    assert found.log[-1].receipt == receipt
+    corrected = found.correct(SET_SUBJECT, person="maria", at=LATER, arguments={"subject": "New"})
+    assert await save(app_engine, corrected.start(at=LATER)) == await load(app_engine)
+
+
+# The texts and the JSON of every row of a case, as PostgreSQL holds them.
+STORED_BYTES = text(
+    """
+    SELECT (SELECT sum(octet_length(case_id) + octet_length(source) + octet_length(instance)
+                + octet_length(action) + octet_length(approval) + octet_length(reason)
+                + octet_length(citations::text) + octet_length(array_to_string(access_labels, ''))
+                + octet_length(status))
+            FROM action_cases)
+        + (SELECT sum(octet_length(case_id) + octet_length(event) + octet_length(status)
+                + coalesce(octet_length(person), 0) + octet_length(comment)
+                + coalesce(octet_length(arguments::text), 0)
+                + coalesce(octet_length(receipt::text), 0))
+            FROM action_log)
+    """
+)
+
+
+async def test_the_size_is_counted_as_postgresql_stores_it_and_stays_within_the_limit(
+    app_engine: AsyncEngine,
+) -> None:
+    large = ActionReceipt.model_validate(
+        {
+            "ref": {"source": "é" * 99, "instance": "😀" * 99, "source_id": "😀" * 999},
+            "already_done": False,
+            "previous": {"é😀\x00": "é" * (MAX_PREVIOUS_BYTES // 6 - 100), "gone": b"x"},
+        }
+    )
+    case = new_case(spec=SET_SUBJECT, subject="é😀" * 1000)
+    while case.status is ActionStatus.READY:
+        with pytest.raises(UnexpectedResultError) as caught:
+            case.start(at=LATER).done(
+                large,
+                key=f"case-9:{len(case.log)}",
+                at=LATER,
+                comment="😀" * MAX_COMMENT_LENGTH,
+            )
+        case = caught.value.case
+        with suppress(ActionLimitError):
+            case = case.correct(SET_SUBJECT, person="é😀", at=LATER, arguments={"subject": "é"})
+    closed = case.approve(person="é😀", at=LATER, comment="é" * MAX_COMMENT_LENGTH)
+    await store(app_engine, closed)
+
+    async with app_engine.connect() as connection:
+        stored = await connection.scalar(STORED_BYTES)
+
+    # What is counted for the fixed columns is a little more than they take.
+    assert stored < stored_bytes(closed) < stored + 200 * (len(closed.log) + 1)
+    assert MAX_CASE_BYTES * 0.75 < stored_bytes(closed) <= MAX_CASE_BYTES
+
+
+async def test_a_case_from_before_the_limits_still_loads_and_keeps_its_result(
+    app_engine: AsyncEngine,
+) -> None:
+    stored = new_case(spec=SET_SUBJECT).model_dump()
+    (proposed,) = stored["log"]
+    failure = {"event": "failed", "at": NOW, "comment": "Timeout"}
+    old = ActionCase.model_validate(
+        stored
+        | {
+            "log": (
+                proposed | {"arguments": {"subject": "x" * (MAX_CASE_BYTES + 1)}},
+                *[failure] * (MAX_STEPS + 20),
+            )
+        }
+    )
+    await store(app_engine, old)
+
+    found = await load(app_engine)
+
+    assert found == old
+    assert found is not None
+    with pytest.raises(ActionLimitError):
+        found.start(at=LATER)
+    ran = await save(app_engine, found.done(RECEIPT, key=KEY, at=LATER))
+    assert await load(app_engine) == ran
+    approved = await save(app_engine, ran.approve(person="maria", at=LATER))
+    assert await load(app_engine) == approved
