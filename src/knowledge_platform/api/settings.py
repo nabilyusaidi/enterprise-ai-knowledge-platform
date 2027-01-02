@@ -2,6 +2,8 @@
 
 import re
 from collections.abc import Mapping
+from contextlib import suppress
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field, ValidationError
@@ -20,6 +22,17 @@ def _require_digits(value: object) -> object:
     return value
 
 
+def _read_addresses(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    addresses = []
+    with suppress(ValueError):
+        addresses = [ip_address(part.strip()) for part in value.split(",")]
+    if not addresses:
+        raise ValueError("must be IP addresses with commas between them, and no networks")
+    return tuple(addresses)
+
+
 type _WholeNumber = Annotated[int, BeforeValidator(_require_digits)]
 
 
@@ -30,6 +43,10 @@ class ApiSettings(ReadOnlyModel):
     session_idle_minutes: _WholeNumber = Field(default=30, ge=1, le=30)
     session_total_hours: _WholeNumber = Field(default=8, ge=1, le=8)
     session_limit: _WholeNumber = Field(default=100, ge=1, le=1000)
+    # Only these may say which address a request really comes from.
+    trusted_proxies: Annotated[
+        tuple[IPv4Address | IPv6Address, ...], BeforeValidator(_read_addresses)
+    ] = ()
 
 
 def load_api_settings(environment: Mapping[str, str]) -> ApiSettings:

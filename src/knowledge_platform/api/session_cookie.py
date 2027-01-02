@@ -10,18 +10,17 @@ from starlette.requests import HTTPConnection
 # With "__Host-" a browser accepts the cookie only with Secure, with the path "/" and without a
 # domain, so another name under the same domain cannot set it.
 COOKIE_NAME = "__Host-session"
+_SETTINGS = {"path": "/", "secure": True, "httponly": True, "samesite": "strict"}
 
 
 def set_session_cookie(response: Response, session_id: SecretStr) -> None:
     """Without an end date: the session store decides when a session ends."""
-    response.set_cookie(
-        COOKIE_NAME,
-        session_id.get_secret_value(),
-        path="/",
-        secure=True,
-        httponly=True,
-        samesite="strict",
-    )
+    response.set_cookie(COOKIE_NAME, session_id.get_secret_value(), **_SETTINGS)
+
+
+def remove_session_cookie(response: Response) -> None:
+    """With the same settings, or the browser ignores it for a name with "__Host-"."""
+    response.delete_cookie(COOKIE_NAME, **_SETTINGS)
 
 
 def read_session_id(connection: HTTPConnection) -> SecretStr | None:

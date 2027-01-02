@@ -9,7 +9,14 @@ from knowledge_platform.packs.wazuh.alert_search import AlertSearch
 from knowledge_platform.packs.wazuh.checklist import alert_checklist
 from knowledge_platform.packs.wazuh.file_connector import FileConnector
 from knowledge_platform.packs.wazuh.files import read_alerts, read_assets
-from knowledge_platform.packs.wazuh.indexer import Indexer, IndexerSettings, WazuhLogin
+from knowledge_platform.packs.wazuh.indexer import (
+    Indexer,
+    IndexerSettings,
+    IndexerSettingsError,
+    LoginRefusedError,
+    WazuhLogin,
+    load_indexer_settings,
+)
 from knowledge_platform.packs.wazuh.mapping import ALERTS, ASSETS, RUNBOOKS
 from knowledge_platform.packs.wazuh.runbook_settings import (
     RunbookSettings,
@@ -24,11 +31,14 @@ __all__ = [
     "AlertSearch",
     "Indexer",
     "IndexerSettings",
+    "IndexerSettingsError",
+    "LoginRefusedError",
     "RunbookSettings",
     "RunbookSettingsError",
     "Surroundings",
     "WazuhLogin",
     "alert_checklist",
+    "load_indexer_settings",
     "load_runbook_settings",
     "read_surroundings",
 ]

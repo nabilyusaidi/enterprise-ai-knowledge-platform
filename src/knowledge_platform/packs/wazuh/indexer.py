@@ -9,7 +9,7 @@ import json
 import logging
 import re
 import ssl
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,7 +39,9 @@ from knowledge_platform.core import (
 for _name in ("httpx2", "httpcore2"):
     logging.getLogger(_name).setLevel(logging.WARNING)
 
-_PATH = "/wazuh-alerts-*/_search"
+_SEARCH_PATH = "/wazuh-alerts-*/_search"
+# Says who is signed in. It needs no right to read anything.
+_LOGIN_PATH = "/_plugins/_security/authinfo"
 # Without these the indexer leaves out what it cannot search, and the answer looks complete.
 _NOTHING_LEFT_OUT = {
     "ignore_unavailable": "false",
@@ -59,14 +61,33 @@ _MAX_ERROR_BYTES = 65_536
 _INDEXER_MARGIN_MILLISECONDS = 500
 _TEMPORARY_STATUSES = frozenset({408, 429})
 _REFUSALS = {
-    401: "Wazuh refused the login",
     403: "this login may not read the alerts in Wazuh",
     404: "Wazuh has no alert index",
 }
 # A larger whole number is no value of any field we read, and Python refuses very long ones.
 _MAX_DIGITS = 20
 
+# An install without a live Wazuh has none of these.
+_VARIABLES = {
+    "url": "PACK_WAZUH__INDEXER_URL",
+    "instance": "PACK_WAZUH__INDEXER_INSTANCE",
+    "certificate_authority": "PACK_WAZUH__INDEXER_CERTIFICATE_AUTHORITY",
+    "server_name": "PACK_WAZUH__INDEXER_SERVER_NAME",
+    "timeout_seconds": "PACK_WAZUH__INDEXER_TIMEOUT_SECONDS",
+}
+
 _ADDRESS = re.compile(r"(https://(?:[\w.-]+|\[[0-9a-f:]+\])(?::(\d{1,5}))?)/?", re.ASCII)
+
+
+class LoginRefusedError(RetrievalError):
+    """Wazuh does not accept the name and the password. A missing right is another error."""
+
+    def __init__(self) -> None:
+        super().__init__("Wazuh refused the login")
+
+
+class IndexerSettingsError(ValueError):
+    """A setting is missing or wrong. The message names the setting and never its value."""
 
 
 def _check_address(value: object) -> str:
@@ -129,6 +150,26 @@ class IndexerSettings(ReadOnlyModel):
     )
 
 
+def load_indexer_settings(environment: Mapping[str, str]) -> IndexerSettings | None:
+    """None when no setting is there. Raises IndexerSettingsError naming every problem."""
+    # An empty variable is what an unfilled .env file gives, so it counts as missing.
+    values = {
+        name: environment[variable]
+        for name, variable in _VARIABLES.items()
+        if environment.get(variable)
+    }
+    if not values:
+        return None
+    try:
+        return IndexerSettings.model_validate(values)
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{_VARIABLES[str(item['loc'][0])]}: {item['msg']}"
+            for item in error.errors(include_input=False, include_url=False)
+        )
+    raise IndexerSettingsError(f"Wazuh settings are not usable. {problems}")
+
+
 @dataclass(frozen=True)
 class Hit:
     """One stored alert. `index` and `id` say where the indexer keeps it."""
@@ -179,8 +220,15 @@ class _Answer(_Part):
     hits: _Hits
 
 
+class _LoginAnswer(_Part):
+    user_name: str
+
+
 class Indexer:
-    """The connection of one person. Close it, or use it in `async with`."""
+    """The connection of one person. Close it, or use it in `async with`.
+
+    `on_login_refused` is called each time that Wazuh refuses the login, before the error.
+    """
 
     def __init__(
         self,
@@ -188,9 +236,12 @@ class Indexer:
         login: WazuhLogin,
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
+        on_login_refused: Callable[[], None] | None = None,
     ) -> None:
         # Names this Wazuh server in every citation.
         self.instance = settings.instance
+        self._name = login.name
+        self._on_login_refused = on_login_refused
         self._timeout_seconds = settings.timeout_seconds
         # The name that the certificate must have, when it is not the host of the address.
         self._extensions = {"sni_hostname": settings.server_name} if settings.server_name else {}
@@ -225,14 +276,18 @@ class Indexer:
     async def search(self, body: Mapping[str, object]) -> SearchAnswer:
         """Run one search over all alerts. `size` in the body is the most hits it may return.
 
-        Raises TemporaryRetrievalError when trying again later can help, and otherwise
-        RetrievalError. An incomplete answer is an error too.
+        Raises LoginRefusedError when Wazuh refuses the login, TemporaryRetrievalError when trying
+        again later can help, and otherwise RetrievalError. An incomplete answer is an error too.
         """
         most_hits = body["size"]
         milliseconds = self._timeout_seconds * 1000 - _INDEXER_MARGIN_MILLISECONDS
         request = {**body, "track_total_hits": True, "timeout": f"{milliseconds}ms"}
+        status, body = await self._ask(
+            "POST", _SEARCH_PATH, params=_NOTHING_LEFT_OUT, json=request
+        )
+        _check_status(status, body)
         # In a thread, so that a large answer holds up other work for a shorter time.
-        answer = await asyncio.to_thread(_read_answer, await self._post(request))
+        answer = await asyncio.to_thread(_read_answer, body)
         if answer.timed_out or answer.shards.failed:
             raise TemporaryRetrievalError("Wazuh could not search all alerts")
         if len(answer.hits.hits) > most_hits:
@@ -242,7 +297,23 @@ class Indexer:
             total=answer.hits.total.value,
         )
 
-    async def _post(self, request: Mapping[str, object]) -> bytes:
+    async def check_login(self) -> None:
+        """Ask Wazuh whether it accepts the login. What the person may read does not matter.
+
+        Raises LoginRefusedError, or another error as `search` does when the answer is not known.
+        """
+        status, body = await self._ask("GET", _LOGIN_PATH)
+        if status != httpx2.codes.OK:
+            raise _error_for(status)
+        name = None
+        with suppress(ValueError, RecursionError, ValidationError):
+            name = _LoginAnswer.model_validate(json.loads(body)).user_name
+        # Another name comes from a server that lets people in without a login.
+        if name != self._name:
+            raise RetrievalError("Wazuh gave an answer we cannot read")
+
+    async def _ask(self, method: str, path: str, **request: object) -> tuple[int, bytes]:
+        """The status and the body. Raises LoginRefusedError, and for an answer we cannot use."""
         seconds = self._timeout_seconds
         body = bytearray()
         # The status stays 0 until the server answers.
@@ -252,11 +323,7 @@ class Indexer:
             async with (
                 asyncio.timeout(seconds),
                 self._client.stream(
-                    "POST",
-                    _PATH,
-                    params=_NOTHING_LEFT_OUT,
-                    json=request,
-                    extensions=self._extensions,
+                    method, path, extensions=self._extensions, **request
                 ) as response,
             ):
                 status, compressed = response.status_code, _is_compressed(response.headers)
@@ -277,12 +344,15 @@ class Indexer:
         # A known error status says more than the fault that cut off the rest of the answer.
         if fault is not None and status in {0, httpx2.codes.OK}:
             raise TemporaryRetrievalError(fault)
-        _check_status(status, bytes(body))
-        if compressed:
+        if status == httpx2.codes.UNAUTHORIZED:
+            if self._on_login_refused is not None:
+                self._on_login_refused()
+            raise LoginRefusedError
+        if status == httpx2.codes.OK and compressed:
             raise RetrievalError("Wazuh sent a compressed answer")
-        if len(body) > _MAX_ANSWER_BYTES:
+        if status == httpx2.codes.OK and len(body) > _MAX_ANSWER_BYTES:
             raise RetrievalError("the answer of Wazuh is too large, so ask for fewer alerts")
-        return bytes(body)
+        return status, bytes(body)
 
 
 def _checked_connection(authority: Path) -> ssl.SSLContext:
@@ -326,10 +396,14 @@ def _check_status(status: int, body: bytes) -> None:
         raise RetrievalError(_REFUSALS[status])
     if status == httpx2.codes.BAD_REQUEST and _names_a_closed_index(body):
         raise RetrievalError("an alert index is closed in Wazuh, so no search is complete")
+    raise _error_for(status)
+
+
+def _error_for(status: int) -> RetrievalError:
     message = f"Wazuh answered with status {status}"
     if status in _TEMPORARY_STATUSES or status >= 500:
-        raise TemporaryRetrievalError(message)
-    raise RetrievalError(message)
+        return TemporaryRetrievalError(message)
+    return RetrievalError(message)
 
 
 def _names_a_closed_index(body: bytes) -> bool:

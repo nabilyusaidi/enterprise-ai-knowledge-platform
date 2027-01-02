@@ -15,7 +15,7 @@ from knowledge_platform.api.session_cookie import read_session_id
 from knowledge_platform.api.sessions import NoSessionError, SessionStore
 
 # The only routes that answer without a session, as method and exact path.
-OPEN_ROUTES = frozenset({("GET", "/health")})
+OPEN_ROUTES = frozenset({("GET", "/health"), ("POST", "/sign-in"), ("POST", "/sign-out")})
 
 _METHODS_THAT_ONLY_READ = frozenset({"GET", "HEAD", "OPTIONS"})
 _WEBSITE_SCHEMES = {"ws": "http", "wss": "https"}
@@ -60,13 +60,25 @@ class RequireSession:
         try:
             if session_id is None:
                 raise NoSessionError
-            login = self._sessions.find(session_id)
+            login = self._sessions.find(session_id, counts_as_use=_is_use(scope))
         except NoSessionError:
             # The same answer for every address, so it does not show which ones exist.
             await _refuse(scope, receive, send, HTTP_401_UNAUTHORIZED, "Sign in first.")
             return
         state = {**scope.get("state", {}), "login": login}
         await self.app({**scope, "state": state}, receive, send)
+
+
+def _is_use(scope: Scope) -> bool:
+    """A browser sends the cookie also with what a page on another port of this machine asks for.
+
+    Such a page must not keep a session open that the person has left.
+    """
+    headers = Headers(scope=scope)
+    is_typed_by_the_person = headers.getlist("sec-fetch-site") == ["none"] and (
+        "origin" not in headers
+    )
+    return is_typed_by_the_person or _is_from_own_page(scope)
 
 
 def _is_from_own_page(scope: Scope) -> bool:
