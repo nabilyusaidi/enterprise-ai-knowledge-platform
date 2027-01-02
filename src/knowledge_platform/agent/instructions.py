@@ -6,12 +6,25 @@ import re
 MAX_STATEMENTS = 8
 # Code writes what was not found, and rules suggest the verdict. A statement with one of these
 # words is removed. Other words can still say the same, so this does not replace a reader.
-_FORBIDDEN_WORDS = (
-    *("no", "not", "none", "nothing", "nobody", "never", "neither", "without", "cannot"),
-    *("verdict", "noise", "harmless", "harmful", "benign", "malicious", "safe", "legitimate"),
-    *("false positive", "false alarm"),
+_NEGATIONS = (
+    *("no", "not", "nor", "none", "nothing", "nobody", "never", "neither", "without", "cannot"),
+    "zero",
 )
-_FORBIDDEN = re.compile(rf"\b(?:{'|'.join(_FORBIDDEN_WORDS)})\b|n['’]t\b", re.IGNORECASE)
+_JUDGEMENTS = (
+    *("verdict", "noise", "noisy", "harmless", "harmful", "benign", "malicious", "suspicious"),
+    *("safe", "unsafe", "legitimate", "normal", "expected", "routine", "authorized"),
+    *("authorised", "ignore", "dismiss", "false positive", "false alarm"),
+)
+_FORBIDDEN_WORDS = (*_NEGATIONS, *_JUDGEMENTS)
+_FORBIDDEN = re.compile(
+    rf"\b(?:{'|'.join(_NEGATIONS)})\b"
+    # Two words can have more than one space or a hyphen between them.
+    rf"|\b(?:{'|'.join(word.replace(' ', r'[\s-]*') for word in _JUDGEMENTS)})(?:s|ly)?\b"
+    r"|n['’]t\b|\b(?:is|was|were|are|did|does|do|has|have|had|ca|wo)nt\b"
+    # The number 0, and not a part of an address or a time.
+    r"|(?<![\w.:/-])0(?![.:/-]?\w)",
+    re.IGNORECASE,
+)
 
 INSTRUCTIONS = f"""\
 You explain the results of finished checks on one record, such as a security alert, to a person \
@@ -39,7 +52,8 @@ those sentences itself.
 - The platform suggests the verdict and the person decides. Do not judge the record, and do not \
 say what to do.
 - Do not guess, and do not explain what somebody wanted.
-- A statement with one of these words is removed: {", ".join(_FORBIDDEN_WORDS)}.
+- A statement with the number 0 or one of these words is removed: \
+{", ".join(_FORBIDDEN_WORDS)}.
 
 Write at most {MAX_STATEMENTS} statements, the most important first. Leave the list empty when \
 you can say nothing with a source.

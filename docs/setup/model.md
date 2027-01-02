@@ -1,6 +1,6 @@
 # Run the language model
 
-The model explains the result of finished checks in a few short statements. Rules in code suggest the verdict, and the model cannot change it. The platform also works without a model: it then shows the checks and the verdict only.
+The model explains the result of finished checks in a few short statements. Rules in code suggest the verdict, and the model cannot change it. Without a model, the checks and the verdict are still made.
 
 This guide starts [vLLM](https://github.com/vllm-project/vllm) with `Qwen/Qwen3-8B-AWQ` on one computer with Docker and an NVIDIA RTX 3060 (12 GB).
 
@@ -69,7 +69,7 @@ What the options are for:
 | `--generation-config vllm` | The settings that come with the model do not change the answer |
 | `--max-model-len 20480` | The question and the answer together, in tokens (pieces of words) |
 
-If the start stops because of too little memory on the GPU, lower `--max-model-len` to 16384. Long results can then be refused, and the report says so.
+If the start stops because of too little memory on the GPU, remove the container with `docker rm --force knowledge-model`, and repeat step 3 with `--max-model-len 16384`. The download is kept. The server can then refuse long results, and there is no explanation for those.
 
 Do not add `--enable-log-requests`, because the log can then hold text from alerts.
 
@@ -81,7 +81,7 @@ From the main folder of the repository, in the terminal with the settings of ste
 uv run python -m knowledge_platform.agent.try_model
 ```
 
-It sends one invented sign-in, so no real alert. It shows what the model wrote and ends with "The connection works". If not, it says why there is no explanation.
+It sends one invented sign-in, so no real alert. It shows what the model wrote and ends with "The connection works". If not, it says why there is no explanation. "Every statement was removed" or "The model wrote no statement" means that the server did answer, but nothing in the answer could be used.
 
 ## Settings
 
@@ -95,19 +95,21 @@ Without `MODEL_URL`, no model is used, and that is not an error. Nothing but the
 | `MODEL_VERSION` | Full commit of the model, needed with an address. A branch such as `main` is refused, because it can change |
 | `MODEL_MAX_INPUT_CHARACTERS` | Longest question, with the instructions. Default `30000`, from 1,000 to 400,000. A longer one is not sent, and never cut |
 | `MODEL_MAX_ANSWER_TOKENS` | Longest answer in tokens. Default `1500`, from 100 to 8,000 |
-| `MODEL_MAX_ANSWER_BYTES` | Most bytes read from the server. Default `100000`, from 1,000 to 1,000,000 |
+| `MODEL_MAX_ANSWER_BYTES` | Most bytes read from the server. Default `100000`, from 1,000 to 200,000 |
 | `MODEL_MAX_CALLS` | Most calls for one explanation. Default `2`, from 1 to 3. Only a fault that can pass is tried again |
 | `MODEL_TIME_LIMIT_SECONDS` | Time for one explanation, with all its calls. Default `60`, from 5 to 300 |
 
 The defaults are start values. The questions for the 16 building cases have 9,000 to 26,000 characters. How long an answer takes on this GPU is not known.
 
-## A model on another computer
+## The platform in a container, or a model on another computer
 
-Not tried with vLLM. The server then needs a certificate, with `--ssl-certfile` and `--ssl-keyfile`, and `MODEL_CERTIFICATE_AUTHORITY` names the authority that made it. The platform sends no password or key to the server, so a firewall must let only the platform reach it.
+Inside a container, `127.0.0.1` is the container itself. A platform that runs in a container can therefore not reach the server of this guide, and needs an `https` address. How that is set up is decided when a report uses the model.
+
+Encrypted connections were not tried with vLLM. The server needs a certificate, with `--ssl-certfile` and `--ssl-keyfile`, and `MODEL_CERTIFICATE_AUTHORITY` names the authority that made it. The platform sends no password or key to the server, so a firewall must let only the platform reach it.
 
 ## Change the model or its version
 
-Stop the server, set the new name and version, and start it again. Explanations say which version they come from. The new model has to be read and judged again before it is used.
+Remove the container with `docker rm --force knowledge-model`, set the new name and version, and repeat step 3. The code returns the version with each explanation. The new model has to be read and judged again before it is used.
 
 ## Stop, or start over
 

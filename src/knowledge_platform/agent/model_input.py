@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from types import MappingProxyType
 
+from knowledge_platform.agent.claims import MAX_SOURCES
 from knowledge_platform.agent.instructions import MAX_STATEMENTS
 from knowledge_platform.core import (
     CheckResult,
@@ -42,7 +43,11 @@ class ModelInput(ReadOnlyModel):
                 "maxItems": MAX_STATEMENTS,
                 "items": _object(
                     text={"type": "string"},
-                    sources={"type": "array", "items": {"type": "string", "enum": sources}},
+                    sources={
+                        "type": "array",
+                        "maxItems": MAX_SOURCES,
+                        "items": {"type": "string", "enum": sources},
+                    },
                 ),
             }
         )

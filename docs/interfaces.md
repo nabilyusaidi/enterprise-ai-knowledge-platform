@@ -625,7 +625,7 @@ outcome = await explain(investigation, client)
 - **The instructions and the evidence are two messages.** The evidence is JSON under the name `untrusted_data`, in ASCII and without `<` and `>`. Text in a record can then not imitate the marks that end a message for the model.
 - **The model names short numbers** such as `R1` for a record, and the names of checks. Code turns them back into a `Citation`. A claim with a source that was not offered is removed.
 - **A check that found nothing is sent, but is no source.** Code writes that sentence.
-- **A claim with a forbidden word is removed.** The list is in `agent/instructions.py`, and the instructions show it to the model.
+- **A claim with a forbidden word or the number 0 is removed**, also inside quotes. A true claim about an account named `nobody` is therefore removed too. The list is in `agent/instructions.py`, and the instructions show it to the model.
 - **A second call is made only after a fault that can pass:** no connection, or status 408, 429 or 5xx.
 
 ### Saved evidence

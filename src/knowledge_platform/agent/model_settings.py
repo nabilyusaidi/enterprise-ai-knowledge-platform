@@ -85,8 +85,9 @@ class ModelSettings(ReadOnlyModel):
     max_answer_tokens: Annotated[int, BeforeValidator(_require_digits)] = Field(
         default=1_500, ge=100, le=8_000
     )
+    # An answer full of wrong fields needs about 200 times its size in memory.
     max_answer_bytes: Annotated[int, BeforeValidator(_require_digits)] = Field(
-        default=100_000, ge=1_000, le=1_000_000
+        default=100_000, ge=1_000, le=200_000
     )
     max_calls: Annotated[int, BeforeValidator(_require_digits)] = Field(default=2, ge=1, le=3)
     # For one explanation, with every call and the waiting between them.

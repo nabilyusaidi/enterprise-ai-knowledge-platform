@@ -326,7 +326,7 @@ Code checks every claim before a person sees the report:
 
 These three checks and the count of removed claims are built. A model can be asked with `explain`, but no report shows its text or the count yet (#115).
 
-- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one. Code removes a claim that names a check that found nothing, and a claim with a word such as "no", "nothing" or "harmless". A model can say the same in other words, and code does not notice that.
+- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one. Code removes a claim that names a check that found nothing, and a claim with the number 0 or a word such as "no", "nothing" or "harmless". A model can say the same in other words, and code does not notice that.
 - **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
 - **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
 - **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text. Two more examples:

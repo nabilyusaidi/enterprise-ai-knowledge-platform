@@ -35,7 +35,7 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 **Not built yet**
 
 - A screen, a sign-in and API routes. By default the API answers only `/health`, so the searches and the checklist run from code and tests only.
-- Written reports, and a language model that explains the result.
+- Written reports, and the text of a language model in them. The connection to the model is built, but it was tried only with a stand-in server.
 - Earlier investigations in the checklist. It does not use them yet.
 
 Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The code for it and for the embeddings is gone. Their tables and the embedding server are removed next, and the same record plans to remove the stored copy of the alerts.

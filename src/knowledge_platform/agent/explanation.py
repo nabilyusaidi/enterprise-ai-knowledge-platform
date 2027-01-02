@@ -28,6 +28,7 @@ from knowledge_platform.agent.model_client import (
     ExplanationProblem,
     ModelClient,
     ModelError,
+    too_slow_reason,
 )
 from knowledge_platform.agent.model_input import ModelInput, describe_investigation
 from knowledge_platform.agent.model_settings import ModelSettings
@@ -100,8 +101,7 @@ async def explain(investigation: Investigation, client: ModelClient | None) -> E
         async with asyncio.timeout(client.settings.time_limit_seconds):
             checked = await _ask(investigation, client)
     except TimeoutError:
-        problem = ExplanationProblem.TOO_SLOW
-        reason = f"The model gave no answer within {client.settings.time_limit_seconds} seconds"
+        problem, reason = ExplanationProblem.TOO_SLOW, too_slow_reason(client.settings)
     except ModelError as error:
         problem, reason = error.problem, str(error)
     except Exception as error:  # noqa: BLE001
@@ -146,11 +146,12 @@ def _check(content: str, given: ModelInput, investigation: Investigation) -> Che
     claims = tuple(
         Claim(
             text=item.text,
-            citations=tuple(citations[name] for name in item.sources if name in citations),
-            checks=tuple(name for name in item.sources if name in checks),
+            citations=tuple(citations[name] for name in names if name in citations),
+            checks=tuple(name for name in names if name in checks),
         )
         for item in answer.claims
-        if known.issuperset(item.sources) and not has_forbidden_word(item.text)
+        for names in (dict.fromkeys(item.sources),)
+        if known.issuperset(names) and not has_forbidden_word(item.text)
     )
     checked = remove_unsupported_claims(Explanation(claims=claims), investigation)
     return CheckedExplanation(

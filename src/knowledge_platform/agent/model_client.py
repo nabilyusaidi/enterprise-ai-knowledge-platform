@@ -87,7 +87,7 @@ class ModelClient:
             base_url=settings.url,
             timeout=httpx2.Timeout(settings.time_limit_seconds, connect=_CONNECT_SECONDS),
             verify=True if authority is None else _checked_connection(authority),
-            # A proxy or a login named in the environment must not be used.
+            # A proxy named in the environment must not be used.
             trust_env=False,
             # Another address must never receive the evidence.
             follow_redirects=False,
@@ -165,7 +165,7 @@ class ModelClient:
                             break
         except httpx2.RequestError as error:
             # Only the kind of error, because its message can repeat what was sent.
-            fault = _fault(error)
+            fault = _fault(error, self.settings)
         # A known error status says more than the fault that cut off the rest of the answer.
         if fault is not None and status in {0, httpx2.codes.OK}:
             raise fault
@@ -179,6 +179,10 @@ class ModelClient:
                 ExplanationProblem.TOO_LARGE, f"The answer is larger than {limit} bytes"
             )
         return bytes(body)
+
+
+def too_slow_reason(settings: ModelSettings) -> str:
+    return f"The model gave no answer within {settings.time_limit_seconds} seconds"
 
 
 def _checked_connection(authority: Path) -> ssl.SSLContext:
@@ -199,14 +203,14 @@ def _checked_connection(authority: Path) -> ssl.SSLContext:
     return context
 
 
-def _fault(error: httpx2.RequestError) -> ModelError:
+def _fault(error: httpx2.RequestError, settings: ModelSettings) -> ModelError:
     if _is_about_the_certificate(error):
         return ModelError(
             ExplanationProblem.NO_ANSWER,
             "The certificate of the model server is not the expected one",
         )
     if isinstance(error, httpx2.TimeoutException) and not isinstance(error, httpx2.ConnectTimeout):
-        return ModelError(ExplanationProblem.TOO_SLOW, "The model server stopped answering")
+        return ModelError(ExplanationProblem.TOO_SLOW, too_slow_reason(settings))
     return _TemporaryModelError(
         ExplanationProblem.NO_ANSWER,
         f"The model server cannot be reached: {type(error).__name__}",

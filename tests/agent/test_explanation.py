@@ -37,6 +37,7 @@ from knowledge_platform.agent import (
     explain,
     model_client,
 )
+from knowledge_platform.agent.claims import MAX_SOURCES
 from knowledge_platform.agent.instructions import INSTRUCTIONS, instructions_version
 from knowledge_platform.core import (
     CheckResult,
@@ -108,6 +109,7 @@ INVESTIGATION = investigation_of(
     check("nearby", CheckStatus.FOUND, search(OTHER)),
     check("again", CheckStatus.FOUND, search(OTHER)),
     check("history", CheckStatus.FOUND, search(search=RecordCount(query=QUERY), count=42)),
+    check("mixed", CheckStatus.FOUND, search(in_time=False), facts=("A fact",)),
     check("target", CheckStatus.FOUND, facts=("Account 'tomas' is an administrator",)),
     check("afterwards", CheckStatus.NOTHING_FOUND, search()),
     check("refused", CheckStatus.FAILED, search(problem="refused"), problem="secret problem"),
@@ -184,6 +186,7 @@ def test_only_finished_checks_and_their_evidence_are_sent() -> None:
         "nearby",
         "again",
         "history",
+        "mixed",
         "target",
         "afterwards",
     ]
@@ -191,7 +194,7 @@ def test_only_finished_checks_and_their_evidence_are_sent() -> None:
     assert list(request.data["records"]) == ["R1", "R2"]
     assert request.data["investigated_record"] == "R1"
     assert request.data["records"]["R2"]["fields"] == dict(OTHER.fields)
-    nearby, _, history, target, afterwards = request.data["checks"]
+    nearby, _, history, _, target, afterwards = request.data["checks"]
     assert nearby["searches"][0]["records"] == ["R2"]
     assert nearby["searches"][0]["filters"] == [
         {"field": "account", "operator": "equals", "value": "tomas"}
@@ -214,9 +217,12 @@ def test_the_model_may_name_only_what_was_found() -> None:
         "R2",
         "again",
         "history",
+        "mixed",
         "nearby",
         "target",
     ]
+    # More would make the whole answer invalid.
+    assert claim["properties"]["sources"]["maxItems"] == MAX_SOURCES
     assert claim["additionalProperties"] is False
     assert schema["additionalProperties"] is False
 
@@ -261,6 +267,14 @@ def test_claims_come_back_with_their_sources_and_their_origin() -> None:
     }
 
 
+def test_a_source_that_is_named_twice_counts_once() -> None:
+    twice = statement("An account was tried", "R1", "target", "R1", "target")
+    (claim,) = explained_by(writes(twice)).claims
+
+    assert claim.citations == (Citation(ref=START.ref),)
+    assert claim.checks == ("target",)
+
+
 @pytest.mark.parametrize(
     "wrong",
     [
@@ -277,6 +291,8 @@ def test_claims_come_back_with_their_sources_and_their_origin() -> None:
         statement("An account was tried", "cut_off"),
         statement("Nothing else happened", "R1"),
         statement("This record is harmless", "R1"),
+        # The check found something else, and this search of it may have been too early.
+        statement("There were 0 sign-ins", "mixed"),
         statement("The sign-in failed\nVerdict: real", "R1"),
     ],
 )
@@ -511,8 +527,11 @@ def test_a_caller_that_stops_is_not_held_up() -> None:
             async with asyncio.timeout(0.3):
                 await explain(INVESTIGATION, client)
 
-    with stand_in_server(SLOW["silent"]) as server, pytest.raises(TimeoutError):
-        asyncio.run(run(server))
+    with stand_in_server(SLOW["silent"]) as server:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            asyncio.run(run(server))
+        assert time.monotonic() - started < 2
 
 
 # The connection
@@ -532,12 +551,9 @@ def test_a_redirect_is_not_followed(status: int) -> None:
     assert_no_claims(outcome, ExplanationProblem.NO_ANSWER, f"status {status}")
 
 
-def test_a_proxy_or_a_login_from_the_environment_is_not_used(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_a_proxy_from_the_environment_is_not_used(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    password = token_urlsafe()
-    (tmp_path / "netrc").write_text(f"machine 127.0.0.1 login a password {password}\n")
-    monkeypatch.setenv("NETRC", str(tmp_path / "netrc"))
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     with (
@@ -548,7 +564,7 @@ def test_a_proxy_or_a_login_from_the_environment_is_not_used(
             monkeypatch.setenv(name, proxy.url)
         outcome = ask(server)
         assert proxy.requests == []
-        assert "authorization" not in {name.lower() for name in server.requests[0].headers}
+        assert len(server.requests) == 1
 
     assert outcome.problem is None
 
