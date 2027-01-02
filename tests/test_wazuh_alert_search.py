@@ -19,7 +19,10 @@ from knowledge_platform.core import (
     RecordQuery,
     RetrievalError,
     Retriever,
+    SavedItem,
+    SourceChecker,
     SourceRef,
+    SourceState,
     TemporaryRetrievalError,
 )
 from knowledge_platform.packs.wazuh import AlertSearch, Indexer, IndexerSettings, WazuhLogin
@@ -314,6 +317,14 @@ async def test_hits_become_the_same_records_as_from_the_files() -> None:
     records = {record.ref.source_id: record for record in ALERT_RECORDS}
     assert [item.record for item in found.evidence] == [records[item["id"]] for item in alerts]
     assert (found.has_more, found.unreadable) == (False, 0)
+
+
+async def test_each_result_of_a_search_carries_the_hash_of_its_source() -> None:
+    found = await search_on(Server(*RAW_ALERTS)).search_records(make_query())
+
+    assert found.evidence
+    hashes = [item.source_hash for item in found.evidence]
+    assert hashes == [hash_of(alert) for alert in RAW_ALERTS[: len(hashes)]]
 
 
 async def test_a_cut_list_says_so() -> None:
@@ -649,3 +660,57 @@ async def test_fetched_alerts_are_mapped_in_another_thread(
 
     assert threads
     assert threads[0] is not threading.main_thread()
+
+
+# Whether saved alerts may still be read
+
+
+def saved_item(alert: Mapping[str, object], **changes: str) -> SavedItem:
+    return SavedItem(ref=make_ref(alert["id"], **changes), source_hash=hash_of(alert))
+
+
+def test_follows_the_contract_for_checking_saved_items() -> None:
+    checker: SourceChecker = search_on(Server())
+
+    assert checker.source == ALERTS.source
+
+
+async def test_saved_alerts_are_checked_in_one_request() -> None:
+    same, gone, changed, elsewhere = RAW_ALERTS[:4]
+    server = Server(same, changed | {"full_log": PRIVATE}, elsewhere)
+    items = [
+        saved_item(same),
+        saved_item(gone),
+        saved_item(changed),
+        saved_item(elsewhere, instance="other"),
+    ]
+
+    answer = await search_on(server).check_saved(items)
+
+    assert answer == {
+        items[0]: SourceState.UNCHANGED,
+        items[1]: SourceState.NOT_CONFIRMED,
+        # It can be another alert with the same id, so it is not called changed.
+        items[2]: SourceState.NOT_CONFIRMED,
+        items[3]: SourceState.NOT_CONFIRMED,
+    }
+    assert len(server.bodies) == 1
+
+
+async def test_two_saved_forms_of_one_alert_are_checked_each() -> None:
+    now = RAW_ALERTS[0]
+    older = now | {"full_log": "before"}
+    server = Server(now)
+
+    answer = await search_on(server).check_saved([saved_item(older), saved_item(now)])
+
+    assert list(answer.values()) == [SourceState.NOT_CONFIRMED, SourceState.UNCHANGED]
+    assert len(server.bodies) == 1
+    assert server.bodies[0]["query"] == {"bool": {"filter": [{"terms": {"id": [now["id"]]}}]}}
+
+
+async def test_a_refused_question_about_saved_alerts_is_an_error() -> None:
+    search = search_on(lambda _: httpx2.Response(401, stream=httpx2.ByteStream(b"{}")))
+
+    with pytest.raises(RetrievalError):
+        await search.check_saved([saved_item(RAW_ALERTS[0])])

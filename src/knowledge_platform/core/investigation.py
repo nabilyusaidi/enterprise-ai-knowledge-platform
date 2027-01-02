@@ -26,7 +26,6 @@ from knowledge_platform.core.items import Record, RequiredText, UtcDatetime
 from knowledge_platform.core.retrieval import (
     AccessLabels,
     Citation,
-    DocumentQuery,
     Evidence,
     RecordEvidence,
     RecordQuery,
@@ -76,7 +75,7 @@ class RecordCount(ReadOnlyModel):
     query: RecordQuery
 
 
-type Search = RecordQuery | RecordCount | DocumentQuery
+type Search = RecordQuery | RecordCount
 
 
 class CheckInput(ReadOnlyModel):

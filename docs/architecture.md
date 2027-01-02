@@ -87,7 +87,7 @@ The Wazuh pack can also search alerts directly in Wazuh ([0009](decisions/0009-a
 - **Each search uses the login of the person who asked.** Wazuh decides which alerts that person sees. There is no shared account that sees everything.
 - **It follows the same contract as the search in our database**, so a checklist works with either. The differences are in [interfaces.md](interfaces.md#live-alerts-from-wazuh).
 - **A search that Wazuh refuses, cuts short or does not answer is an error**, never an empty result.
-- **It can fetch up to 100 alerts by their ids in one request**, each with a hash of the alert as Wazuh sent it. An id comes back as "cannot be read" when its alert is deleted or this person may not see it. Saved evidence will use this.
+- **It can fetch up to 100 alerts by their ids in one request**, each with a hash of the alert as Wazuh sent it. An id comes back as "cannot be read" when its alert is deleted or this person may not see it. [Saved evidence](#evidence-that-changes) uses this.
 - **No route searches with it yet.** The API uses the same connection to check a login at the sign-in. The worker still copies alerts from files into our database, until #126. Between two requests, a login is kept [in the memory of the API](#sessions).
 
 ## Records and documents
@@ -358,11 +358,14 @@ These three checks and the count of removed claims are built. No model is connec
 ### Evidence that changes
 
 - **The report keeps a copy of the evidence as it was shown**, with two hashes: one of the copy, and one of the item as its source sent it.
-- **When a report is opened,** the platform asks Wazuh for the alerts again, as the person who is looking. For each one the report says "the same", "changed since", or "could not be checked". The last one covers a deleted alert, a removed right and a Wazuh that does not answer, and the copy is then hidden.
-- **A changed alert does not change the decision.** The person sees the saved copy and the notice.
+- **When a report is opened,** the platform asks Wazuh for the alerts again, as the person who is looking. For each one the report says "the same", "changed since", or "could not be checked". The last one covers a deleted alert, a removed right and a Wazuh that does not answer, and the copy is then hidden. "Changed since" cannot be given for an alert yet, see below.
+- **All saved evidence is read through one function**, `read_saved_evidence` in `retrieval` ([interfaces.md](interfaces.md#reading-saved-evidence)). It asks Wazuh for up to 100 alerts in each request, never once for each alert. The function is built, and nothing calls it yet (#114, #117).
+- **When in doubt, the copy is hidden.** A changed alert and a hidden alert with the same id look the same today, so a changed alert is hidden too. "Changed since" needs the index and the document id of the alert, which are not saved yet.
+- **Evidence from another source, such as the asset list, keeps its saved access label for now** (decided on 2027-01-02).
+- **A changed alert does not change the decision.** Once "changed since" can be given, the person sees the saved copy and the notice.
 - **A copy that no longer fits its own hash is not shown.** The report says that the saved evidence is damaged, and the log names it. Someone who can change the database as its owner can change the hash too, so this finds mistakes and not every attack.
 - **An action can be approved only while all its evidence can be read** (decided on 2027-01-01). When Wazuh is stopped, nothing can be approved.
-- **Saved actions keep a copy and both hashes too**, so that the person sees what has changed before approving. An action with changed evidence can be approved after that (decided on 2027-01-01).
+- **Saved actions keep a copy and both hashes too**, so that the person sees what has changed before approving. Once "changed since" can be given, an action with changed evidence can be approved after that (decided on 2027-01-01). Until then a changed alert is hidden, so its action cannot be approved.
 
 ### Withdrawing a report
 
@@ -470,7 +473,7 @@ One Python package, `knowledge_platform`. This extends the layout in decision re
 | `connectors` | The connector runner |
 | `storage` | Database access and migrations |
 | `ingestion` | Writing records together with the position of their source |
-| `retrieval` | No code yet. The searches, with their check of the access labels, are in `storage` for stored records and in `packs.wazuh` for alerts in Wazuh |
+| `retrieval` | Reading saved evidence, after asking its source whether the person may still read it. The searches, with their check of the access labels, are in `storage` for stored records and in `packs.wazuh` for alerts in Wazuh |
 | `agent` | Runs checklists and suggests the verdict. Later also model calls, tool loop and approvals |
 | `packs` | One subpackage per use case, for example `packs.wazuh` |
 | `api` | The FastAPI application |

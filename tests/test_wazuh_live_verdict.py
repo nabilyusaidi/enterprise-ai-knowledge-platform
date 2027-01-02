@@ -3,9 +3,11 @@
 Start the indexer as test_wazuh_live_search.py says.
 """
 
+import json
 from contextlib import AbstractContextManager, ExitStack
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -62,6 +64,10 @@ def own_alerts(name: str) -> list[dict]:
     ]
 
 
+def source_hash(alert: dict) -> bytes:
+    return sha256(json.dumps(alert, sort_keys=True).encode()).digest()
+
+
 async def ask(
     wazuh: WazuhIndexer,
     name: str,
@@ -116,7 +122,12 @@ async def test_an_investigation_gives_the_same_as_in_memory(
     with wazuh.own_index(*own_alerts(name)):
         live = await ask(wazuh, name, data_age=score.stand_in_age(CASES[name]))
 
-    assert live == IN_MEMORY[name]
+    # A dump leaves out the hashes of the sources, which only the live search knows.
+    assert live.model_dump() == IN_MEMORY[name].model_dump()
+    found = [item for result in live.results for run in result.searches for item in run.evidence]
+    hashes = {alert["id"]: source_hash(alert) for alert in own_alerts(name)}
+    assert found
+    assert all(item.source_hash == hashes[item.record.ref.source_id] for item in found)
     assert live.verdict == verdict
 
 
@@ -189,7 +200,7 @@ async def test_an_indexer_that_breaks_halfway_keeps_what_was_found(
 
     early, late = found.results[:3], [item for item in found.results[3:] if item.searches]
     complete = IN_MEMORY[ATTACK].results[:3]
-    assert early == complete
+    assert [item.model_dump() for item in early] == [item.model_dump() for item in complete]
     assert late
     assert {item.status for item in late} == {CheckStatus.FAILED}
     assert found.verdict != "noise"
