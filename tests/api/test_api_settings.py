@@ -69,3 +69,22 @@ def test_refuses_a_wrong_session_limit(variable: str, value: str) -> None:
         load_api_settings({variable: value})
 
     assert caught.value.__context__ is None
+
+
+def test_no_proxy_is_trusted_unless_it_is_named() -> None:
+    assert load_api_settings({"API_TRUSTED_PROXIES": ""}).trusted_proxies == ()
+
+
+def test_proxies_are_named_by_their_addresses() -> None:
+    settings = load_api_settings({"API_TRUSTED_PROXIES": "172.18.0.5, fd00::5"})
+
+    assert [str(address) for address in settings.trusted_proxies] == ["172.18.0.5", "fd00::5"]
+
+
+@pytest.mark.parametrize("value", ["*", "10.0.0.0/8", "proxy", "10.0.0.1,", ",", "10.0.0.1 ::1"])
+def test_refuses_anything_that_is_not_one_address(value: str) -> None:
+    """A network or a star would let many machines choose the address that counts."""
+    with pytest.raises(ApiSettingsError, match="API_TRUSTED_PROXIES") as caught:
+        load_api_settings({"API_TRUSTED_PROXIES": value})
+
+    assert caught.value.__context__ is None

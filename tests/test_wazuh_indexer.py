@@ -19,7 +19,14 @@ import pytest
 from pydantic import ValidationError
 
 from knowledge_platform.core import RetrievalError, TemporaryRetrievalError
-from knowledge_platform.packs.wazuh import Indexer, IndexerSettings, WazuhLogin
+from knowledge_platform.packs.wazuh import (
+    Indexer,
+    IndexerSettings,
+    IndexerSettingsError,
+    LoginRefusedError,
+    WazuhLogin,
+    load_indexer_settings,
+)
 from knowledge_platform.packs.wazuh import indexer as indexer_module
 
 pytestmark = pytest.mark.anyio
@@ -149,6 +156,105 @@ async def test_a_login_refused_in_plain_text() -> None:
     error = await failure(lambda _: httpx2.Response(401, text="Unauthorized"))
 
     assert "refused the login" in str(error)
+
+
+@pytest.mark.parametrize("status", [401, 403, 400, 500])
+async def test_only_a_refused_login_has_its_own_error(status: int) -> None:
+    told: list[str] = []
+    transport = httpx2.MockTransport(lambda _: streamed(httpx2.Response(status, json={})))
+
+    async with Indexer(
+        settings(), LOGIN, transport=transport, on_login_refused=lambda: told.append("refused")
+    ) as indexer:
+        for ask in (lambda: indexer.search(BODY), indexer.check_login):
+            # The checks on an alert catch this one.
+            with pytest.raises(RetrievalError) as caught:
+                await ask()
+            assert isinstance(caught.value, LoginRefusedError) is (status == 401)
+
+    assert told == (["refused"] * 2 if status == 401 else [])
+
+
+async def test_a_login_is_checked_without_a_search() -> None:
+    requests: list[httpx2.Request] = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json={"user_name": "analyst", "roles": []})
+
+    async with indexer_for(reply) as indexer:
+        await indexer.check_login()
+
+    (request,) = requests
+    assert (request.method, request.url.path) == ("GET", "/_plugins/_security/authinfo")
+    assert (request.url.query, request.content) == (b"", b"")
+    login = base64.b64encode(f"analyst:{PASSWORD}".encode()).decode()
+    assert request.headers["authorization"] == f"Basic {login}"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx2.Response(200, content=b""),
+        httpx2.Response(200, content=b"<html>"),
+        httpx2.Response(200, content=b"[" * 100_000),
+        httpx2.Response(200, json={}),
+        # Another program, or a server that lets people in without a login.
+        httpx2.Response(200, json={"user_name": "somebody else"}),
+        httpx2.Response(302, headers={"location": "https://elsewhere/"}),
+        httpx2.Response(403, json={}),
+        httpx2.Response(404, json={}),
+    ],
+)
+async def test_any_other_answer_does_not_accept_a_login(response: httpx2.Response) -> None:
+    async with indexer_for(lambda _: response) as indexer:
+        with pytest.raises(RetrievalError) as caught:
+            await indexer.check_login()
+
+    assert not isinstance(caught.value, LoginRefusedError)
+    assert "alert" not in str(caught.value)
+    assert_shows_nothing_private(caught.value, "")
+
+
+INDEXER_VARIABLES = {
+    "PACK_WAZUH__INDEXER_URL": "https://127.0.0.1:9200",
+    "PACK_WAZUH__INDEXER_INSTANCE": "lab",
+    "PACK_WAZUH__INDEXER_CERTIFICATE_AUTHORITY": "/certs/root-ca.pem",
+}
+
+
+def test_the_settings_come_from_the_environment() -> None:
+    optional = {
+        "PACK_WAZUH__INDEXER_SERVER_NAME": "wazuh.indexer",
+        "PACK_WAZUH__INDEXER_TIMEOUT_SECONDS": "5",
+    }
+
+    assert load_indexer_settings(INDEXER_VARIABLES | optional) == IndexerSettings(
+        url="https://127.0.0.1:9200",
+        instance="lab",
+        certificate_authority=Path("/certs/root-ca.pem"),
+        server_name="wazuh.indexer",
+        timeout_seconds=5,
+    )
+
+
+def test_without_any_setting_there_is_no_wazuh() -> None:
+    assert load_indexer_settings({"PACK_WAZUH__INDEXER_URL": "", "OTHER": "x"}) is None
+
+
+@pytest.mark.parametrize("variable", INDEXER_VARIABLES)
+def test_a_missing_setting_is_named(variable: str) -> None:
+    with pytest.raises(IndexerSettingsError, match=f"{variable}: Field required"):
+        load_indexer_settings(INDEXER_VARIABLES | {variable: ""})
+
+
+def test_a_wrong_address_is_named_without_its_password() -> None:
+    wrong = INDEXER_VARIABLES | {"PACK_WAZUH__INDEXER_URL": f"https://a:{PASSWORD}@indexer"}
+
+    with pytest.raises(IndexerSettingsError, match="PACK_WAZUH__INDEXER_URL") as caught:
+        load_indexer_settings(wrong)
+
+    assert_shows_nothing_private(caught.value, "")
 
 
 @pytest.mark.parametrize(

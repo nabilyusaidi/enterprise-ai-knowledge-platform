@@ -4,18 +4,20 @@ A restart signs everyone out. The reasons are in docs/decisions/0010-sessions-in
 """
 
 import secrets
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from threading import Lock
+from typing import Protocol
 
 from pydantic import SecretStr
 
+from knowledge_platform.api.clock import seconds_since_start_of_machine
 from knowledge_platform.api.settings import ApiSettings
 
 _SESSION_ID_BYTES = 32
 _SECONDS_PER_MINUTE = 60
 _SECONDS_PER_HOUR = 3600
+_SESSIONS_PER_PERSON = 3
 
 
 class NoSessionError(Exception):
@@ -32,20 +34,19 @@ class TooManySessionsError(Exception):
         super().__init__("too many people are signed in, try again later")
 
 
-def _seconds_since_start_of_machine() -> float:
-    # Changing the date does not move this clock. Unlike time.monotonic() it also counts the time
-    # that the machine sleeps, so a session cannot outlive its limits that way. Linux only.
-    return time.clock_gettime(time.CLOCK_BOOTTIME)
+class NamedLogin(Protocol):
+    @property
+    def name(self) -> str: ...
 
 
 @dataclass(frozen=True)
-class _Session[Login]:
+class _Session[Login: NamedLogin]:
     login: Login = field(repr=False)
     started: float
     last_used: float
 
 
-class SessionStore[Login]:
+class SessionStore[Login: NamedLogin]:
     """The sessions of one process. Safe to use from several threads.
 
     Ids are `SecretStr`, so that a log line or an error shows only asterisks.
@@ -55,7 +56,7 @@ class SessionStore[Login]:
         self,
         settings: ApiSettings,
         *,
-        clock: Callable[[], float] = _seconds_since_start_of_machine,
+        clock: Callable[[], float] = seconds_since_start_of_machine,
     ) -> None:
         self._idle_seconds = settings.session_idle_minutes * _SECONDS_PER_MINUTE
         self._total_seconds = settings.session_total_hours * _SECONDS_PER_HOUR
@@ -65,24 +66,35 @@ class SessionStore[Login]:
         self._sessions: dict[SecretStr, _Session[Login]] = {}
 
     def start(self, login: Login) -> SecretStr:
-        """Keep a login that Wazuh accepted. Raises TooManySessionsError when no place is free."""
+        """Keep a login that Wazuh accepted. Ends the oldest session of a person with too many.
+
+        Raises TooManySessionsError when no place is free.
+        """
         with self._lock:
             now = self._drop_ended()
-            # Ending the oldest session instead would let one person sign out all the others.
+            # By the exact name: Wazuh can have both "anna" and "Anna", and they are two people.
+            # A dictionary keeps its order, and `find` does not change it: the oldest is first.
+            own = [
+                key for key, session in self._sessions.items() if session.login.name == login.name
+            ]
+            if len(own) >= _SESSIONS_PER_PERSON:
+                del self._sessions[own[0]]
+            # Ending the session of another person would let one person sign out all the others.
             if len(self._sessions) >= self._limit:
                 raise TooManySessionsError
             session_id = SecretStr(secrets.token_urlsafe(_SESSION_ID_BYTES))
             self._sessions[session_id] = _Session(login=login, started=now, last_used=now)
             return session_id
 
-    def find(self, session_id: SecretStr) -> Login:
-        """The login of a session, which counts as use. Raises NoSessionError."""
+    def find(self, session_id: SecretStr, *, counts_as_use: bool = True) -> Login:
+        """The login of a session. Use starts the time without use again. Raises NoSessionError."""
         with self._lock:
             now = self._drop_ended()
             session = self._sessions.get(session_id)
             if session is None:
                 raise NoSessionError
-            self._sessions[session_id] = replace(session, last_used=now)
+            if counts_as_use:
+                self._sessions[session_id] = replace(session, last_used=now)
             return session.login
 
     def end(self, session_id: SecretStr) -> None:

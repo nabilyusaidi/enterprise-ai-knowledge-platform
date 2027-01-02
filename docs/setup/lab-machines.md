@@ -52,6 +52,64 @@ Run one situation at a time on the same machine. Otherwise the list also shows t
 
 To save the alerts of all situations as test samples, see [the samples](../../samples/wazuh/README.md).
 
+## Run every situation once
+
+Do this after a change of the Ubuntu version in `deploy/wazuh/lab/Dockerfile`. A new version can write other log lines, and then Wazuh gives other alerts. The run takes about 10 minutes. Do not start it just before midnight UTC, because Wazuh then starts a new alert file.
+
+1. Build the machines again and start them. Wazuh must be running. From `deploy/wazuh`:
+
+   ```bash
+   docker compose --profile lab up --build --detach --force-recreate web-01 db-01 intruder
+   docker compose exec wazuh.manager /var/ossec/bin/agent_control -l
+   ```
+
+   Repeat the second command until `web-01` and `db-01` show as `Active`. Then wait two more minutes: a new agent restarts itself once after its first contact, and misses what happens in that time.
+
+2. Check that the SSH server does not block the outsider. The answer must be `persourcepenalties no`:
+
+   ```bash
+   docker compose exec -T db-01 /usr/sbin/sshd -T | grep persourcepenalties
+   ```
+
+3. Go to the root of the repository and run all situations:
+
+   ```bash
+   cd ../..
+   started=$(date --utc +%Y-%m-%dT%H:%M:%S)
+   for situation in new-user normal-activity changed-file failed-logins new-service failed-then-success; do
+     uv run python deploy/wazuh/lab/run_situation.py "$situation" || echo "FAILED: $situation"
+     sleep 10
+   done
+   ```
+
+   There must be no line with `FAILED`. `failed-logins` must list rule 5763, and `failed-then-success` rule 40112.
+
+4. List every rule that fired since the start, on both machines. Use the same terminal, because it knows `$started`:
+
+   ```bash
+   (cd deploy/wazuh && docker compose exec -T wazuh.manager cat /var/ossec/logs/alerts/alerts.json) |
+     uv run python -c '
+   import collections, json, pathlib, sys
+   saved = pathlib.Path("samples/wazuh/alerts").glob("*.json")
+   known = {alert["rule"]["id"] for file in saved for alert in json.loads(file.read_text())}
+   counts = collections.Counter()
+   for line in sys.stdin:
+       alert = json.loads(line)
+       if alert["timestamp"] >= sys.argv[1] and alert["agent"]["name"] in ("web-01", "db-01"):
+           rule = alert["rule"]
+           counts[alert["agent"]["name"], rule["id"], rule["level"], rule["description"]] += 1
+   for (machine, number, level, text), count in sorted(counts.items()):
+       mark = "   " if number in known else "NEW"
+       print(f"{mark} {count:>3} x {machine}, rule {number}, level {level}: {text}")
+   ' "$started"
+   ```
+
+   `NEW` marks a rule that is in none of the saved [samples](../../samples/wazuh/README.md), which come from Ubuntu 24.04. Rule 5403 is marked each time it fires, because the samples hold no first `sudo`. It does not fire when this Wazuh manager already saw the first `sudo` of `maria`, and it may then be missing from the list.
+
+5. Put the list in the issue about the new version.
+
+Do not use `save_samples.py` for this run: it replaces the saved samples.
+
 ## What creates no alert of its own
 
 - **The sign-in after many failures** has no "successful sign-in" alert (5715). Wazuh gives one alert per event, and here that is 40112. A search for successful sign-ins must include both rules.
@@ -60,6 +118,12 @@ To save the alerts of all situations as test samples, see [the samples](../../sa
 - **Ordinary commands** without administrator rights, such as `uptime`, create no alert. Only the sign-in is seen.
 
 A new account also changes files such as `/etc/passwd`, so `new-user` gives several file alerts (550, 553, 554) as well.
+
+## What is different on Ubuntu 26.04
+
+- **The SSH server blocks an address after failed sign-ins** (`PerSourcePenalties`). The lab switches this off, because otherwise the outsider is blocked before the situation ends.
+- **A wrong password of an existing account gives one more alert, 5557.** A helper program of the login system, `unix_chkpwd`, now reports it too. An unknown account does not give this alert.
+- **The first `sudo` can give a second 5403.** That alert has no command and no account in it. These containers have no `/etc/default/locale`, `sudo` writes a line about the missing file, and Wazuh takes that line for a first `sudo`.
 
 ## Clean start
 

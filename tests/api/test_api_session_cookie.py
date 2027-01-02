@@ -5,7 +5,11 @@ from app_routes import COOKIE
 from fastapi import Request, Response
 from pydantic import SecretStr
 
-from knowledge_platform.api.session_cookie import read_session_id, set_session_cookie
+from knowledge_platform.api.session_cookie import (
+    read_session_id,
+    remove_session_cookie,
+    set_session_cookie,
+)
 
 
 def test_the_cookie_has_every_protection_and_no_end_date() -> None:
@@ -17,6 +21,23 @@ def test_the_cookie_has_every_protection_and_no_end_date() -> None:
     name_and_value, *settings = response.headers["Set-Cookie"].split("; ")
     assert name_and_value == f"{COOKIE}={session_id}"
     assert sorted(settings) == ["HttpOnly", "Path=/", "SameSite=strict", "Secure"]
+
+
+def test_the_cookie_is_removed_with_the_settings_it_was_set_with() -> None:
+    written, removed = Response(), Response()
+    set_session_cookie(written, SecretStr("id"))
+    remove_session_cookie(removed)
+
+    settings = written.headers["Set-Cookie"].split("; ")[1:]
+    name_and_value, *others = removed.headers["Set-Cookie"].split("; ")
+
+    assert name_and_value == f'{COOKIE}=""'
+    assert set(settings) < set(others)
+    # What is left only says that the cookie is over.
+    assert {other.partition("=")[0] for other in set(others) - set(settings)} == {
+        "Max-Age",
+        "expires",
+    }
 
 
 def test_the_id_that_was_written_is_read_back_and_hidden_in_text() -> None:

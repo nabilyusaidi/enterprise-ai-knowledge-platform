@@ -308,3 +308,18 @@ def test_unknown_operator_is_rejected() -> None:
     assert "like" not in set(FilterOperator)
     with pytest.raises(ValidationError, match="operator"):
         Filter.model_validate({"field": "level", "operator": "like", "value": "x"})
+
+
+def test_evidence_can_carry_the_hash_of_its_source() -> None:
+    plain = RecordEvidence(record=alert(1))
+    hashed = RecordEvidence(record=alert(1), source_hash=bytes(32))
+
+    assert (plain.source_hash, hashed.source_hash) == (None, bytes(32))
+    # The stored form of a copy and every answer in JSON stay as they were.
+    assert hashed.model_dump_json() == plain.model_dump_json()
+
+
+@pytest.mark.parametrize("value", [b"", bytes(31), bytes(33), "0" * 32, bytearray(32)])
+def test_a_value_that_is_no_source_hash_is_refused(value: object) -> None:
+    with pytest.raises(ValidationError, match="source_hash"):
+        RecordEvidence(record=alert(1), source_hash=value)

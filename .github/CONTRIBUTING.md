@@ -59,6 +59,8 @@ The checks run on the pull request and not again after the merge. GitHub merges 
 
 A pull request that changes only documents gets a short run: the secret scan, the code style checks and the tests that read documents. CI finds those tests by names such as `"docs"`, `"README.md"` or `"*.md"` in their code. Documents are the Markdown files in `docs/` and `.github/`, `README.md` and `CHANGELOG.md`. Runbooks in `samples/` are test data and get the full run.
 
+The check "Build the lab image" builds the [lab machines](../docs/setup/lab-machines.md) and runs the tests marked `lab_image`. It does this only when `deploy/wazuh/lab/`, `tests/test_wazuh_lab.py` or `.github/workflows/ci.yml` changed. It is not required for a merge, because it needs the servers of Docker Hub, Ubuntu and Wazuh. When it fails, look whether one of them was down before you merge. To run these tests yourself, with Docker running: `uv run pytest -m lab_image`.
+
 ## Secret scan
 
 CI scans the full history for passwords and keys with [gitleaks](https://github.com/gitleaks/gitleaks), on every pull request into `main`. If it finds something:

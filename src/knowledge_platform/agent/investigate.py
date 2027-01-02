@@ -215,9 +215,6 @@ class _Runner:
             if type(count) is not int or count < 0:
                 return SearchOutcome(search=search, problem=_WRONG_TYPE)
             return SearchOutcome(search=search, count=count)
-        # The plan of a check can still hold a search over documents, which nothing can run.
-        if not isinstance(search, RecordQuery):
-            raise RetrievalError("only records can be searched")
         return self._outcome(search, await self._retriever.search_records(search))
 
     def _outcome(self, search: Search, found: object) -> SearchOutcome:

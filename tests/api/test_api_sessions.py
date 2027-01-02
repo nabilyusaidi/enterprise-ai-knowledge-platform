@@ -8,6 +8,7 @@ from threading import Event
 from traceback import format_exception
 
 import pytest
+from api_clock import Clock
 from attached_errors import text_of_error_and_attached
 from pydantic import SecretStr
 
@@ -18,17 +19,6 @@ from knowledge_platform.packs.wazuh import WazuhLogin
 
 MINUTE = 60
 HOUR = 60 * MINUTE
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.seconds = 1_000.0
-
-    def __call__(self) -> float:
-        return self.seconds
-
-    def advance(self, seconds: float) -> None:
-        self.seconds += seconds
 
 
 @dataclass(frozen=True)
@@ -116,6 +106,58 @@ def test_signing_out_ends_only_that_session(store: SessionStore[WazuhLogin]) -> 
     with pytest.raises(NoSessionError):
         store.find(session_id)
     assert store.find(other_device) == login
+
+
+def test_a_fourth_session_of_one_person_ends_their_oldest(
+    store: SessionStore[WazuhLogin], clock: Clock
+) -> None:
+    other = store.start(make_login("other"))
+    oldest, second, third = (store.start(make_login()) for _ in range(3))
+    clock.advance(MINUTE)
+    # The oldest is the one that started first, also when it was used last.
+    store.find(oldest)
+
+    fourth = store.start(make_login())
+
+    with pytest.raises(NoSessionError):
+        store.find(oldest)
+    for session_id in (other, second, third, fourth):
+        store.find(session_id)
+
+
+def test_names_that_differ_only_in_case_are_two_people(store: SessionStore[WazuhLogin]) -> None:
+    """Wazuh can have both, so one of them must not end a session of the other."""
+    first = store.start(make_login("analyst"))
+
+    for _ in range(4):
+        store.start(make_login("Analyst"))
+
+    assert store.find(first).name == "analyst"
+
+
+def test_a_full_store_still_lets_a_person_replace_their_oldest_session(clock: Clock) -> None:
+    store = SessionStore[WazuhLogin](ApiSettings(session_limit=3), clock=clock)
+    oldest, *_ = (store.start(make_login()) for _ in range(3))
+
+    newest = store.start(make_login())
+
+    assert store.find(newest)
+    with pytest.raises(NoSessionError):
+        store.find(oldest)
+
+
+def test_a_request_that_is_no_use_does_not_keep_a_session_open(
+    store: SessionStore[WazuhLogin], clock: Clock
+) -> None:
+    login = make_login()
+    session_id = store.start(login)
+    clock.advance(30 * MINUTE - 1)
+
+    assert store.find(session_id, counts_as_use=False) == login
+    clock.advance(1)
+
+    with pytest.raises(NoSessionError):
+        store.find(session_id)
 
 
 @pytest.mark.parametrize("unknown", ["", "unknown", "a" * 43])
@@ -234,9 +276,10 @@ def test_the_login_of_an_ended_session_is_dropped(
 
 def test_session_ids_are_long_and_never_repeat(clock: Clock) -> None:
     store = SessionStore[OpenLogin](ApiSettings(session_limit=1000), clock=clock)
-    login = OpenLogin("analyst", "x")
 
-    session_ids = {store.start(login).get_secret_value() for _ in range(1000)}
+    session_ids = {
+        store.start(OpenLogin(str(number), "x")).get_secret_value() for number in range(1000)
+    }
 
     assert len(session_ids) == 1000
     # 43 characters of 6 bits hold 32 random bytes.
@@ -255,7 +298,7 @@ def test_no_log_error_or_text_form_shows_the_id_or_the_password(
     logging.getLogger("careless").info("%s %r %r %s", store, store, vars(store), session_id)
 
     with pytest.raises(TooManySessionsError) as full:
-        store.start(login)
+        store.start(OpenLogin("other", login.password))
     store.end(session_id)
     with pytest.raises(NoSessionError) as ended:
         store.find(session_id)

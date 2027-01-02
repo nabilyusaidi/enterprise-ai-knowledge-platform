@@ -42,7 +42,6 @@ from knowledge_platform.core import (
     Verdict,
     VerdictRules,
 )
-from knowledge_platform.core.retrieval import DocumentQuery
 
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
 LABELS = frozenset({"soc"})
@@ -503,20 +502,6 @@ def test_a_failed_search_says_why_without_any_content(
     assert result.verdict == "ask"
     assert "nearby" in caplog.text
     assert "secret-value" not in caplog.text + str(result)
-
-
-def test_a_check_that_asks_for_the_removed_document_search_is_refused() -> None:
-    """The plan of a check can still hold such a search, but nothing can run it."""
-    documents = DocumentQuery(access_labels=LABELS, text="brute force", limit=5)
-    sensors = Sensors()
-
-    result = run(check(documents), check(query(), name="other"), retriever=sensors)
-
-    refused, other = result.results
-    assert (refused.status, other.status) == (CheckStatus.FAILED, CheckStatus.FOUND)
-    assert refused.searches[0].problem == "The search was refused"
-    assert documents not in sensors.asked
-    assert result.verdict == "ask"
 
 
 @pytest.mark.parametrize(

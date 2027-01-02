@@ -138,6 +138,7 @@ Rules:
 
 - **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted. In a live search, Wazuh decides as well: see [Live alerts from Wazuh](#live-alerts-from-wazuh).
 - **Every result has a `citation`**: the `ref` of the record. Its `passage` is always empty now. It stays because every stored action has it, and older ones can hold a number.
+- **A result of a live search carries `source_hash`**, the hash of the item as its source sent it. Save it with the evidence, so that the copy can be compared later. It is `None` in a search of our own database, which does not know how the source sent the item. It is left out of JSON and of `repr`.
 - **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
 - **A search has a maximum size:** 20 filters, 50 kinds, 100 values in one `any_of` and 1,000 characters in a filter text, a kind or a source. A larger one is refused before it reaches the database. In our own database a search also stops at the time limit in the settings, and after about 70 seconds at the latest.
 - **A failed search raises `RetrievalError`.** It is a `TemporaryRetrievalError` when trying again later can help, for example after a timeout. Only the live search makes that difference. The message never contains search text or details from the source.
@@ -173,7 +174,7 @@ Two searches follow these rules:
 
 ### Live alerts from Wazuh
 
-`AlertSearch` asks the Wazuh indexer, which stores the alerts, with the login of one person. Nothing in the API or the worker uses it yet. The setup is in [live-search.md](setup/live-search.md).
+`AlertSearch` asks the Wazuh indexer, which stores the alerts, with the login of one person. No route uses it yet. The API uses `Indexer` to check a login. The setup is in [live-search.md](setup/live-search.md).
 
 ```python
 async with Indexer(settings, WazuhLogin(name=name, password=password)) as indexer:
@@ -188,6 +189,8 @@ async with Indexer(settings, WazuhLogin(name=name, password=password)) as indexe
 | `server_name` | The name in the certificate, when it is not the host of `url` |
 | `timeout_seconds` | Limit for one whole request, 1 to 60, 10 by default |
 
+`load_indexer_settings(environment)` reads them from `PACK_WAZUH__INDEXER_URL`, `..._INSTANCE`, `..._CERTIFICATE_AUTHORITY`, `..._SERVER_NAME` and `..._TIMEOUT_SECONDS`. It gives `None` when none of them is set. A missing or wrong one raises `IndexerSettingsError`, which names the variable and not its value.
+
 Who sees what:
 
 - **Wazuh decides which alerts a person sees.** An `Indexer` belongs to one person and is never shared. It keeps the login in memory until it is dropped, and sends it with every request.
@@ -197,6 +200,7 @@ Who sees what:
 What is sent:
 
 - **One fixed kind of request**, a search over `wazuh-alerts-*`. A count is the same request without alerts, because the indexer's own count does not say when it ran out of time. Fetching by id is the same request too.
+- **`check_login()` sends one other request**, `GET /_plugins/_security/authinfo`. It asks who is signed in and holds nothing but the login.
 - **Only alerts can be searched.** Another source raises `RetrievalError`.
 
 Differences from an exact search over mapped alerts:
@@ -207,7 +211,8 @@ Differences from an exact search over mapped alerts:
 
 | What went wrong | Error |
 | --- | --- |
-| Wazuh refused the login (401), or the login may not read the alerts (403) | `RetrievalError` |
+| Wazuh refused the login (401) | `LoginRefusedError`, a kind of `RetrievalError` |
+| The login is right but may not read the alerts (403) | `RetrievalError` |
 | There is no alert index, or one of them is closed | `RetrievalError` |
 | The certificate is not the expected one, or its authority file cannot be read | `RetrievalError` |
 | The answer is unreadable, compressed, larger than 16 MB or made of too many small parts | `RetrievalError` |
@@ -239,11 +244,12 @@ One request asks for up to 100 alerts (`MAX_FETCHED_IDS`) as the person of the l
 - **Only `confirms` with the saved hash shows that a saved alert may be read.** Two alerts can have the same id, one of them hidden from this person. Another hash then means either that the alert changed or that it is another alert, and the answer does not tell which.
 - **An alert of another `instance` is never confirmed**, because another Wazuh server can use the same id. Another `source` raises `RetrievalError`.
 - **`source_hash`** is the SHA-256 of the alert as Wazuh sent it, as 32 raw `bytes` and not as text. It is made from `json.dumps(source, sort_keys=True)` in Python. This form must not change, because saved hashes would no longer fit. A whole number of more than 20 digits is written as text. A role that hides or masks fields in Wazuh changes what is sent, so that person gets another hash.
+- **`check_saved` answers for saved alerts**, in the same single request. It follows the contract `SourceChecker`, see [Reading saved evidence](#reading-saved-evidence). It says `unchanged` when `confirms` is true, and otherwise `not_confirmed`. It never says `changed`.
 - **Wazuh shows a change after up to 5 seconds**, the refresh time in its index template. Until then a deleted or newly restricted alert can still be read.
 
 ## Sessions
 
-`SessionStore` in `knowledge_platform.api.sessions` keeps the login of each signed-in person in memory. The check around the app reads it at each request. No route starts a session yet. The reasons are in [0010](decisions/0010-sessions-in-memory.md).
+`SessionStore` in `knowledge_platform.api.sessions` keeps the login of each signed-in person in memory. The sign-in starts a session, and the check around the app reads it at each request. The reasons are in [0010](decisions/0010-sessions-in-memory.md).
 
 ```python
 store = SessionStore[WazuhLogin](settings)
@@ -259,12 +265,72 @@ store.end(session_id)  # sign-out, or when Wazuh refuses the login
 | `API_SESSION_LIMIT` | Sessions at the same time. 1 to 1,000, 100 by default |
 
 - **The store does not check the login.** Call `start` only after Wazuh has accepted it.
-- **`find` counts as use.** It raises `NoSessionError` for a session that has ended and for one that never existed, without saying which.
-- **`start` raises `TooManySessionsError` when no place is free.** Nobody else is signed out.
+- **A person has at most 3 sessions**, decided by the project owner on 2027-01-02. A fourth `start` with the same name ends the one that started first. The name counts exactly as it is written, because Wazuh can have `anna` and `Anna` as two people. Wazuh refused every other spelling of a name that was tried: another case, spaces, wide letters and an invisible character. So with Wazuh's own users nobody gets more sessions that way. With a company directory, where a name can be written in several ways, one person could hold more than 3.
+- **`find` counts as use**, unless it is called with `counts_as_use=False`. It raises `NoSessionError` for a session that has ended and for one that never existed, without saying which.
+- **`start` raises `TooManySessionsError` when no place is free.** No other person is signed out.
 - **`end` accepts a session that has already ended**, so signing out twice is no error.
 - **Ids are `SecretStr`.** A log line shows asterisks. Only the code that writes the cookie reads the value.
-- **Call `remove_ended` on a timer.** The other methods also remove ended sessions, but they do not run while nobody uses the API.
+- **A timer calls `remove_ended` every 60 seconds.** The other methods also remove ended sessions, but they do not run while nobody uses the API. The timer goes on after an error and ends with the app.
 - **One store for the whole API process.** It is safe to use from several threads. A second process does not know its sessions. A route of the main app finds it in `request.app.state.sessions`.
+
+### Signing in and out
+
+| Route | What it does |
+| --- | --- |
+| `POST /sign-in` with `{"name": "...", "password": "..."}` | Checks the login with Wazuh and starts a session. At most 4,096 bytes |
+| `POST /sign-out` | Ends the session and removes the cookie, also when the session has already ended |
+
+Both answer 204 without a body when they worked. The other answers of the sign-in:
+
+| Answer | Meaning |
+| --- | --- |
+| 401 `Wazuh did not accept this name and password.` | Wazuh refused the login |
+| 429 `Too many sign-in attempts. Try again later.` | A limit is reached. `Retry-After` has the seconds to wait |
+| 503 `The sign-in is busy. Try again in a moment.` | Other attempts for the same name or from the same address still wait for Wazuh. `Retry-After` is 1 |
+| 503 `Wazuh does not answer. Try again in a few minutes.` | No connection, no answer in time, or a fault in Wazuh |
+| 502 `The platform could not check the login with Wazuh. Its log says more.` | Trying again does not help: no Wazuh is set up, its certificate is not the expected one, or its answer is not understood |
+| 503 `Too many people are signed in. Try again later.` | The login is right, but all places are taken |
+| 413 or 422 | The request is too large or [not valid](#invalid-requests) |
+
+- **A page must send both with `fetch`, not with a plain HTML form.** The same counts for [every other change](#what-every-request-must-pass).
+- **A login that may not read any alert can sign in**, because its password is right. Its searches then fail with a clear error.
+- **Signing in again in the same browser ends the session before.**
+- **The password is in no answer, log line, error or database table.** The name is not logged either, because people sometimes type their password there.
+
+**The limits**, decided by the project owner on 2027-01-02:
+
+| Counted for | Limit | Refused for |
+| --- | --- | --- |
+| A name | 3 wrong passwords within 15 minutes | 15 minutes after the last one |
+| An address | 5 wrong passwords within 5 minutes | 5 minutes after the last one |
+
+- **Only a password that Wazuh refused counts.** A Wazuh that is down counts for nobody.
+- **An attempt that waits for Wazuh takes a place**, so many attempts at the same time cannot pass a limit. When the attempts that still wait take the last places, one more gets the 503 `The sign-in is busy`. It does not count as an attempt.
+- **A right password does not clear the count.** Otherwise a person could sign in with their own name between guesses at other names.
+- **Another spelling makes no new name** for the limit: upper or lower case, more spaces, wide letters, or invisible format characters, such as a space without width.
+- **An IPv6 address counts together with its network of 64 bits**, because one customer usually has all of it.
+- **At most 10,000 names and 10,000 addresses are counted.** When a list is full, a new name or address is refused. Dropping an old one would open a way around the limit.
+- **Somebody can block the name of another person** with three wrong passwords, each time for 15 minutes. A session that is already open goes on.
+- **A restart clears the counts.**
+
+**The address that counts** is the one that connects:
+
+- **A forwarded address counts only from a proxy named in `API_TRUSTED_PROXIES`**: IP addresses with commas between them. An IPv4 address is also recognised in the form `::ffff:10.0.0.1`. Networks and `*` are refused. The same setting decides who may say that the outside address is `https`. Without it, no forwarded address is trusted.
+- **Start uvicorn with `--no-proxy-headers`**, as the image does. Without this option uvicorn trusts `127.0.0.1` and `FORWARDED_ALLOW_IPS` by itself, before the platform sees the request.
+- **A request whose own address is in `X-Forwarded-For` is refused with a 400**, because the server may have taken the address from there. Behind a named proxy only the last entry is compared.
+- **Behind Docker everybody can have the same address**, see the [guide for the image](setup/image.md#the-address-that-the-limits-count).
+
+### Asking Wazuh in a route
+
+```python
+@app.get("/example")
+async def example(indexer: Annotated[Indexer, Depends(person_indexer)]) -> ...:
+```
+
+- **`person_indexer` in `api/person_wazuh.py` opens the connection** with the login of the session, and closes it after the request. Always use it. `tests/api/test_api_opens_wazuh.py` fails when other code in `api/` opens a connection. Only the sign-in may check a login without it, because it has no session yet.
+- **The session ends at the moment that Wazuh refuses the login**, also when the route catches the error, as the checks on an alert do.
+- **A route that does not catch `LoginRefusedError`** answers 401 `Wazuh no longer accepts this login. Sign in again.` The cookie stays, because a slow answer to an old request could remove the cookie of a newer sign-in. The old session has ended already, so its cookie opens nothing, and the sign-out removes it.
+- **Another session of the same person ends at its own next question to Wazuh.**
 
 ### What every request must pass
 
@@ -275,18 +341,19 @@ Two checks in `api/request_checks.py` are around the whole app, so a new route, 
 | A request that changes something must come from our own page | 403 |
 | The request needs a valid session | 401 `{"detail": "Sign in first."}` |
 
-- **`OPEN_ROUTES` lists the routes that need no session**, as method and exact path. Today it holds only `GET /health`. The sign-in route joins it. Uvicorn's `--root-path` changes the path, so with that option the health check is closed too.
+- **`OPEN_ROUTES` lists the routes that need no session**, as method and exact path: `GET /health`, `POST /sign-in` and `POST /sign-out`. Uvicorn's `--root-path` changes the path, so with that option these are closed too.
 - **The 401 is the same for every address**, also one that does not exist, and for a missing, unknown or ended session.
 - **A route reads the login from `request.state.login`.**
+- **Only a request of our own page, or an address that the person typed or opened from a bookmark, counts as use of the session.** It is known by `Sec-Fetch-Site` (`same-origin` or `none`) or by our own `Origin`. A page on another port of the same machine gets the cookie sent along too, but it cannot keep a session open. Chromium sends `same-site` then, also for a link. A `GET` without any of these headers does not count either.
 - **A change is every method except `GET`, `HEAD` and `OPTIONS`.** A route for one of these three must not change anything, because this check does not cover it. A websocket counts as a change. Its session is checked only when it opens. The server has no websocket library yet, so websockets are tested only with the test client.
 - **`Origin` must be exactly our own scheme, name and port**, compared with the `Host` header. `null` is refused. When `Sec-Fetch-Site` is there, it must be `same-origin`.
 - **When both headers are missing, a change is refused.** Current browsers send at least one of them with a change, so nothing then says where the request comes from. A script that has a session must send `Origin` itself.
 - **A page must send changes with `fetch`, not with a plain HTML form.** Our `Referrer-Policy: no-referrer` makes the browser send `Origin: null` with a form. This was seen in Chromium.
-- **Behind a proxy that adds HTTPS, the API must know the outside address.** The proxy passes on `Host` and sets `X-Forwarded-Proto`, and uvicorn trusts the proxy through `--forwarded-allow-ips` or `FORWARDED_ALLOW_IPS`. Without this every change is refused. This was not tried with a real proxy.
+- **Behind a proxy that adds HTTPS, the API must know the outside address.** The proxy passes on `Host`, sets `X-Forwarded-Proto` and adds the address of the sender to `X-Forwarded-For`, and `API_TRUSTED_PROXIES` names its address. Without this every change is refused. This was not tried with a real proxy.
 
 ### The session cookie
 
-`api/session_cookie.py` holds the name and the settings. The sign-in calls `set_session_cookie(response, session_id)`. The id is read from this cookie only.
+`api/session_cookie.py` holds the name and the settings. The sign-in calls `set_session_cookie(response, session_id)`. The sign-out calls `remove_session_cookie(response)`, with the same settings: a browser ignores a removal without `Secure` for this name. The id is read from this cookie only.
 
 | Setting | Value | Why |
 | --- | --- | --- |
@@ -302,7 +369,12 @@ Two checks in `api/request_checks.py` are around the whole app, so a new route, 
 
 **Without HTTPS:** the [guide for the image](setup/image.md) opens the platform at `http://127.0.0.1:8000`. Chromium treats `127.0.0.1` and `localhost` as safe and keeps a `Secure` cookie there. This was tried. It did not keep the cookie at another address of the same machine over `http`. Safari is reported to refuse it on `localhost` as well. Firefox and Safari were not tried. Any address other than these two needs HTTPS.
 
-**Other programs on the same machine:** a browser does not separate cookies by port. A cookie for `localhost` also goes to the Wazuh dashboard at `localhost:8443`. To keep the two apart, open the platform at `127.0.0.1` and the dashboard at `localhost`.
+**Other programs at the same host name:** a browser does not separate cookies by port. So a program on another port of the same host name can do two things:
+
+- **It receives the session cookie** when the person opens one of its pages, and can then use the session as that person until it ends. `HttpOnly` does not help, because the server of that program reads the cookie.
+- **It can set its own session cookie**, or remove ours. The person could then work in the session of somebody else without noticing it.
+
+Both were tried in Chromium. The platform cannot prevent either. Open it at a host name that no other program on the machine uses. In the lab, open the platform at `127.0.0.1` and the Wazuh dashboard at `localhost`, because a cookie for `localhost` also goes to `localhost:8443`.
 
 ### Invalid requests
 
@@ -599,7 +671,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks, the check of claims and the explanation are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome`, `Claim` and `ExplanationOutcome`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks, the check of claims and the explanation are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome`, `Claim` and `ExplanationOutcome`. Storing and reading evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -721,12 +793,12 @@ Code writes sentences about the checks, and the model chooses the most important
 | `saved_at` | When it was stored, set by the database |
 
 - **Two hashes, because our mapping can change.** A new mapping changes the copy we would make today, but not the alert in Wazuh. Only the hash of the source decides whether an alert "changed since".
-- **The search has to supply the hash of the source.** Today `search_records` returns mapped records only, and `fetch_alerts` returns the hash too. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
-- **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids). Nothing uses it yet. #114 and #117 will.
+- **The live search supplies the hash of the source**, as `source_hash` of each piece of evidence. `NewEvidence` refuses evidence that carries another hash than the one it is saved with.
+- **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids).
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
-- **Assets are saved the same way.** Their file is read again to compare. A runbook cannot be saved as evidence now, because evidence is always a record.
+- **Assets are saved the same way**, but they are not compared yet: their saved access label decides. A runbook cannot be saved as evidence now, because evidence is always a record.
 
-Storing it is built. The functions are in `knowledge_platform.storage`, and nothing uses them yet. Each one that reads or writes uses the caller's transaction.
+Storing it is built. The functions are in `knowledge_platform.storage`. Only `read_saved_evidence` uses one of them yet, see [Reading saved evidence](#reading-saved-evidence). Each one that reads or writes uses the caller's transaction.
 
 | Function | What it does |
 | --- | --- |
@@ -740,8 +812,8 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 | `damaged` | Ids of copies that do not fit their hash, or are not a possible piece of evidence. The log names them too. They do not depend on the labels, because the label in a damaged copy cannot be trusted |
 | `unavailable` | Ids that are not stored, or whose access label the person lacks. The two are not told apart |
 
-- **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so nothing may show a copy before that check is built (#114).
-- **Only the copy has a hash that is checked.** A damaged hash of the source makes an alert look changed. Damaged times are not noticed.
+- **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so only `read_saved_evidence` may call it. A test fails when other code does.
+- **Only the copy has a hash that is checked.** A damaged hash of the source hides the alert, because Wazuh then cannot confirm it. Damaged times are not noticed.
 - **The order of the fields is not kept**, because the JSON has sorted keys.
 - **A change to `RecordEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
 - **A stored passage of a document counts as a damaged copy**, because its type was removed (#125). Its id is in `damaged` and in the log, and the other copies in the list still load.
@@ -749,6 +821,49 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 - **A copy that would not read back unchanged is refused**, for example one with half of a surrogate pair. The hash of the source accepts such text, because a source can send it.
 - **Errors leave out the content.** `save_evidence` raises `EvidenceNotSavedError` without the database error, which holds the copy. `is_outage` says whether the database could not be used at all.
 - **Evidence is kept for 12 months after `saved_at`** (decided on 2027-01-01). The platform's account cannot set that time. The clean-up is not built, so nothing is deleted yet. It will need an account or a function with the right to delete. A table that points to saved evidence must not stop that delete.
+
+#### Reading saved evidence
+
+All saved evidence is read through one function, `read_saved_evidence` of `knowledge_platform.retrieval`. The queue, the approval and the saved reports do not use it yet (#117, #114).
+
+```python
+found = await read_saved_evidence(
+    engine,
+    evidence_ids,
+    AlertSearch(indexer),  # with the login of the person who is looking
+    access_labels=access_labels,
+)
+```
+
+It returns one `CheckedEvidence` for each id, in the order asked, each one once. It has the `evidence_id`, a `state`, and the copy in `saved`, which is `None` unless the person may read it.
+
+| `state` | Copy | Meaning |
+| --- | --- | --- |
+| `unchanged` | yes | The source confirms that this person may read the item, and it is the same |
+| `changed` | yes | The same item has changed, and this person may certainly still read it |
+| `not_compared` | yes | This source goes by its saved label. The person has the saved label, and nothing was compared |
+| `not_confirmed` | no | No access, deleted, never saved, or in doubt. These are not told apart |
+| `no_answer` | no | The source did not answer, or no time was left to ask it. Trying again can help |
+| `check_failed` | no | The source refused the question, its answer cannot be used, or nobody can be asked about this source |
+| `damaged` | no | The saved copy does not fit its own hash, or cannot be read |
+
+- **The source is asked through `SourceChecker`**, a contract in `core` with a `source`, the `sources_by_label` and the method `check_saved`. It gets each `SavedItem` (`ref` and `source_hash`) and answers with a `SourceState`. It names nothing of Wazuh.
+- **As few questions as possible**, one after the other, and never one for each item. An item that was saved several times is asked about once.
+- **When one question fails, only its items are hidden.** The others keep their state. This also happens when the answer is too large, for example with very long alerts.
+- **Items for which no time was left** are `no_answer`, and the source is not asked about them.
+
+| Limit for one page | Value | What happens |
+| --- | --- | --- |
+| Different items to ask about (`MAX_ASKED`) | 1,000 | More is a `ValueError`. Repeats and the asset list do not count |
+| Different items in one question (`ITEMS_PER_QUESTION`) | 100 | More are asked in the next question |
+| All ids, with repeats and the asset list (`MAX_EVIDENCE`) | 5,000 | More is a `ValueError`, before anything is loaded |
+| Time for the database and all questions together | 15 seconds by default | The items that are left are `no_answer` |
+
+- **The saved label is checked first.** Without it the evidence is `not_confirmed`, and the source is not asked about it.
+- **Wazuh never gives `changed` today.** Another hash under the same id can be the changed alert, or another alert while the saved one is hidden. So an alert that changed is `not_confirmed`. To be certain, the index and the document id of the alert must be saved too. A role that hides or masks fields gives another hash as well, and the saved copy would show those fields, so that has to be ruled out first.
+- **Evidence that does not come from Wazuh keeps its saved access label for now** (decided on 2027-01-02). The checker of the pack names these sources in `sources_by_label`, so a single call cannot choose them. For the Wazuh pack this is `AlertSearch`, with the asset list only. A source that the checker does not name is hidden, and the log has the number of these and the id of the first. A checker that names its own source there is a `ValueError`.
+- **One time limit** covers the database and the source, 15 seconds by default. The database connection is given back before the source is asked.
+- **A database that cannot be read raises `RetrievalError`**, or `TemporaryRetrievalError` when trying again can help. Errors and logs hold ids, the name of the source and the kind of error, never content.
 
 ### Withdrawal
 

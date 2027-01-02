@@ -26,7 +26,10 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 # The long form prints the arguments of every call, and those of a failed connection hold a password.
 addopts = "--tb=short"
-markers = ["wazuh_indexer: needs the temporary indexer of deploy/wazuh/test-indexer"]
+markers = [
+    "wazuh_indexer: needs the temporary indexer of deploy/wazuh/test-indexer",
+    "lab_image: builds the image of deploy/wazuh/lab, so it needs Docker and the package servers",
+]
 
 [tool.ruff]
 line-length = 99
