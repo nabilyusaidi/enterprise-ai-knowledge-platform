@@ -118,6 +118,10 @@ _MAX_REF_LENGTHS = MappingProxyType(
 )
 
 
+# The most JSON a receipt can take beside `previous`. One character takes up to 12 bytes.
+MAX_RECEIPT_BYTES_BESIDE_PREVIOUS = (
+    12 * (sum(_MAX_REF_LENGTHS.values()) + MAX_PLACES * MAX_PLACE_LENGTH) + 1_000
+)
 # Stands for a value of a result that is not text and cannot be stored either, such as bytes.
 NOT_STORABLE = "[left out]"
 

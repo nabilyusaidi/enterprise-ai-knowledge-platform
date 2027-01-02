@@ -5,10 +5,11 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from hashlib import sha256
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from types import MappingProxyType
 from typing import Annotated, NamedTuple, Self
 from unicodedata import category
+from uuid import uuid4
 
 from pydantic import (
     AfterValidator,
@@ -22,6 +23,7 @@ from pydantic import (
 
 from knowledge_platform.core.base import ReadOnlyModel
 from knowledge_platform.core.connector import (
+    MAX_RECEIPT_BYTES_BESIDE_PREVIOUS,
     NOT_STORABLE,
     ActionCommand,
     ActionReceipt,
@@ -38,7 +40,8 @@ from knowledge_platform.core.tools import UNKNOWN, InputError, check_input
 # a new step only, so a stored case that is larger still loads.
 # The limits of a comment and of `previous` also decide how a result is made smaller. With another
 # value, a result that was made smaller before the change is not recognised when it is sent again,
-# and could then close a case that was corrected since.
+# and a person then has to check it. For the comment this is so for failed results only, because a
+# done result is recognised by its receipt.
 # The case id is part of database indexes, which refuse an entry of about 2,700 bytes.
 MAX_CASE_ID_BYTES = 200
 # As many bytes as a SourceRef takes characters, so the names always fit in the receipt.
@@ -53,6 +56,18 @@ MAX_ACCESS_LABELS = 50
 MAX_ARGUMENTS_BYTES = 100_000
 # Higher than for the arguments, because without the old values nobody can undo the action.
 MAX_PREVIOUS_BYTES = 500_000
+# Of a whole case. Checked before a try starts, never for a result: see `ActionCase.start`.
+MAX_STEPS = 100
+MAX_CASE_BYTES = 4_000_000
+
+# Texts are stored in UTF-8, so a character takes up to 4 bytes.
+_MAX_COMMENT_BYTES = 4 * MAX_COMMENT_LENGTH
+_MAX_RESULT_BYTES = MAX_PREVIOUS_BYTES + MAX_RECEIPT_BYTES_BESIDE_PREVIOUS + _MAX_COMMENT_BYTES
+# A decision that closes a case has no arguments.
+_MAX_CLOSING_BYTES = MAX_PERSON_BYTES + _MAX_COMMENT_BYTES
+# More than the columns of a fixed kind take in a row: numbers, times, event, status and mode.
+_ROW_BYTES = 200
+_MAX_KEY_LENGTH = 300
 
 
 def _reject_hidden(value: str) -> str:
@@ -85,6 +100,22 @@ class ActionStateError(Exception):
     """The step is not allowed at this point, for example running a rejected action."""
 
 
+class ActionLimitError(ActionStateError):
+    """The case has no room for another try. A person has to close it and propose it again."""
+
+
+class UnexpectedResultError(ActionStateError):
+    """A result that does not fit the case, so a person must check it.
+
+    `case` has the result as its last step, and waits for a person. The caller saves it, or nobody
+    can see that the action ran.
+    """
+
+    def __init__(self, message: str, case: ActionCase) -> None:
+        super().__init__(message)
+        self.case = case
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -107,12 +138,14 @@ class ActionEvent(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     CORRECTED = "corrected"
+    STARTED = "started"
     DONE = "done"
     FAILED = "failed"
+    UNEXPECTED = "unexpected"
 
 
 _DECISIONS = frozenset({ActionEvent.APPROVED, ActionEvent.REJECTED, ActionEvent.CORRECTED})
-_RESULTS = frozenset({ActionEvent.DONE, ActionEvent.FAILED})
+_RESULTS = frozenset({ActionEvent.DONE, ActionEvent.FAILED, ActionEvent.UNEXPECTED})
 _WITH_ARGUMENTS = frozenset({ActionEvent.PROPOSED, ActionEvent.CORRECTED})
 
 # DONE is missing: where it leads depends on whether a person has decided yet.
@@ -121,10 +154,21 @@ _NEXT_STATUS = MappingProxyType(
         (ActionStatus.WAITING_FOR_APPROVAL, ActionEvent.APPROVED): ActionStatus.READY,
         (ActionStatus.WAITING_FOR_APPROVAL, ActionEvent.CORRECTED): ActionStatus.READY,
         (ActionStatus.WAITING_FOR_APPROVAL, ActionEvent.REJECTED): ActionStatus.REJECTED,
+        (ActionStatus.READY, ActionEvent.STARTED): ActionStatus.READY,
         (ActionStatus.READY, ActionEvent.FAILED): ActionStatus.READY,
         (ActionStatus.READY, ActionEvent.REJECTED): ActionStatus.REJECTED,
         (ActionStatus.WAITING_FOR_REVIEW, ActionEvent.APPROVED): ActionStatus.FINISHED,
         (ActionStatus.WAITING_FOR_REVIEW, ActionEvent.CORRECTED): ActionStatus.READY,
+        # A case that waits for approval keeps waiting for it: nothing of it has run.
+        (
+            ActionStatus.WAITING_FOR_APPROVAL,
+            ActionEvent.UNEXPECTED,
+        ): ActionStatus.WAITING_FOR_APPROVAL,
+        **{
+            (status, ActionEvent.UNEXPECTED): ActionStatus.WAITING_FOR_REVIEW
+            for status in ActionStatus
+            if status is not ActionStatus.WAITING_FOR_APPROVAL
+        },
     }
 )
 
@@ -133,9 +177,9 @@ class ActionLogEntry(ReadOnlyModel):
     """One step.
 
     `person` is set for decisions, `arguments` when they were set or changed, and `receipt` when
-    the action was carried out. `reported_at` is set for a result that came in with a time before
-    the last step, because the clocks of two machines differ. `at` is then the time of that last
-    step.
+    the action was carried out. An unexpected result has a receipt when one came with it.
+    `reported_at` is set for a result that came in with a time before the last step, because the
+    clocks of two machines differ. `at` is then the time of that last step.
     """
 
     event: ActionEvent
@@ -152,7 +196,11 @@ class ActionLogEntry(ReadOnlyModel):
             raise ValueError("person is required for a decision and not allowed otherwise")
         if (self.event in _WITH_ARGUMENTS) != (self.arguments is not None):
             raise ValueError("arguments belong to a proposal or a correction only")
-        if (self.event is ActionEvent.DONE) != (self.receipt is not None):
+        needs_receipt = self.event is ActionEvent.DONE
+        may_have_receipt = needs_receipt or self.event is ActionEvent.UNEXPECTED
+        if (needs_receipt and self.receipt is None) or (
+            not may_have_receipt and self.receipt is not None
+        ):
             raise ValueError("a receipt belongs to a done action only")
         if self.reported_at is not None:
             if self.event not in _RESULTS:
@@ -173,6 +221,9 @@ class ActionCase(ReadOnlyModel):
 
     A decision that is too large raises InputError. A result is never refused for its size, because
     the action already ran: what is too large is shortened or left out, and the step says so.
+
+    A try is logged with `start` and saved before it runs. Only then does `command` return what to
+    do, and the result names the key of that command.
     """
 
     case_id: RequiredText
@@ -222,7 +273,12 @@ class ActionCase(ReadOnlyModel):
         if spec.name != self.action:
             raise ValueError(f"expected the spec of {self.action}, got {spec.name}")
         checked = spec.check(arguments)
-        if freeze(checked) == self._versions[-1]:
+        # After an unexpected result, the person can have the same arguments carried out again.
+        runs_again = (
+            self.status is ActionStatus.WAITING_FOR_REVIEW
+            and self.log[-1].event is ActionEvent.UNEXPECTED
+        )
+        if freeze(checked) == self._versions[-1] and not runs_again:
             raise ActionStateError("the arguments are the same, so approve instead")
         return self._add(
             ActionEvent.CORRECTED,
@@ -233,30 +289,53 @@ class ActionCase(ReadOnlyModel):
             comment=comment,
         )
 
+    def start(self, *, at: datetime, clock: Clock = _utc_now) -> Self:
+        """Log that a try begins. The caller saves the case before it runs the action.
+
+        Of two tries that start at the same time, storage then refuses one before it runs. Raises
+        ActionLimitError when the case could go over a limit with the result of this try and the
+        decision after it, or with those of earlier tries that have no result yet.
+        """
+        if self.status is not ActionStatus.READY:
+            raise ActionStateError(f"an action that is {self.status} cannot run")
+        _refuse_without_room(self)
+        # The id keeps two tries apart that start in the same microsecond.
+        return self._add(ActionEvent.STARTED, at=at, clock=clock, comment=f"Try {uuid4().hex}")
+
     def done(
         self,
         receipt: ActionReceipt,
         *,
+        key: str,
         at: datetime,
         comment: str = "",
         clock: Clock = _utc_now,
     ) -> Self:
-        """Log that the action ran. `at` may be up to 5 minutes before the last step."""
-        return self._add(ActionEvent.DONE, at=at, clock=clock, receipt=receipt, comment=comment)
+        """Log that the action ran. `at` may be up to 5 minutes before the last step.
 
-    def failed(self, *, at: datetime, comment: str, clock: Clock = _utc_now) -> Self:
-        """Log that the action did not run. `at` may be up to 5 minutes before the last step."""
-        return self._add(ActionEvent.FAILED, at=at, clock=clock, comment=comment)
+        `key` is the one of the command that ran. Every try sends its own time. Raises
+        UnexpectedResultError for a result that breaks either rule, or that came when the case was
+        closed already. The case in that error must be saved.
+        """
+        return self._add_result(
+            ActionEvent.DONE, key=key, at=at, clock=clock, receipt=receipt, comment=comment
+        )
+
+    def failed(self, *, key: str, at: datetime, comment: str, clock: Clock = _utc_now) -> Self:
+        """Log that the action did not run. The rules for `key` and `at` are those of `done`."""
+        return self._add_result(ActionEvent.FAILED, key=key, at=at, clock=clock, comment=comment)
 
     def command(self) -> ActionCommand:
-        """Return what the connector must carry out. Only an action that is ready has one.
+        """Return what the connector must carry out. Only a try that has started has one.
 
         A retry gets the same key. A correction gets a new one, because it is a new change.
         """
         if self.status is not ActionStatus.READY:
             raise ActionStateError(f"an action that is {self.status} cannot run")
+        if self.log[-1].event is not ActionEvent.STARTED:
+            raise ActionStateError("a try must be started and saved before it runs")
         return ActionCommand(
-            key=f"{self.case_id}:{len(self._versions)}",
+            key=self._key(len(self._versions)),
             source=self.source,
             instance=self.instance,
             action=self.action,
@@ -267,6 +346,18 @@ class ActionCase(ReadOnlyModel):
     def _versions(self) -> tuple[Mapping[str, object], ...]:
         return tuple(entry.arguments for entry in self.log if entry.arguments is not None)
 
+    def _key(self, version: int) -> str:
+        return f"{self.case_id}:{version}"
+
+    def _results_of(self, key: str) -> tuple[ActionLogEntry, ...]:
+        """The expected results of one command."""
+        versions = accumulate(entry.arguments is not None for entry in self.log)
+        return tuple(
+            entry
+            for entry, version in zip(self.log, versions, strict=True)
+            if entry.event in {ActionEvent.DONE, ActionEvent.FAILED} and self._key(version) == key
+        )
+
     def _add(
         self,
         event: ActionEvent,
@@ -275,26 +366,67 @@ class ActionCase(ReadOnlyModel):
         clock: Clock,
         person: str | None = None,
         arguments: Mapping[str, object] | None = None,
-        receipt: ActionReceipt | None = None,
         comment: str = "",
     ) -> Self:
         entry = ActionLogEntry(
-            event=event,
-            at=at,
-            person=person,
-            arguments=arguments,
-            receipt=receipt,
-            comment=_storable_comment(comment) if event in _RESULTS else comment,
+            event=event, at=at, person=person, arguments=arguments, comment=comment
         )
-        if event in _RESULTS:
-            entry = _made_smaller(entry)
-        else:
-            _refuse_too_large(_step_sizes(entry))
-        _refuse_future(entry, clock)
-        if event in _RESULTS and any(_is_same_result(entry, logged) for logged in self.log):
+        _refuse_too_large(_step_sizes(entry))
+        case = self._with(entry, clock)
+        if event in _DECISIONS and case.status is ActionStatus.READY:
+            # A person must not approve what can never run.
+            _refuse_without_room(case)
+        return case
+
+    def _add_result(
+        self,
+        event: ActionEvent,
+        *,
+        key: str,
+        at: datetime,
+        clock: Clock,
+        comment: str,
+        receipt: ActionReceipt | None = None,
+    ) -> Self:
+        entry = _made_smaller(
+            ActionLogEntry(event=event, at=at, receipt=receipt, comment=_storable_comment(comment))
+        )
+        unexpected = entry.model_copy(
+            update={
+                "event": ActionEvent.UNEXPECTED,
+                "comment": _comment_to_check(event, key, comment),
+            }
+        )
+        earlier = self._results_of(key)
+        if any(_is_same_result(entry, logged) for logged in earlier) or any(
+            _is_same_result(unexpected, logged) for logged in self.log
+        ):
             raise ActionStateError("this result is already in the log")
+        problem = self._problem_with(entry, key, earlier)
+        if problem is None:
+            return self._with(entry, clock)
+        raise UnexpectedResultError(
+            f"{problem}, so a person must check it", self._with(unexpected, clock)
+        )
+
+    def _problem_with(
+        self, result: ActionLogEntry, key: str, earlier: tuple[ActionLogEntry, ...]
+    ) -> str | None:
+        if key != self._key(len(self._versions)):
+            return "the result does not name the current command"
+        if any(result.at == _sent_at(logged) for logged in earlier):
+            return "the result has the time of an earlier try"
+        # Such as an action that was rejected while it ran.
+        is_closed = self.status not in {ActionStatus.READY, ActionStatus.WAITING_FOR_APPROVAL}
+        ran_before = any(logged.event is ActionEvent.DONE for logged in earlier)
+        if result.event is ActionEvent.DONE and is_closed and not ran_before:
+            return f"the action ran, but the case is {self.status}"
+        return None
+
+    def _with(self, entry: ActionLogEntry, clock: Clock) -> Self:
+        _refuse_future(entry, clock)
         last = self.log[-1]
-        if event in _RESULTS and entry.at < last.at:
+        if entry.event in _RESULTS and entry.at < last.at:
             entry = entry.model_copy(update={"at": last.at, "reported_at": entry.at})
         log = (*self.log, entry)
         _status_after(self.approval, log)
@@ -410,6 +542,69 @@ def _stored_json(value: object) -> str:
     return json.dumps(thaw(value), sort_keys=True)
 
 
+def _stored_bytes(case: ActionCase) -> int:
+    """The size of the case in the database, before PostgreSQL compresses it."""
+    texts = (case.source, case.instance, case.action, case.reason, *case.access_labels)
+    citations = [citation.model_dump(mode="json") for citation in case.citations]
+    return (
+        sum(len(text.encode()) for text in texts)
+        + len(_stored_json(citations))
+        + sum(_stored_bytes_of_step(entry) for entry in case.log)
+        + _row_bytes(case) * (1 + len(case.log))
+    )
+
+
+def _stored_bytes_of_step(entry: ActionLogEntry) -> int:
+    parts = (entry.arguments, entry.receipt and entry.receipt.model_dump(mode="json"))
+    return sum(len(text.encode()) for text in (entry.person or "", entry.comment)) + sum(
+        len(_stored_json(part)) for part in parts if part is not None
+    )
+
+
+def _row_bytes(case: ActionCase) -> int:
+    return _ROW_BYTES + len(case.case_id.encode())
+
+
+def _refuse_without_room(case: ActionCase) -> None:
+    """Refuse a new try unless everything that can follow it fits too.
+
+    That is the start, a result and the decision after it for each try without a result, and a
+    person who rejects the case meanwhile.
+    """
+    tries = 1 + _tries_without_result(case.log)
+    new_steps = 1 + 2 * tries + 1
+    new_bytes = (
+        new_steps * _row_bytes(case)
+        + tries * (_MAX_RESULT_BYTES + _MAX_CLOSING_BYTES)
+        + _MAX_CLOSING_BYTES
+    )
+    if len(case.log) + new_steps > MAX_STEPS or _stored_bytes(case) + new_bytes > MAX_CASE_BYTES:
+        raise ActionLimitError(
+            f"the case has no room for another try and its result, because it may have at most"
+            f" {MAX_STEPS} steps and {MAX_CASE_BYTES} bytes, so close it and propose it again"
+        )
+
+
+def _tries_without_result(log: tuple[ActionLogEntry, ...]) -> int:
+    count = 0
+    for entry in log:
+        if entry.event is ActionEvent.STARTED:
+            count += 1
+        elif entry.event in _RESULTS:
+            # A case from before tries were logged has results only.
+            count = max(0, count - 1)
+    return count
+
+
+def _comment_to_check(event: ActionEvent, key: object, comment: object) -> str:
+    """Say what came in. It never depends on the case, so the same result is recognised again."""
+    named = storable_text(key, _MAX_KEY_LENGTH) if isinstance(key, str) else NOT_STORABLE
+    note = f'A person must check this result. It says "{event}" for the command "{named}". '
+    if not isinstance(comment, str):
+        return note + NOT_STORABLE
+    return note + storable_text(comment, MAX_COMMENT_LENGTH - len(note))
+
+
 def _made_smaller(result: ActionLogEntry) -> ActionLogEntry:
     """Return the result with every part within its limit. A second time changes nothing."""
     receipt = result.receipt and _without_large_previous(result.receipt)
@@ -440,13 +635,17 @@ def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:
         raise ActionStateError("a step cannot be more than 5 minutes ahead of the clock")
 
 
+def _sent_at(logged: ActionLogEntry) -> datetime:
+    return logged.reported_at or logged.at
+
+
 def _is_same_result(new: ActionLogEntry, logged: ActionLogEntry) -> bool:
-    """Whether `new` was delivered before. It could close a case that was corrected since."""
-    if new.event is not logged.event or new.at != (logged.reported_at or logged.at):
+    """Whether `new` was delivered before. Logging it twice could reopen or close a case."""
+    if new.event is not logged.event or new.at != _sent_at(logged):
         return False
     # `new` was made smaller. A result logged before there were limits was not.
     logged = _made_smaller(logged)
-    # The receipt tells two done steps apart. A failed step has only its comment.
+    # The receipt tells two done steps apart, also when only the comment is new.
     return new.receipt == logged.receipt and (
         new.event is ActionEvent.DONE or new.comment == logged.comment
     )
