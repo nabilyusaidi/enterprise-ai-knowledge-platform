@@ -35,6 +35,8 @@ from knowledge_platform.agent import (
     investigate,
     remove_unsupported_claims,
 )
+from knowledge_platform.agent.claims import MAX_CLAIM_TEXT
+from knowledge_platform.agent.sentences import write_sentences
 from knowledge_platform.core import (
     Checklist,
     CheckResult,
@@ -112,17 +114,19 @@ def test_without_a_name_commands_and_sign_ins_are_leads_and_not_proof(record: Re
     unknown, commands, sign_ins, limit = result.facts
     assert unknown == "Who made the change is not known: the alert names nobody"
     assert commands == (
-        "Possible leads, not proof. Administrator commands on 'mail-01' from"
-        " 2026-10-06T11:00:00.000+00:00 until 2026-10-06T12:00:00.000+00:00:"
-        " account 'tomas' ran '/usr/bin/nano /etc/crontab' at 2026-10-06T11:59:00.000+00:00"
+        "Possible leads, not proof. Administrator commands on 'mail-01',"
+        " about 11:00 to 12:00 UTC on 6 October 2026: account 'tomas' ran"
+        " '/usr/bin/nano /etc/crontab' at 11:59 UTC on 6 October 2026"
     )
     assert sign_ins == (
-        "Possible leads, not proof. Sign-ins on 'mail-01' from"
-        " 2026-10-06T10:00:00.000+00:00 until 2026-10-06T12:00:00.000+00:00:"
-        f" account 'tomas' from {WS_TOMAS} at 2026-10-06T11:58:00.000+00:00"
+        "Possible leads, not proof. Sign-ins on 'mail-01',"
+        " about 10:00 to 12:00 UTC on 6 October 2026:"
+        f" account 'tomas' from {WS_TOMAS} at 11:58 UTC on 6 October 2026"
     )
-    assert "just_before" in limit
+    # A person does not know the internal names of checks.
+    assert not any(check.name in limit for check in checks.alert_checks(SURROUNDINGS))
     assert "there can be more" in limit
+    assert {source.ref for source in result.sources} == {login.ref, edit.ref}
 
 
 def test_an_empty_name_is_not_a_person() -> None:
@@ -228,9 +232,22 @@ def test_the_range_follows_the_constant_of_just_before(monkeypatch: pytest.Monke
 
 def test_without_leads_the_text_says_which_checks_it_rests_on() -> None:
     _, commands, sign_ins, limit = result_of(WHO, CHANGES["changed file"]).facts
-    assert commands.startswith("The other checks gave no administrator command on 'mail-01' from")
-    assert sign_ins.startswith("The other checks gave no sign-in on 'mail-01' from")
+    assert commands.startswith(
+        "The other checks gave no administrator command that this person may see on 'mail-01',"
+        " about 11:00"
+    )
+    assert sign_ins.startswith(
+        "The other checks gave no sign-in that this person may see on 'mail-01', about 10:00"
+    )
     assert "failed or is incomplete" in limit
+
+
+def test_invisible_names_do_not_push_out_the_other_leads() -> None:
+    hidden = chr(0xE0101) * 64
+    others = [command(after(NOON, -60 - n), MAIL, f"{n}{hidden}", hidden) for n in range(5)]
+    commands = result_of(WHO, CHANGES["changed file"], *others).facts[1]
+
+    assert len(commands) < MAX_CLAIM_TEXT
 
 
 def test_names_and_commands_from_alerts_are_quoted_and_cut_off() -> None:
@@ -412,6 +429,13 @@ def test_every_building_case_keeps_its_verdict_proofs_and_missing_parts(
         elif result.name in crashing:
             assert "could not be worked out" in result.facts[0]
             assert "secret-value" not in result.facts[0]
+            # The verdict does not use it, but a person must see it.
+            assert result.problem is not None
+            assert result.problem.startswith("ValueError")
+            added = {claim.checks: claim.text for claim in write_sentences(found).added}
+            assert added[(result.name,)] == (
+                f'The check "{result.question}" failed. Its question is not answered.'
+            )
 
 
 class RecordingRetriever(FakeRetriever):

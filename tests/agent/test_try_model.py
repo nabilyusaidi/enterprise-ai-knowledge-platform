@@ -26,7 +26,7 @@ def test_it_shows_what_the_model_chose() -> None:
     assert done.returncode == 0, done.stderr
     # The text alone, so that it can be read or kept without the log.
     assert done.stdout == (
-        "Chosen by the model: Account 'tomas' is an administrator of mail-01\n"
+        "Chosen by the model: Account 'tomas' is an administrator of mail-01.\n"
         'Added by code: The check "Did the address sign in later?" failed.'
         " Its question is not answered.\n"
     )

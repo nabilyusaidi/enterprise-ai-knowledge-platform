@@ -109,17 +109,21 @@ class ModelClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    def refuse_too_long(self, instructions: str, data: str) -> None:
+        """Raises ModelError when `ask` would not send these."""
+        limit = self.settings.max_input_characters
+        if len(instructions) + len(data) > limit:
+            raise ModelError(
+                ExplanationProblem.TOO_LARGE, f"The results are longer than {limit} characters"
+            )
+
     async def ask(self, instructions: str, data: str, answer_schema: Mapping[str, object]) -> str:
         """Return the text of the model. It is not checked against `answer_schema` here.
 
         Raises ModelError. The caller limits the total time.
         """
         settings = self.settings
-        if len(instructions) + len(data) > settings.max_input_characters:
-            raise ModelError(
-                ExplanationProblem.TOO_LARGE,
-                f"The results are longer than {settings.max_input_characters} characters",
-            )
+        self.refuse_too_long(instructions, data)
         request = {
             "model": settings.served_name,
             "messages": [

@@ -268,6 +268,23 @@ def test_check_turns_a_record_into_searches() -> None:
     assert plan.applies
 
 
+@pytest.mark.parametrize(
+    "parts",
+    [
+        {"searches": 2, "descriptions": ("One",)},
+        {"descriptions": ("One",)},
+        {"problem": "KeyError"},
+        {"facts": ("It failed",), "searches": 2, "problem": "KeyError"},
+    ],
+)
+def test_the_parts_of_a_plan_fit_together(parts: dict[str, object]) -> None:
+    record = to_record(raw_reading({"sensor": "door-1", "value": 7}))
+    searches = CHECKLIST.checks[0].plan(given_to(record)).searches
+
+    with pytest.raises(ValidationError):
+        CheckPlan(**parts | {"searches": searches if "searches" in parts else ()})
+
+
 def test_check_without_its_field_does_not_apply() -> None:
     record = to_record(raw_reading({"sensor": "door-1", "value": 7})).model_copy(
         update={"fields": {}}

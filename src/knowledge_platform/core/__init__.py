@@ -77,6 +77,7 @@ from knowledge_platform.core.retrieval import (
     TemporaryRetrievalError,
     check_filters,
 )
+from knowledge_platform.core.times import say_range, say_time
 from knowledge_platform.core.tools import (
     AccessLabelError,
     InputError,
@@ -160,4 +161,6 @@ __all__ = [
     "VerdictRules",
     "check_filters",
     "describe_crash",
+    "say_range",
+    "say_time",
 ]

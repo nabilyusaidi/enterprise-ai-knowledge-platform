@@ -60,11 +60,13 @@ class ExplanationOutcome(ReadOnlyModel):
     Code wrote all sentences. `claims` is a selection, the most important first, and not a verdict.
     `added` is about the checks that failed or are incomplete. Code adds these, also when there is
     a problem, unless our own code could not write the sentences. `removed` counts the numbers
-    that were left out. `origin` is None when no model is set up.
+    that were left out. `offered` is how many sentences there were to choose from. `origin` is None
+    when no model was asked.
     """
 
     claims: tuple[Claim, ...] = ()
     added: tuple[Claim, ...] = ()
+    offered: Annotated[int, Field(ge=0)] = 0
     removed: Annotated[int, Field(ge=0)] = 0
     problem: ExplanationProblem | None = None
     reason: RequiredText | None = None
@@ -76,8 +78,13 @@ class _Answer(ReadOnlyModel):
 
 
 class _Choice(ReadOnlyModel):
-    claims: tuple[Claim, ...]
-    removed: int
+    """What asking the model adds to an outcome."""
+
+    claims: tuple[Claim, ...] = ()
+    removed: int = 0
+    problem: ExplanationProblem | None = None
+    reason: str | None = None
+    origin: ExplanationOrigin | None = None
 
 
 async def explain(investigation: Investigation, client: ModelClient | None) -> ExplanationOutcome:
@@ -86,81 +93,64 @@ async def explain(investigation: Investigation, client: ModelClient | None) -> E
     It never raises for a model that is missing, silent, slow or wrong, so that the checks and the
     verdict can always be shown. The investigation is not changed.
     """
-    origin = None if client is None else _origin_of(client.settings)
     try:
         # In a thread, so that a large investigation does not hold up other work.
         sentences = await asyncio.to_thread(write_sentences, investigation)
     except Exception as error:  # noqa: BLE001
         # Record content decides what our code meets, and the report must still be shown.
         reason = f"The sentences could not be written: {describe_crash(error)}"
-        return _without_choice(investigation, (), ExplanationProblem.NO_ANSWER, reason, origin)
-    added = sentences.added
-    if client is None:
-        return ExplanationOutcome(
-            added=added,
-            problem=ExplanationProblem.NO_MODEL,
-            reason="No model is set up, so none was used",
+        outcome = ExplanationOutcome(problem=ExplanationProblem.NO_ANSWER, reason=reason)
+    else:
+        written = ExplanationOutcome(added=sentences.added, offered=len(sentences.offered))
+        if client is None:
+            return written.model_copy(
+                update={
+                    "problem": ExplanationProblem.NO_MODEL,
+                    "reason": "No model is set up, so none was used",
+                }
+            )
+        choice = await _ask(investigation, sentences.offered, client)
+        outcome = written.model_copy(update=dict(choice))
+    if outcome.problem is not None:
+        alert = investigation.record.ref
+        logger.warning(
+            "No explanation source=%.200r instance=%.200r alert=%.200r problem=%s reason=%s",
+            alert.source,
+            alert.instance,
+            alert.source_id,
+            outcome.problem,
+            outcome.reason,
         )
+    return outcome
+
+
+async def _ask(
+    investigation: Investigation, offered: tuple[Claim, ...], client: ModelClient
+) -> _Choice:
+    origin = None
     try:
+        if not offered:
+            raise ModelError(
+                ExplanationProblem.NO_ANSWER,
+                "The model was not asked, because there is nothing to choose from",
+            )
+        given = await asyncio.to_thread(describe_investigation, investigation, offered)
+        client.refuse_too_long(INSTRUCTIONS, given.data)
+        origin = _origin_of(client.settings)
         # The client's own limit counts for each read, so a slow answer could take for ever.
         async with asyncio.timeout(client.settings.time_limit_seconds):
-            choice = await _ask(investigation, sentences.offered, client)
+            content = await client.ask(INSTRUCTIONS, given.data, given.answer_schema)
+        return _choose(content, given, origin)
     except TimeoutError:
         problem, reason = ExplanationProblem.TOO_SLOW, too_slow_reason(client.settings)
     except ModelError as error:
         problem, reason = error.problem, str(error)
     except Exception as error:  # noqa: BLE001
         problem, reason = ExplanationProblem.NO_ANSWER, f"Asking failed: {describe_crash(error)}"
-    else:
-        if choice.claims:
-            return ExplanationOutcome(
-                claims=choice.claims, added=added, removed=choice.removed, origin=origin
-            )
-        problem = ExplanationProblem.INVALID_ANSWER
-        reason = (
-            "Every number was left out, because no sentence has it"
-            if choice.removed
-            else "The model chose no sentence"
-        )
-        return _without_choice(investigation, added, problem, reason, origin, choice.removed)
-    return _without_choice(investigation, added, problem, reason, origin)
+    return _Choice(problem=problem, reason=reason, origin=origin)
 
 
-def _without_choice(
-    investigation: Investigation,
-    added: tuple[Claim, ...],
-    problem: ExplanationProblem,
-    reason: str,
-    origin: ExplanationOrigin | None,
-    removed: int = 0,
-) -> ExplanationOutcome:
-    alert = investigation.record.ref
-    logger.warning(
-        "No explanation source=%.200r instance=%.200r alert=%.200r problem=%s reason=%s",
-        alert.source,
-        alert.instance,
-        alert.source_id,
-        problem,
-        reason,
-    )
-    return ExplanationOutcome(
-        added=added, removed=removed, problem=problem, reason=reason, origin=origin
-    )
-
-
-async def _ask(
-    investigation: Investigation, offered: tuple[Claim, ...], client: ModelClient
-) -> _Choice:
-    if not offered:
-        raise ModelError(
-            ExplanationProblem.NO_ANSWER,
-            "The model was not asked, because there is nothing to choose from",
-        )
-    given = await asyncio.to_thread(describe_investigation, investigation, offered)
-    return _choose(await client.ask(INSTRUCTIONS, given.data, given.answer_schema), given)
-
-
-def _choose(content: str, given: ModelInput) -> _Choice:
+def _choose(content: str, given: ModelInput, origin: ExplanationOrigin) -> _Choice:
     answer = None
     # The error below is raised outside this block, so that it does not carry the model's text.
     with suppress(ValidationError):
@@ -171,9 +161,17 @@ def _choose(content: str, given: ModelInput) -> _Choice:
         )
     known = [number for number in dict.fromkeys(answer.sentences) if number in given.sentences]
     chosen = known[:MAX_CHOSEN]
+    removed = len(answer.sentences) - len(chosen)
+    if chosen:
+        claims = tuple(given.sentences[number] for number in chosen)
+        return _Choice(claims=claims, removed=removed, origin=origin)
     return _Choice(
-        claims=tuple(given.sentences[number] for number in chosen),
-        removed=len(answer.sentences) - len(chosen),
+        removed=removed,
+        problem=ExplanationProblem.INVALID_ANSWER,
+        reason="Every number was left out, because no sentence has it"
+        if removed
+        else "The model chose no sentence",
+        origin=origin,
     )
 
 

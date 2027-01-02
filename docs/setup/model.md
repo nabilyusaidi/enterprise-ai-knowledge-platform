@@ -105,7 +105,7 @@ Without `MODEL_URL`, no model is used, and that is not an error. Nothing but the
 | `MODEL_MAX_CALLS` | Most calls for one explanation. Default `2`, from 1 to 3. Only a fault that can pass is tried again |
 | `MODEL_TIME_LIMIT_SECONDS` | Time for one explanation, with all its calls. Default `60`, from 5 to 300 |
 
-The defaults are start values. The questions for all 16 building cases have 10,000 to 27,500 characters, so the limit is close. A person has to read the explanations of at least 15 of them (#115). How long an answer takes on this GPU is not known.
+The defaults are start values. The questions for all 16 building cases have 6,900 to 22,700 characters. An alert with much more evidence can go over the limit. A person has to read the explanations of at least 15 of them (#115). How long an answer takes on this GPU is not known.
 
 ## The platform in a container, or a model on another computer
 

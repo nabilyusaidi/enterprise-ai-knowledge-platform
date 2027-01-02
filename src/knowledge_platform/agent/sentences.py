@@ -1,37 +1,34 @@
 """The sentences that code writes about a finished investigation.
 
 The same investigation always gives the same sentences, in the order of its checks. No sentence
-says more than its check.
+says more than its check. The words for a search come from the pack.
 """
 
+import re
 from datetime import datetime
-from types import MappingProxyType
+from itertools import chain, groupby
 
-from knowledge_platform.agent.claims import MAX_CLAIM_TEXT, Claim
+from knowledge_platform.agent.claims import MAX_CLAIM_TEXT, MAX_SOURCES, Claim
 from knowledge_platform.core import (
     CheckResult,
-    CheckStatus,
-    FieldValue,
-    FilterOperator,
+    Citation,
+    Evidence,
     Investigation,
     ReadOnlyModel,
     RecordCount,
     RecordQuery,
     SearchOutcome,
+    say_range,
+    say_time,
 )
 
-# Together with the rest of a sentence, these fit in a claim.
 _LONGEST_QUESTION = 200
-_LONGEST_FILTERS = 400
-_OPERATORS = MappingProxyType(
-    {
-        FilterOperator.EQUALS: "",
-        FilterOperator.ANY_OF: "",
-        FilterOperator.AT_LEAST: "at least ",
-        FilterOperator.AT_MOST: "at most ",
-        FilterOperator.CONTAINS: "that contains ",
-    }
+_UNSEEN = "no {records} that this person may see"
+# Nobody sees these, but `str.isprintable` accepts them.
+_BLANK = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]"
 )
+_MOST_SPACES = 2
 
 
 class Sentences(ReadOnlyModel):
@@ -43,114 +40,116 @@ class Sentences(ReadOnlyModel):
 
 
 def write_sentences(investigation: Investigation) -> Sentences:
+    own = Citation(ref=investigation.record.ref)
     checked_at = investigation.data_age.checked_at
     offered: list[Claim] = []
     added: list[Claim] = []
     for result in investigation.results:
-        if result.incomplete:
-            added.append(_claim(result, _say_what_is_missing(result)))
-        elif ran_in_full(result):
-            offered.extend(_claim(result, _say_fact(result, fact)) for fact in result.facts)
-            # With several searches, a person could not see which one a number belongs to.
-            if len(result.searches) == 1 and (
-                text := _say_what_was_found(result, result.searches[0], checked_at)
-            ):
-                offered.append(_claim(result, text))
+        # The fact of such a result only says that the check failed.
+        if result.problem is None:
+            sources = (own, *result.sources)
+            offered.extend(_claim(result, fact, sources) for fact in result.facts)
+        offered.extend(
+            _claim(result, text, _sources_of(outcome))
+            for outcome in result.searches
+            if (text := _say_what_was_found(result, outcome, checked_at)) is not None
+        )
+        if result.incomplete or result.problem is not None:
+            text, sources = _say_what_is_missing(result), _sources_of(*result.searches)
+            added.append(_claim(result, text, sources))
     return Sentences(offered=tuple(offered), added=tuple(added))
 
 
-def ran_in_full(result: CheckResult) -> bool:
-    return result.status is not CheckStatus.DID_NOT_APPLY and not result.incomplete
+def _claim(result: CheckResult, text: str, sources: tuple[Citation, ...]) -> Claim:
+    """A text is never cut, because half a sentence can say the opposite."""
+    shown = _show_hidden(text)
+    if not shown.endswith((".", "!", "?")):
+        shown = f"{shown}."
+    if len(shown) > MAX_CLAIM_TEXT:
+        shown = (
+            f"A result of this check is too long to show here: {len(shown)} characters, and"
+            f" {MAX_CLAIM_TEXT} fit."
+        )
+    return Claim(text=shown, citations=sources[:MAX_SOURCES], checks=(result.name,))
 
 
-def write_time(time: datetime) -> str:
-    return time.isoformat().replace("+00:00", "Z")
+def _show_hidden(text: str) -> str:
+    """Writes out what nobody sees, so that it cannot make one text look like two."""
+    return "".join(_show_run(character, sum(1 for _ in run)) for character, run in groupby(text))
 
 
-def _claim(result: CheckResult, text: str) -> Claim:
-    return Claim(text=text, checks=(result.name,))
+def _show_run(character: str, length: int) -> str:
+    is_hidden = not character.isprintable() or _BLANK.match(character) is not None
+    if not is_hidden and (character != " " or length <= _MOST_SPACES):
+        return character * length
+    return f"[U+{ord(character):04X}{f' x {length}' if length > 1 else ''}]"
 
 
-def _title(result: CheckResult) -> str:
-    """The name of the check stands in for a question that is too long."""
-    return f'"{result.question if len(result.question) <= _LONGEST_QUESTION else result.name}"'
+def _sources_of(*outcomes: SearchOutcome) -> tuple[Citation, ...]:
+    """What was found, each once."""
+    evidence: chain[Evidence] = chain.from_iterable(item.evidence for item in outcomes)
+    return tuple(dict.fromkeys(item.citation for item in evidence))
 
 
-def _say_fact(result: CheckResult, fact: str) -> str:
-    """A fact is never cut, because half a sentence can say the opposite.
-
-    A line break or hidden character is written out, so that a text in it cannot look like another
-    sentence.
-    """
-    shown = fact if fact.isprintable() else repr(fact)
-    if len(shown) <= MAX_CLAIM_TEXT:
-        return shown
-    return (
-        f"The check {_title(result)} has a fact of {len(fact)} characters, which is too long to"
-        " show here."
-    )
+def _question(result: CheckResult) -> str:
+    question = result.question
+    cut = question if len(question) <= _LONGEST_QUESTION else f"{question[:_LONGEST_QUESTION]}..."
+    return f'"{cut}"'
 
 
 def _say_what_was_found(
     result: CheckResult, outcome: SearchOutcome, checked_at: datetime
 ) -> str | None:
-    search = outcome.search
+    """None for a search that did not run in full, because its number would be wrong."""
+    search, count = outcome.search, outcome.count
     query = search.query if isinstance(search, RecordCount) else search
-    if not isinstance(query, RecordQuery) or outcome.count is None:
+    if outcome.incomplete or count is None or not isinstance(query, RecordQuery):
         return None
-    start, end = query.occurred_from, query.occurred_before or checked_at
+    start, planned_end = query.occurred_from, query.occurred_before or checked_at
+    # Nothing later than the moment of the check can have been searched.
+    end = min(planned_end, checked_at)
     # A search leaves out the investigated record. A count cannot.
-    others = "" if isinstance(search, RecordCount) else " other than the investigated one"
-    since = f"from {write_time(start)} " if start else ""
-    found = (
-        f"The search for {_title(result)} looked in {query.source} for records{others}"
-        f"{_say_filters(query)}, {since}until {write_time(end)}."
-        f" It found {outcome.count or 'none'}."
-    )
+    if isinstance(search, RecordCount):
+        found = f"{_number(count, 'record')}, which can include this one"
+        none = _UNSEEN.format(records="records")
+    else:
+        found = _number(count, "other record")
+        none = _UNSEEN.format(records="other records")
+    # Without a description, the sentence does not say what was searched for.
+    what = outcome.description or f"One search for {_question(result)}"
+    text = f"{what}, {say_range(start, end)}: {found if count else none}."
+    if end < planned_end:
+        text = f"{text} The time until {say_time(planned_end)} was not over yet."
     known = outcome.known_until
     if known is None or (start is not None and known <= start):
-        return f"{found} It is not known whether all data of that time has arrived."
+        return f"{text} Data of that time may be missing."
     if known < end:
-        return f"{found} It is not known whether all data after {write_time(known)} has arrived."
-    return found
-
-
-def _say_filters(query: RecordQuery) -> str:
-    """Without them, "none" would say more than the search covers."""
-    kinds = (f"kind {_say_value(tuple(sorted(query.kinds)))}",) if query.kinds else ()
-    filters = (
-        *kinds,
-        *(
-            f"{item.field} {_OPERATORS[item.operator]}{_say_value(item.value)}"
-            for item in query.filters
-        ),
-    )
-    if not filters:
-        return ""
-    text = f" with {', '.join(filters)}"
-    if len(text) <= _LONGEST_FILTERS:
-        return text
-    return f" that fit {len(filters)} filters, which are too long to show here"
-
-
-def _say_value(value: FieldValue) -> str:
-    """Quoted, because other people chose some of these values."""
-    return " or ".join(map(repr, value)) if isinstance(value, tuple) else repr(value)
+        return f"{text} Data after {say_time(known)} may be missing."
+    return text
 
 
 def _say_what_is_missing(result: CheckResult) -> str:
     searches = result.searches
     failed = sum(search.problem is not None for search in searches)
-    if failed == len(searches):
-        return f"The check {_title(result)} failed. Its question is not answered."
+    has_nothing = failed == len(searches) and not result.facts
+    if result.problem is not None or has_nothing:
+        return f"The check {_question(result)} failed. Its question is not answered."
     cut_off = sum(search.has_more for search in searches)
     unreadable = sum(search.unreadable for search in searches)
+    read = len(_sources_of(*searches))
     parts = (
-        f"Failed searches: {failed} of {len(searches)}." if failed else "",
-        f"Searches with more results than were read: {cut_off} of {len(searches)}."
+        f"The check {_question(result)} did not run in full.",
+        f"Of its searches, {failed} of {len(searches)} failed." if failed else "",
+        f"Of its searches, {cut_off} of {len(searches)} found more than could be read."
         if cut_off
         else "",
-        f"Records that could not be read: {unreadable}." if unreadable else "",
+        f"{_number(unreadable, 'record')} could not be read." if unreadable else "",
+        f"At least {_number(read, 'other record')} {'was' if read == 1 else 'were'} read."
+        if read
+        else "",
     )
-    missing = " ".join(part for part in parts if part)
-    return f"The check {_title(result)} is not complete, so there can be more. {missing}"
+    return " ".join(part for part in parts if part)
+
+
+def _number(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"

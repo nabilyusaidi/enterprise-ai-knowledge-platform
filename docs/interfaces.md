@@ -520,6 +520,9 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 | --- | --- |
 | `facts`: read from the record itself or from `earlier`, without a search | "The address is inside our network" |
 | `searches`: a `RecordQuery` or a `RecordCount` | Alerts from the same address in the last 30 days |
+| `descriptions`: for each search, in a few words, what it looks for. Without the time range, and without rule numbers or internal names | "Successful SSH sign-ins on 'files-02'" |
+| `sources`: the records besides the investigated one that the facts were read from | The alerts of possible leads |
+| `problem`: why the check has no answer, when that must not change the verdict. The plan then needs a fact and has no searches. Its result has the status "found", and a person still sees that the check failed | "KeyError" |
 
 - **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The result says the check did not apply. It is never left out without a word.
 - **A check cannot widen access.** `check.plan(given)` raises `AccessLabelError` when the record or a search has a label that was not given.
@@ -641,7 +644,7 @@ checked.claims, checked.removed
 ```
 
 - **Nothing calls it now.** [`explain`](#explanation) uses only the type `Claim`, because code writes its sentences.
-- **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (the `Claim`s of a model) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
+- **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (`Claim`s that nobody checked yet) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
 - **An answer of another shape is refused as a whole** (`ValidationError`): an unknown field, more than 50 claims, more than 1,000 characters in a claim, or more than 20 citations or 20 checks in a claim.
 - **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A common number word ("six", "fourth", "first", "threefold") fails the check, unless the evidence holds that word. So does a number after a dash or a minus sign, unless the evidence holds the two together with an ordinary hyphen, as in `-5`.
 - **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
@@ -663,28 +666,35 @@ Code writes sentences about the checks, and the model chooses the most important
 | `ExplanationOutcome` | Meaning |
 | --- | --- |
 | `claims` | The sentences that the model chose, the most important first. At most 5 (`MAX_CHOSEN`) |
-| `added` | The sentences that code added, about each check that failed or is incomplete. Also there when there is a problem |
+| `added` | The sentences that code added, about each check that failed or is incomplete. Also there when there is a `problem`, except when our own code could not write the sentences |
+| `offered` | How many sentences there were to choose from, so that a page can say "5 of 12" |
 | `removed` | How many numbers of the model were left out: unknown, repeated, or more than 5 |
 | `problem` | Why there are no `claims`. Empty when there are some |
 | `reason` | The problem in words, without any text from the server |
-| `origin` | The name and exact version of the model, its settings and the version of the instructions. Empty when no model is set up. Also there when the model was asked and gave no usable answer |
+| `origin` | The name and exact version of the model, its settings and the version of the instructions. Only there when the model was asked, also when it gave no usable answer or could not be reached. Empty without a model, when there was nothing to choose from, and when the question was too long to send |
 
 **What a page must do with it:**
 
 - **Always show all checks below the explanation.** `claims` is a selection and not a verdict. Also say that the model only chose the sentences.
 - **Show `added` apart from `claims`**, also when there is a `problem`.
+- **Show one fixed line beside the sentences:** "This covers only records that you may see." A sentence says this itself only when nothing was found, but it is also true for every number.
+- **Show the exact filters and times with each check.** A sentence gives its times to the minute.
 - **Show every sentence as plain text**, without Markdown, HTML or automatic links, because a fact can hold text of an attacker.
 
-| Result of a check | Sentence | Who decides that it is shown |
+| Part of a check | Sentence | Who decides that it is shown |
 | --- | --- | --- |
-| Ran in full, with facts | Each fact, as it is. With a line break or a hidden character, the whole fact is in quotes and that character is written out, such as `\n`. A fact over 1,000 characters is not cut: the sentence says that it is too long to show | The model |
-| Ran in full, with one search | `The search for "…" looked in wazuh for records other than the investigated one with kind 'alert', machine 'files-02', from … until …. It found none.` It has the number when something was found | The model |
-| Ran in full, with several searches | None about the searches, because a number would not say which search it is from | |
-| Incomplete, or some searches failed | `The check "…" is not complete, so there can be more.` And what is missing, with numbers | Code always adds it |
-| Failed | `The check "…" failed. Its question is not answered.` | Code always adds it |
-| Did not apply | None | |
+| Each fact, also of a check that did not run in full. Not when the check reports a `problem` | The fact, with a full stop | The model |
+| Each search that ran in full | `Successful SSH sign-ins on 'files-02', about 05:04 to 06:04 UTC on 5 October 2026: no other records that this person may see.` With a number when something was found: `… : 23 other records.` | The model |
+| Each count that ran in full | `… : 36 records, which can include this one.` A count cannot leave out the investigated record | The model |
+| Some searches failed, or a list or a record could not be read in full | `The check "…" did not run in full.` Then what is missing, and `At least 100 other records were read.` | Code always adds it |
+| The check reports a `problem`, or all its searches failed and it has no facts | `The check "…" failed. Its question is not answered.` | Code always adds it |
+| The check did not apply | None | |
 
-- **A sentence about a search names its filters.** Without them, "none" would say more than the search covers. Filters over 400 characters are not cut: the sentence gives their number and says that they are too long to show. When newer data may be missing, it says from when.
+- **The words for a search come from the pack** (`descriptions`). Without them, the sentence starts with `One search for "…"` and the question of the check. The exact filters stay in the check.
+- **Times are in UTC, to the minute.** A range says "about", because each end can be up to a minute earlier than the exact one. It ends at the moment of the check, and the sentence says when more time was still to come. When newer data may be missing, it says from when.
+- **What nobody can see is written out**, such as `[U+000A]` for a line break and `[U+0020 x 300]` for 300 spaces. Otherwise a fact could look like two sentences.
+- **A fact over 1,000 characters is not cut.** The sentence says how long it is and that it is too long to show.
+- **`citations` holds the sources:** the records that a search found, or the investigated record and the `sources` of the check for a fact. A count and a search without results have none. At most 20, so a page takes the full list from the check.
 - **Each sentence is a `Claim`** that names its check. The same investigation gives the same sentences and numbers each time.
 - **The model answers with numbers** such as `S3`. The schema of the answer allows only the numbers that were offered. Code checks this again, because a server can ignore the schema.
 
@@ -745,6 +755,6 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 - **It is a new step in the log of the report**, with the person, the time and a reason. An empty reason is refused.
 - **Deciding on a report checks its past cases in the same transaction.** When one was withdrawn in the meantime, the decision is refused, the same way as for an outdated case.
 
-### Origin of a text or an action
+### Origin of an explanation or an action
 
-The model's name and exact version, its settings, and a SHA-256 of the full instructions without the evidence. When no model was used, all of them are empty. For a text, `explain` returns them as `origin`. Storing them is not built.
+The model's name and exact version, its settings, and a SHA-256 of the full instructions without the evidence. When no model was asked, all of them are empty. For an explanation, `explain` returns them as `origin`. Storing them is not built.

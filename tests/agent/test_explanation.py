@@ -57,9 +57,8 @@ from knowledge_platform.core import (
 )
 
 HISTORY = (
-    "The search for \"Question of history?\" looked in sensors for records with account 'tomas',"
-    " from 2027-01-01T11:00:00Z until 2027-01-01T12:00:00Z. It found 42. It is not known whether"
-    " all data of that time has arrived."
+    "Sign-ins by 'tomas', about 11:00 to 12:00 UTC on 1 January 2027: 42 records, which can"
+    " include this one. Data of that time may be missing."
 )
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -109,11 +108,14 @@ def investigation_of(start: Record, *results: CheckResult) -> Investigation:
 
 
 START, OTHER = record("start"), record("other", account="ines", machine="build-01")
+HISTORY_SEARCH = search(
+    search=RecordCount(query=QUERY), count=42, description="Sign-ins by 'tomas'"
+)
 INVESTIGATION = investigation_of(
     START,
     check("nearby", CheckStatus.FOUND, search(OTHER)),
     check("again", CheckStatus.FOUND, search(OTHER)),
-    check("history", CheckStatus.FOUND, search(search=RecordCount(query=QUERY), count=42)),
+    check("history", CheckStatus.FOUND, HISTORY_SEARCH),
     check("mixed", CheckStatus.FOUND, search(in_time=False), facts=("A fact",)),
     check("target", CheckStatus.FOUND, facts=("Account 'tomas' is an administrator",)),
     check("afterwards", CheckStatus.NOTHING_FOUND, search()),
@@ -188,29 +190,39 @@ def test_the_request_has_the_names_that_vllm_documents() -> None:
 def test_only_finished_checks_and_their_evidence_are_sent() -> None:
     request = request_for(INVESTIGATION)
 
-    assert [item["name"] for item in request.data["checks"]] == [
-        "nearby",
-        "again",
-        "history",
-        "mixed",
-        "target",
-        "afterwards",
+    assert request.data["checks"] == [
+        {"question": f"Question of {name}?", "sentences": sentences, "records": records}
+        for name, sentences, records in (
+            ("nearby", ["S1"], ["R2"]),
+            ("again", ["S2"], ["R2"]),
+            ("history", ["S3"], []),
+            ("mixed", ["S4", "S5"], []),
+            ("target", ["S6"], []),
+            ("afterwards", ["S7"], []),
+        )
     ]
     # The same record was found twice and is sent once.
     assert list(request.data["records"]) == ["R1", "R2"]
     assert request.data["investigated_record"] == "R1"
     assert request.data["records"]["R2"]["fields"] == dict(OTHER.fields)
-    nearby, _, history, _, target, afterwards = request.data["checks"]
-    assert nearby["searches"][0]["records"] == ["R2"]
-    assert nearby["searches"][0]["filters"] == [
-        {"field": "account", "operator": "equals", "value": "tomas"}
-    ]
-    assert history["searches"][0]["count"] == 42
-    assert target["facts"] == ["Account 'tomas' is an administrator"]
-    assert afterwards["result"] == "nothing_found"
     whole = json.dumps(request.body)
     for private in ("secret", "private-label", "hidden", "refused", "no_source", "cut_off"):
         assert private not in whole
+
+
+def test_a_check_that_crashed_in_its_pack_is_not_sent() -> None:
+    crashed = check("crashed", CheckStatus.FOUND, facts=("It failed",), problem="KeyError")
+    full = check("target", CheckStatus.FOUND, facts=("A fact",))
+    request = request_for(investigation_of(START, crashed, full))
+
+    assert [item["question"] for item in request.data["checks"]] == ["Question of target?"]
+    assert request.data["sentences"] == {"S1": "A fact."}
+
+
+def test_each_fact_is_sent_once() -> None:
+    sent = request_for(INVESTIGATION).data_as_sent
+
+    assert sent.count("A fact") == sent.count("is an administrator") == 1
 
 
 def test_each_sentence_is_offered_with_a_number() -> None:
@@ -219,9 +231,9 @@ def test_each_sentence_is_offered_with_a_number() -> None:
 
     assert list(sentences) == ["S1", "S2", "S3", "S4", "S5", "S6", "S7"]
     assert sentences["S3"] == HISTORY
-    assert sentences["S6"] == "Account 'tomas' is an administrator"
-    assert sentences["S7"].startswith('The search for "Question of afterwards?" looked')
-    assert "It found none." in sentences["S7"]
+    assert sentences["S6"] == "Account 'tomas' is an administrator."
+    assert sentences["S7"].startswith('One search for "Question of afterwards?", about 11:00')
+    assert "no other records that this person may see." in sentences["S7"]
     schema = request.body["response_format"]["json_schema"]["schema"]
     assert schema["properties"] == {
         "sentences": {
@@ -244,10 +256,11 @@ def test_the_chosen_sentences_come_back_in_the_order_of_the_model() -> None:
     outcome = explained_by(chooses("S6", "S3"), max_calls=1)
 
     assert [(claim.text, claim.checks) for claim in outcome.claims] == [
-        ("Account 'tomas' is an administrator", ("target",)),
+        ("Account 'tomas' is an administrator.", ("target",)),
         (HISTORY, ("history",)),
     ]
     assert (outcome.problem, outcome.reason, outcome.removed) == (None, None, 0)
+    assert outcome.offered == 7
     assert outcome.origin is not None
     assert (outcome.origin.model, outcome.origin.version) == (MODEL, VERSION)
     assert outcome.origin.instructions_version == instructions_version(INSTRUCTIONS)
@@ -291,8 +304,8 @@ def test_a_wrong_number_is_left_out_and_counted(
 
 ADDED = [
     'The check "Question of refused?" failed. Its question is not answered.',
-    'The check "Question of cut_off?" is not complete, so there can be more.'
-    " Searches with more results than were read: 1 of 1.",
+    'The check "Question of cut_off?" did not run in full. Of its searches, 1 of 1 found more than'
+    " could be read. At least 1 other record was read.",
 ]
 
 
@@ -301,7 +314,7 @@ def test_a_check_that_is_not_full_is_added_by_code_and_not_offered() -> None:
 
     assert [claim.text for claim in outcome.added] == ADDED
     assert [claim.checks for claim in outcome.added] == [("refused",), ("cut_off",)]
-    assert "not complete" not in request_for(INVESTIGATION).data_as_sent
+    assert "in full" not in request_for(INVESTIGATION).data_as_sent
 
 
 @pytest.mark.parametrize(
@@ -314,6 +327,9 @@ def test_it_is_added_also_when_there_is_no_explanation(answer: Answer) -> None:
     assert outcome.claims == ()
     assert outcome.problem is not None
     assert [claim.text for claim in outcome.added] == ADDED
+    assert outcome.offered == 7
+    # The model was asked, so a person must be able to see which one.
+    assert outcome.origin is not None
 
 
 def test_the_model_is_not_asked_when_there_is_nothing_to_choose() -> None:
@@ -324,6 +340,7 @@ def test_the_model_is_not_asked_when_there_is_nothing_to_choose() -> None:
 
     assert_no_claims(outcome, ExplanationProblem.NO_ANSWER, "nothing to choose from")
     assert [claim.checks for claim in outcome.added] == [("refused",)]
+    assert (outcome.origin, outcome.offered) == (None, 0)
 
 
 # Why there is none
@@ -334,7 +351,7 @@ def test_without_a_model() -> None:
 
     assert_no_claims(outcome, ExplanationProblem.NO_MODEL, "No model is set up")
     assert [claim.text for claim in outcome.added] == ADDED
-    assert outcome.origin is None
+    assert (outcome.origin, outcome.offered) == (None, 7)
 
 
 def test_nothing_listens_at_the_address() -> None:
@@ -430,6 +447,7 @@ def test_a_fault_of_our_own_is_a_reason_too(
 
     assert_no_claims(outcome, ExplanationProblem.NO_ANSWER, "RuntimeError")
     assert secret not in str(outcome)
+    assert outcome.origin is None
 
 
 def test_the_log_has_the_reason_and_no_text_of_the_server(
@@ -473,6 +491,19 @@ def test_an_input_that_is_too_long_is_not_sent() -> None:
         assert len(server.requests) == 1
 
     assert_no_claims(outcome, ExplanationProblem.TOO_LARGE, "20000 characters")
+    # Nothing was sent, so no model has answered.
+    assert (outcome.origin, outcome.offered) == (None, 1)
+
+
+def test_the_client_refuses_a_long_input_itself() -> None:
+    async def run() -> None:
+        async with ModelClient(server.settings(max_input_characters=1_000)) as client:
+            await client.ask("x" * 500, "y" * 501, {})
+
+    with stand_in_server(chooses("S1")) as server:
+        with pytest.raises(model_client.ModelError, match="1000 characters"):
+            asyncio.run(run())
+        assert server.requests == []
 
 
 def test_the_input_limit_counts_the_instructions_and_the_evidence() -> None:
@@ -491,8 +522,8 @@ def test_all_sentences_are_offered_while_they_fit() -> None:
         outcome = ask(server, investigation_of(START, many, failed))
         (request,) = server.requests
 
-    assert len(request.data["sentences"]) == 400
-    assert [claim.text for claim in outcome.claims] == ["Fact number 399"]
+    assert len(request.data["sentences"]) == outcome.offered == 400
+    assert [claim.text for claim in outcome.claims] == ["Fact number 399."]
     assert [claim.checks for claim in outcome.added] == [("refused",)]
 
 

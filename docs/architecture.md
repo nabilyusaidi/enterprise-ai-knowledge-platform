@@ -208,7 +208,7 @@ The checks `who_acted` and `was_planned` give facts to a person. They apply to a
 - **The result never says that a change was not planned.** A time that does not fit is shown as that, because the list can be incomplete. An update that fits does not show that the change is harmless.
 - **No verdict depends on them.** The rules look at every alert that a check finds, and what was missing for a verdict names every failed check. So these two checks send no request to Wazuh, and a crash becomes a fact in their result. Its status is then still "found". The pattern `automatic_update` was there before and reads the planned work itself.
 - **The price of that:** `who_acted` cannot see whether `just_before` failed. Its text always says that there can be more leads if that check failed or is incomplete.
-- **The claim check does not know that a lead is no proof.** A claim such as "the change was made by 'tomas'" can pass when it cites `who_acted`, because the name is a whole value in the facts. This is the limit under [What this check cannot see](#citations). The single words of a command or a longer name in the facts prove nothing: after `echo approved by ines 500 times`, the claim "There were 500 failures" is removed. Nothing calls the claim check now: the model writes no claims, and code shows the facts of `who_acted` as they are, with the words "not proof".
+- **The claim check does not know that a lead is no proof.** A claim such as "the change was made by 'tomas'" can pass when it cites `who_acted`, because the name is a whole value in the facts. This is the limit under [What this check cannot see](#citations). The single words of a command or a longer name in the facts prove nothing: after `echo approved by ines 500 times`, the claim "There were 500 failures" is removed. Nothing calls the claim check now: the model writes no claims, and code writes each fact of `who_acted` as a sentence, and the ones with leads say "not proof".
 
 ### How the verdict is suggested
 
@@ -314,7 +314,7 @@ Rules 5503 and 5551 name no account when the account does not exist. The 5710 al
 
 ## Reports a person can trust
 
-The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). The age of the data, failed and incomplete searches, and the citations of our own rules are built (#113). Saved reports and withdrawing (#114), the model's text (#115) and actions on changed evidence (#117) are not.
+The rules for a report on one alert. The exact values are in [interfaces.md](interfaces.md#reports). The age of the data, failed and incomplete searches, and the citations of our own rules are built (#113). Saved reports and withdrawing (#114), showing an explanation (#115) and actions on changed evidence (#117) are not.
 
 ### Age of the data
 
@@ -340,11 +340,11 @@ The rules for a report on one alert. The exact values are in [interfaces.md](int
 
 **Code writes every sentence of an explanation. The model only chooses the most important ones and their order** (decided on 2027-01-02). Rules for the model's own sentences were tried first, and let a false sentence through.
 
-- **Code writes** each fact of a check that ran in full. When such a check has one search, code also writes what was searched, the time range, the count or "none", and up to when that is known.
+- **Code writes** one sentence for each fact, and one for each search that ran in full: what was searched, the time range, the count or "none", and up to when that is known. The pack gives the words for each search, so the engine knows no rule numbers. Each sentence names its check, and the records that it rests on.
 - **The model answers only with numbers of these sentences**, at most 5. Nothing else that it writes is shown, stored or logged.
-- **A check that failed or is incomplete is never left to the model.** Code always adds a sentence about it, also without a model. Text in an alert could otherwise influence the model to leave it out.
+- **That a check failed or is incomplete is never left to the model.** Code always adds a sentence about it, also without a model. What such a check did find is offered to the model. Text in an alert could otherwise influence the model to leave it out.
 - **The page must always show all checks below the explanation.** The chosen sentences are a selection and not a verdict. The report says next to them that the model only chose them.
-- **What code cannot check:** whether the model chose what matters. It can choose five harmless facts and leave out the worst one. A fact can also hold text of an attacker, such as a command, or a rule title that Wazuh made from the log. It stays one line, but that line can hold a false sentence.
+- **What code cannot check:** whether the model chose what matters. It can choose five harmless facts and leave out the worst one. A fact can also hold text of an attacker, such as a command, or a rule title that Wazuh made from the log. Line breaks and long blank parts are written out, but the text can still hold a false sentence.
 
 The function `explain` does this. No report shows an explanation yet (#115). The form of each sentence is in [interfaces.md](interfaces.md#explanation).
 
@@ -404,11 +404,11 @@ Nothing of this is built yet. The reasons and the remaining risks are in [the re
 
 ### Model and instructions
 
-Each text and each proposed action stores which model wrote it, the exact version of the model and its settings, and the version of the instructions. When no model was used, it says so. The version of the rules is stored with the suggested verdict. `explain` returns these values for a text. Storing them is not built yet.
+Each explanation stores which model chose its sentences, and each proposed action stores which model proposed it. With it go the exact version of the model, its settings and the version of the instructions. When no model was asked, it says so. The version of the rules is stored with the suggested verdict. `explain` returns these values for an explanation. Storing them is not built yet.
 
 - **Where the model runs** (decided on 2027-01-02): an open model on our own graphics card with vLLM. The first one to try is `Qwen/Qwen3-8B-AWQ`. The [guide](setup/model.md) starts it.
 - **Only the server of the settings is asked.** An unencrypted connection is allowed only to the same computer. Every other address needs https, with a certificate from the authority in the settings. Redirects and proxies are not used.
-- **What the model gets:** the checks that ran in full, with their evidence, and the sentences to choose from. It does not get the verdict, the failed or incomplete checks, or any tool.
+- **What the model gets:** the sentences to choose from, and the questions and found records of the checks that ran in full. It also gets the investigated record, and each fact once, as a sentence. A check that failed in part adds only its sentences. It does not get the verdict, any tool, or the sentences that code adds about failed and incomplete checks.
 - **The version is part of the name** the server must use for the model, so a server that was started with another version refuses the question. The server cannot prove which files it loaded.
 - **No wrong statement may change a person's decision** (decided on 2027-01-02). That is why code writes the sentences. A person also reads the explanations of at least 15 of the 16 building cases before they are used. That is not done yet.
 

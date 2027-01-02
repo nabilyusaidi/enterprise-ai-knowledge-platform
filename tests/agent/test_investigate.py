@@ -435,6 +435,28 @@ def test_the_status_of_a_check(
     assert run(given, retriever=Sensors(answers=answers)).results[0].status is status
 
 
+def test_a_result_keeps_the_words_and_the_sources_of_its_plan() -> None:
+    source = cite(RECENT)
+    plan = CheckPlan(
+        facts=("A fact",),
+        searches=(query(), query(SECOND)),
+        descriptions=("First", "Second"),
+        sources=(source,),
+    )
+    broken = CheckPlan(facts=("It failed",), problem="KeyError")
+    answers = {SECOND: TemporaryRetrievalError("Busy")}
+    checks = (
+        Check(name=name, question="What else?", planner=lambda _, plan=plan: plan)
+        for name, plan in (("a", plan), ("b", broken))
+    )
+    results = run(*checks, retriever=Sensors(answers=answers), harmless=()).results
+
+    assert [search.description for search in results[0].searches] == ["First", "Second"]
+    assert results[0].sources == (source,)
+    # Not "failed", because that would be named as missing for the verdict.
+    assert (results[1].status, results[1].problem) == (CheckStatus.FOUND, "KeyError")
+
+
 def test_a_failed_search_does_not_stop_the_others_of_its_check() -> None:
     answers = {FIRST: TemporaryRetrievalError("x")}
 

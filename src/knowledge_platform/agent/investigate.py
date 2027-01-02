@@ -177,12 +177,20 @@ class _Runner:
                 problem=str(error),
             )
         # One after the other, so that one investigation never floods the source.
-        searches = tuple([await self._search(check.name, search) for search in plan.searches])
+        outcomes = [await self._search(check.name, search) for search in plan.searches]
+        searches = tuple(
+            outcome.model_copy(update={"description": description})
+            for outcome, description in zip(
+                outcomes, plan.descriptions or (None,) * len(outcomes), strict=True
+            )
+        )
         return CheckResult(
             name=check.name,
             question=check.question,
             status=_status(searches, applies=plan.applies),
             facts=plan.facts,
+            sources=plan.sources,
+            problem=plan.problem,
             searches=searches,
             known_until=_known_until(searches),
         )
