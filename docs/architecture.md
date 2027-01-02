@@ -426,6 +426,8 @@ Both share PostgreSQL (layer 4), which also holds the job table. The API hands w
 
 An approved or automatic action that calls an outside system (for example creating an ITSM ticket) is added as a job and carried out by the worker through the pack's connector (proposed). A failed call can then be retried without a person approving it again. Each action carries a unique key, and the connector checks for it before acting, so a retry never creates the same ticket twice.
 
+The result of an action that ran is always saved. A try is logged before it runs, and starts only when its result still fits in the case: at most 100 steps and 4 MB (decided on 2027-01-02). A value that cannot be stored is left out, and the receipt says so. A result that does not fit the case waits for a person to check it. The rules are in [interfaces.md](interfaces.md#limits-of-a-saved-action).
+
 ### Sessions
 
 The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process. The store is built (`api/sessions.py`), but nobody can sign in yet (#135).
