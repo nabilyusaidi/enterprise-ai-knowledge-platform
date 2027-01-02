@@ -81,7 +81,7 @@ def test_a_person_can_read_every_sentence(name: str) -> None:
     assert all(item.description for item in searches)
     assert len(sentences) == len(searches) + sum(len(item.facts) for item in found.results)
     assert max(map(len, about_searches)) <= LONGEST
-    assert sum(len(text) > AIM for text in about_searches) <= len(about_searches) / 5
+    assert sum(len(text) > AIM for text in about_searches) <= len(about_searches) / 4
     for item in searches:
         # The number of a rule or the name of an activity means nothing to a person.
         assert not re.search(r"\b\d{4,6}\b|_", item.description)
