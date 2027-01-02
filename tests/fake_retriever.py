@@ -1,6 +1,6 @@
 """A retriever that searches a list in memory, by the rules in docs/interfaces.md."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from decimal import Decimal
 
@@ -14,21 +14,31 @@ from knowledge_platform.core import (
     RecordEvidence,
     RecordQuery,
     SearchResults,
+    SourceRef,
     check_filters,
 )
 from knowledge_platform.core.fields import fits_type
 
 
 class FakeRetriever:
-    def __init__(self, field_list: FieldList, records: Iterable[Record]) -> None:
+    def __init__(
+        self,
+        field_list: FieldList,
+        records: Iterable[Record],
+        source_hashes: Mapping[SourceRef, bytes] | None = None,
+    ) -> None:
         self._field_list = field_list
         self._types = {spec.name: spec.type for spec in field_list.specs}
         self._records = tuple(records)
+        self._source_hashes = dict(source_hashes or {})
 
     async def search_records(self, query: RecordQuery) -> SearchResults[RecordEvidence]:
         found = self._matching(query)
         return SearchResults[RecordEvidence](
-            evidence=tuple(RecordEvidence(record=record) for record in found[: query.limit]),
+            evidence=tuple(
+                RecordEvidence(record=record, source_hash=self._source_hashes.get(record.ref))
+                for record in found[: query.limit]
+            ),
             has_more=len(found) > query.limit,
         )
 

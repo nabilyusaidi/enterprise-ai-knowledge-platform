@@ -138,6 +138,7 @@ Rules:
 
 - **Every query needs `access_labels`**, the labels the person may see. There is no default, and an empty set is rejected. Items with any other label are never returned or counted. In a live search, Wazuh decides as well: see [Live alerts from Wazuh](#live-alerts-from-wazuh).
 - **Every result has a `citation`**: the `ref` of the record. Its `passage` is always empty now. It stays because every stored action has it, and older ones can hold a number.
+- **A result of a live search carries `source_hash`**, the hash of the item as its source sent it. Save it with the evidence, so that the copy can be compared later. It is `None` in a search of our own database, which does not know how the source sent the item. It is left out of JSON and of `repr`.
 - **`has_more` is true when the limit cut the list short**, so a partial list is never taken for the whole one. The limit is 1 to 100.
 - **A search has a maximum size:** 20 filters, 50 kinds, 100 values in one `any_of` and 1,000 characters in a filter text, a kind or a source. A larger one is refused before it reaches the database. In our own database a search also stops at the time limit in the settings, and after about 70 seconds at the latest.
 - **A failed search raises `RetrievalError`.** It is a `TemporaryRetrievalError` when trying again later can help, for example after a timeout. Only the live search makes that difference. The message never contains search text or details from the source.
@@ -239,6 +240,7 @@ One request asks for up to 100 alerts (`MAX_FETCHED_IDS`) as the person of the l
 - **Only `confirms` with the saved hash shows that a saved alert may be read.** Two alerts can have the same id, one of them hidden from this person. Another hash then means either that the alert changed or that it is another alert, and the answer does not tell which.
 - **An alert of another `instance` is never confirmed**, because another Wazuh server can use the same id. Another `source` raises `RetrievalError`.
 - **`source_hash`** is the SHA-256 of the alert as Wazuh sent it, as 32 raw `bytes` and not as text. It is made from `json.dumps(source, sort_keys=True)` in Python. This form must not change, because saved hashes would no longer fit. A whole number of more than 20 digits is written as text. A role that hides or masks fields in Wazuh changes what is sent, so that person gets another hash.
+- **`check_saved` answers for saved alerts**, in the same single request. It follows the contract `SourceChecker`, see [Reading saved evidence](#reading-saved-evidence). It says `unchanged` when `confirms` is true, and otherwise `not_confirmed`. It never says `changed`.
 - **Wazuh shows a change after up to 5 seconds**, the refresh time in its index template. Until then a deleted or newly restricted alert can still be read.
 
 ## Sessions
@@ -596,7 +598,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing and reading evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -661,12 +663,12 @@ checked.claims, checked.removed
 | `saved_at` | When it was stored, set by the database |
 
 - **Two hashes, because our mapping can change.** A new mapping changes the copy we would make today, but not the alert in Wazuh. Only the hash of the source decides whether an alert "changed since".
-- **The search has to supply the hash of the source.** Today `search_records` returns mapped records only, and `fetch_alerts` returns the hash too. #114 adds the hash to each piece of evidence, made where the raw alert is still known.
-- **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids). Nothing uses it yet. #114 and #117 will.
+- **The live search supplies the hash of the source**, as `source_hash` of each piece of evidence. `NewEvidence` refuses evidence that carries another hash than the one it is saved with.
+- **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids).
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
-- **Assets are saved the same way.** Their file is read again to compare. A runbook cannot be saved as evidence now, because evidence is always a record.
+- **Assets are saved the same way**, but they are not compared yet: their saved access label decides. A runbook cannot be saved as evidence now, because evidence is always a record.
 
-Storing it is built. The functions are in `knowledge_platform.storage`, and nothing uses them yet. Each one that reads or writes uses the caller's transaction.
+Storing it is built. The functions are in `knowledge_platform.storage`. Only `read_saved_evidence` uses one of them yet, see [Reading saved evidence](#reading-saved-evidence). Each one that reads or writes uses the caller's transaction.
 
 | Function | What it does |
 | --- | --- |
@@ -680,8 +682,8 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 | `damaged` | Ids of copies that do not fit their hash, or are not a possible piece of evidence. The log names them too. They do not depend on the labels, because the label in a damaged copy cannot be trusted |
 | `unavailable` | Ids that are not stored, or whose access label the person lacks. The two are not told apart |
 
-- **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so nothing may show a copy before that check is built (#114).
-- **Only the copy has a hash that is checked.** A damaged hash of the source makes an alert look changed. Damaged times are not noticed.
+- **The label is only the first check.** It is the one from when the evidence was saved. `load_evidence` does not ask Wazuh whether the person may still read the alert, so only `read_saved_evidence` may call it. A test fails when other code does.
+- **Only the copy has a hash that is checked.** A damaged hash of the source hides the alert, because Wazuh then cannot confirm it. Damaged times are not noticed.
 - **The order of the fields is not kept**, because the JSON has sorted keys.
 - **A change to `RecordEvidence` must still read older copies.** If not, they all look damaged. A test reads the first stored form.
 - **A stored passage of a document counts as a damaged copy**, because its type was removed (#125). Its id is in `damaged` and in the log, and the other copies in the list still load.
@@ -689,6 +691,49 @@ Storing it is built. The functions are in `knowledge_platform.storage`, and noth
 - **A copy that would not read back unchanged is refused**, for example one with half of a surrogate pair. The hash of the source accepts such text, because a source can send it.
 - **Errors leave out the content.** `save_evidence` raises `EvidenceNotSavedError` without the database error, which holds the copy. `is_outage` says whether the database could not be used at all.
 - **Evidence is kept for 12 months after `saved_at`** (decided on 2027-01-01). The platform's account cannot set that time. The clean-up is not built, so nothing is deleted yet. It will need an account or a function with the right to delete. A table that points to saved evidence must not stop that delete.
+
+#### Reading saved evidence
+
+All saved evidence is read through one function, `read_saved_evidence` of `knowledge_platform.retrieval`. The queue, the approval and the saved reports do not use it yet (#117, #114).
+
+```python
+found = await read_saved_evidence(
+    engine,
+    evidence_ids,
+    AlertSearch(indexer),  # with the login of the person who is looking
+    access_labels=access_labels,
+)
+```
+
+It returns one `CheckedEvidence` for each id, in the order asked, each one once. It has the `evidence_id`, a `state`, and the copy in `saved`, which is `None` unless the person may read it.
+
+| `state` | Copy | Meaning |
+| --- | --- | --- |
+| `unchanged` | yes | The source confirms that this person may read the item, and it is the same |
+| `changed` | yes | The same item has changed, and this person may certainly still read it |
+| `not_compared` | yes | This source goes by its saved label. The person has the saved label, and nothing was compared |
+| `not_confirmed` | no | No access, deleted, never saved, or in doubt. These are not told apart |
+| `no_answer` | no | The source did not answer, or no time was left to ask it. Trying again can help |
+| `check_failed` | no | The source refused the question, its answer cannot be used, or nobody can be asked about this source |
+| `damaged` | no | The saved copy does not fit its own hash, or cannot be read |
+
+- **The source is asked through `SourceChecker`**, a contract in `core` with a `source`, the `sources_by_label` and the method `check_saved`. It gets each `SavedItem` (`ref` and `source_hash`) and answers with a `SourceState`. It names nothing of Wazuh.
+- **As few questions as possible**, one after the other, and never one for each item. An item that was saved several times is asked about once.
+- **When one question fails, only its items are hidden.** The others keep their state. This also happens when the answer is too large, for example with very long alerts.
+- **Items for which no time was left** are `no_answer`, and the source is not asked about them.
+
+| Limit for one page | Value | What happens |
+| --- | --- | --- |
+| Different items to ask about (`MAX_ASKED`) | 1,000 | More is a `ValueError`. Repeats and the asset list do not count |
+| Different items in one question (`ITEMS_PER_QUESTION`) | 100 | More are asked in the next question |
+| All ids, with repeats and the asset list (`MAX_EVIDENCE`) | 5,000 | More is a `ValueError`, before anything is loaded |
+| Time for the database and all questions together | 15 seconds by default | The items that are left are `no_answer` |
+
+- **The saved label is checked first.** Without it the evidence is `not_confirmed`, and the source is not asked about it.
+- **Wazuh never gives `changed` today.** Another hash under the same id can be the changed alert, or another alert while the saved one is hidden. So an alert that changed is `not_confirmed`. To be certain, the index and the document id of the alert must be saved too. A role that hides or masks fields gives another hash as well, and the saved copy would show those fields, so that has to be ruled out first.
+- **Evidence that does not come from Wazuh keeps its saved access label for now** (decided on 2027-01-02). The checker of the pack names these sources in `sources_by_label`, so a single call cannot choose them. For the Wazuh pack this is `AlertSearch`, with the asset list only. A source that the checker does not name is hidden, and the log has the number of these and the id of the first. A checker that names its own source there is a `ValueError`.
+- **One time limit** covers the database and the source, 15 seconds by default. The database connection is given back before the source is asked.
+- **A database that cannot be read raises `RetrievalError`**, or `TemporaryRetrievalError` when trying again can help. Errors and logs hold ids, the name of the source and the kind of error, never content.
 
 ### Withdrawal
 

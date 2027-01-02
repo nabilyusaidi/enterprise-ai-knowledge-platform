@@ -1,5 +1,6 @@
 """The retrieval contract: ask for evidence, and get it back with its source."""
 
+from collections.abc import Iterable, Mapping, Set
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated, Protocol, Self
@@ -33,6 +34,8 @@ MAX_FILTER_TEXT = 1000
 type AccessLabels = Annotated[frozenset[AccessLabel], Field(min_length=1)]
 type ShortText = Annotated[RequiredText, Field(max_length=MAX_FILTER_TEXT)]
 type Kinds = Annotated[frozenset[ShortText], Field(max_length=MAX_KINDS)]
+# SHA-256 of an item as its source sent it, before mapping.
+type SourceHash = Annotated[bytes, Strict(), Field(min_length=32, max_length=32)]
 type Limit = Annotated[int, Strict(), Field(ge=1, le=MAX_RESULTS)]
 
 
@@ -131,18 +134,6 @@ class RecordQuery(ReadOnlyModel):
         return self
 
 
-class DocumentQuery(ReadOnlyModel):
-    """Left from the removed document search, because `investigation.py` still names it.
-
-    No retriever can run it, so a check that asks for it fails.
-    """
-
-    access_labels: AccessLabels
-    text: RequiredText
-    kinds: Kinds = frozenset()
-    limit: Limit
-
-
 class Citation(ReadOnlyModel):
     """Points back to a record.
 
@@ -154,7 +145,13 @@ class Citation(ReadOnlyModel):
 
 
 class RecordEvidence(ReadOnlyModel):
+    """`source_hash` is None when the search does not know how the source sent the item.
+
+    It is left out of JSON, so the stored form of a copy does not change.
+    """
+
     record: Record
+    source_hash: SourceHash | None = Field(default=None, exclude=True, repr=False)
 
     @property
     def access_label(self) -> str:
@@ -190,4 +187,47 @@ class Retriever(Protocol):
 
     async def count_records(self, query: RecordQuery) -> int:
         """Count every match, also one that cannot be read. `limit` is ignored."""
+        ...
+
+
+class SavedItem(ReadOnlyModel):
+    """An item that was saved earlier, with the hash that it had then."""
+
+    ref: SourceRef
+    source_hash: SourceHash
+
+
+class SourceState(StrEnum):
+    """What a source says now about a saved item, to one person.
+
+    `CHANGED` only when it is certain that this is the same item, and that the person may read all
+    of it. Every doubt is `NOT_CONFIRMED`: the item is gone, restricted, or perhaps another one.
+    """
+
+    UNCHANGED = "unchanged"
+    CHANGED = "changed"
+    NOT_CONFIRMED = "not_confirmed"
+
+
+class SourceChecker(Protocol):
+    """Asks one source, as one person, whether that person may still read saved items."""
+
+    @property
+    def source(self) -> str:
+        """The `source` in the `ref` of every item it can be asked about."""
+        ...
+
+    @property
+    def sources_by_label(self) -> Set[str]:
+        """The sources next to this one that nobody can ask, so that the saved label decides.
+
+        Each pack names them in one place. Code that reads saved evidence cannot choose them.
+        """
+        ...
+
+    async def check_saved(self, items: Iterable[SavedItem]) -> Mapping[SavedItem, SourceState]:
+        """Answer for every item, in one request. They have at most 100 different `ref`s.
+
+        Raises RetrievalError when the source refuses, does not answer or leaves something out.
+        """
         ...
