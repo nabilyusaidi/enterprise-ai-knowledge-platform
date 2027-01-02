@@ -8,7 +8,7 @@ ARG WAZUH_SIGNER_FINGERPRINT=0DCFCA5547B19D2A6099506096B3EE5F29111145
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       ca-certificates curl gnupg openssh-server rsyslog sshpass sudo \
- && curl --fail --silent --show-error --max-time 30 --output /tmp/wazuh.asc \
+ && curl --fail --silent --show-error --retry 3 --max-time 30 --output /tmp/wazuh.asc \
       https://packages.wazuh.com/key/GPG-KEY-WAZUH \
  && export GNUPGHOME=/tmp/gnupg && mkdir --mode=0700 "$GNUPGHOME" \
  && gpg --batch --import /tmp/wazuh.asc \

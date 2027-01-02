@@ -19,6 +19,10 @@ LAB_FOLDER = Path(__file__).parents[1] / "deploy" / "wazuh" / "lab"
 SCRIPT = LAB_FOLDER / "run_situation.py"
 BUILD_TIMEOUT_SECONDS = 300
 DOCKER_TIMEOUT_SECONDS = 60
+# A killed test run skips its clean-up. The container then ends by itself after this time.
+MACHINE_LIFETIME_SECONDS = 600
+# Finds what a killed run left behind: docker ps --filter label=lab-machine-test
+LEFTOVER_LABEL = "lab-machine-test"
 
 
 def load_script() -> ModuleType:
@@ -222,7 +226,10 @@ def lab_image() -> Iterator[str]:
         pytest.skip(reason)
     tag = f"lab-machine-test:{uuid4().hex}"
     try:
-        docker("build", "--tag", tag, str(LAB_FOLDER), timeout=BUILD_TIMEOUT_SECONDS)
+        docker(
+            *("build", "--tag", tag, "--label", LEFTOVER_LABEL, str(LAB_FOLDER)),
+            timeout=BUILD_TIMEOUT_SECONDS,
+        )
     except subprocess.CalledProcessError as error:
         pytest.fail(f"The lab image was not built:\n{error.stdout[-2000:]}")
     yield tag
@@ -234,10 +241,14 @@ def ssh_machine(lab_image: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str
     """A lab machine with only its SSH server, without any network. It signs in to itself."""
     name = f"lab-machine-test-{uuid4().hex}"
     monkeypatch.setenv("LAB_PASSWORD", secrets.token_urlsafe(24))
-    start = 'echo "maria:${LAB_PASSWORD}" | chpasswd; exec /usr/sbin/sshd -D -e'
+    start = (
+        'echo "maria:${LAB_PASSWORD}" | chpasswd; '
+        f"exec timeout {MACHINE_LIFETIME_SECONDS} /usr/sbin/sshd -D -e"
+    )
     try:
         docker(
-            *("run", "--detach", "--init", "--name", name, "--network", "none"),
+            *("run", "--detach", "--rm", "--init", "--name", name, "--network", "none"),
+            *("--label", LEFTOVER_LABEL),
             *("--add-host", "db-01:127.0.0.1", "--env", "LAB_PASSWORD"),
             *(lab_image, "bash", "-ceu", start),
         )
@@ -247,6 +258,7 @@ def ssh_machine(lab_image: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str
         )
         yield name
     finally:
+        # With --force this is no error when the container is already gone.
         docker("rm", "--force", name)
 
 
