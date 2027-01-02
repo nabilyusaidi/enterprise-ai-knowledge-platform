@@ -50,6 +50,12 @@ Chosen during the build:
 - One person who signs in many times can take all the places. A limit for each person belongs with the sign-in route, because the store does not know names.
 - The store needs Linux, because its clock also counts the time that the machine sleeps.
 
+**Added on 2027-01-02**
+
+- The sign-in exists. The project owner decided that a person has at most 3 sessions, and that a fourth sign-in ends the oldest one. The store itself counts them by the name of the login, so the sentence above about the sign-in route no longer applies.
+- The app calls `remove_ended()` every 60 seconds.
+- The counts of wrong passwords are kept in the same memory. They need one process too, and a restart clears them.
+
 **What would make us change this**
 
 - One API process is no longer enough.

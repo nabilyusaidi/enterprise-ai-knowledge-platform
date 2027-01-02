@@ -88,7 +88,7 @@ The Wazuh pack can also search alerts directly in Wazuh ([0009](decisions/0009-a
 - **It follows the same contract as the search in our database**, so a checklist works with either. The differences are in [interfaces.md](interfaces.md#live-alerts-from-wazuh).
 - **A search that Wazuh refuses, cuts short or does not answer is an error**, never an empty result.
 - **It can fetch up to 100 alerts by their ids in one request**, each with a hash of the alert as Wazuh sent it. An id comes back as "cannot be read" when its alert is deleted or this person may not see it. Saved evidence will use this.
-- **It is not connected to the API or the worker yet.** The worker still copies alerts from files into our database, until #126. Between two requests, a login is kept [in the memory of the API](#sessions).
+- **No route searches with it yet.** The API uses the same connection to check a login at the sign-in. The worker still copies alerts from files into our database, until #126. Between two requests, a login is kept [in the memory of the API](#sessions).
 
 ## Records and documents
 
@@ -428,9 +428,17 @@ An approved or automatic action that calls an outside system (for example creati
 
 ### Sessions
 
-The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process. The store is built (`api/sessions.py`), but nobody can sign in yet (#135).
+The API keeps the login of each signed-in person in its own memory and nowhere else ([0010](decisions/0010-sessions-in-memory.md)). A session ends after 30 minutes without use, after 8 hours in total, and when the person signs out. A restart signs everyone out. For this reason the API runs as one process.
 
-Every request needs a session, except those on a short list that holds only the health check. The check is around the whole app, so a new route is closed by itself. A second check refuses a change that another website sends. [interfaces.md](interfaces.md#what-every-request-must-pass) has the rules for both, and the settings of the cookie.
+A person signs in with their Wazuh name and password, and Wazuh checks them:
+
+1. The API counts the attempt for the name and for the address, and refuses it when one of them reached its limit.
+2. It asks Wazuh who is signed in, with the login of this person. That needs no right to read alerts.
+3. When Wazuh accepts the login, the API keeps it in a new session and sets the cookie. The fourth session of a person ends their oldest one.
+
+When Wazuh refuses the login later, for example after a changed password, the session ends and the person must sign in again. There are no logins from a company directory. [interfaces.md](interfaces.md#signing-in-and-out) has the answers, the limits and the settings.
+
+Every request needs a session, except those on a short list: the health check, the sign-in and the sign-out. The check is around the whole app, so a new route is closed by itself. A second check refuses a change that another website sends. [interfaces.md](interfaces.md#what-every-request-must-pass) has the rules for both, and the settings of the cookie.
 
 ## Code layout and import rules
 
@@ -499,4 +507,3 @@ These rules are checked in CI by import-linter (its rules are in `pyproject.toml
 | Which ITSM system to connect (open source or a free edition with API access) | Before the ITSM pack |
 | Roles, and which fields each role may see | Per use case, during app and API work |
 | Where the asset list comes from in a real deployment | During the Wazuh pack |
-| How a person signs in: the route and the limits on attempts. Where the login is kept is decided in [0010](decisions/0010-sessions-in-memory.md) | #135 |
