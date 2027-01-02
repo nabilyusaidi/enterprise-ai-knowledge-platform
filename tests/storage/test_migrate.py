@@ -35,19 +35,11 @@ CATALOG = text(
 
 @pytest.mark.anyio
 async def test_tables_in_the_code_match_the_migrations(owner_engine: AsyncEngine) -> None:
-    # Nothing uses these tables any more. A later migration drops them.
-    unused = {"documents", "chunks"}
-
-    def is_used(name: str | None, kind: str, _parents: object) -> bool:
-        return kind != "table" or name not in unused
-
     def differences(connection: Connection) -> list[object]:
-        context = MigrationContext.configure(connection, opts={"include_name": is_used})
-        return compare_metadata(context, metadata)
+        return compare_metadata(MigrationContext.configure(connection), metadata)
 
     async with owner_engine.connect() as connection:
         assert await connection.run_sync(differences) == []
-    assert not unused & set(metadata.tables)
 
 
 def test_a_document_without_embeddings_survives_the_migration(
@@ -70,7 +62,7 @@ def test_a_document_without_embeddings_survives_the_migration(
             )
         )
 
-    migrate(empty_database)
+    migrate(empty_database, revision="0009")
 
     with engine.connect() as connection:
         rows = connection.execute(text("SELECT text, section, embedding FROM chunks")).all()
@@ -78,6 +70,8 @@ def test_a_document_without_embeddings_survives_the_migration(
     engine.dispose()
     assert rows == [("whole", None, None)]
     assert waits
+    # The later steps accept such a document too.
+    migrate(empty_database)
 
 
 def test_a_document_with_its_embeddings_does_not_wait_after_the_migration(
@@ -101,7 +95,7 @@ def test_a_document_with_its_embeddings_does_not_wait_after_the_migration(
             )
         )
 
-    migrate(empty_database)
+    migrate(empty_database, revision="0009")
 
     with engine.connect() as connection:
         state = connection.execute(

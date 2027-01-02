@@ -101,6 +101,13 @@ def _explanation(error: DBAPIError) -> str | None:
             "The migration stopped and changed nothing. A stored value does not fit the new type"
             f" of its column, because it is an embedding of another size: {_one_line(cause)}"
         )
+    if isinstance(cause, psycopg.errors.DependentObjectsStillExist):
+        # This detail holds only names, such as the view that uses the table, and no stored data.
+        return (
+            "The migration stopped and changed nothing. Something else uses what this update"
+            f" deletes: {' '.join((cause.diag.message_detail or _one_line(cause)).split())}."
+            " What to do is in docs/setup/database.md."
+        )
     return (
         "The migration stopped and changed nothing. The database refused a step:"
         f" {_one_line(cause)}. What to do is in docs/setup/database.md."

@@ -1,8 +1,8 @@
 # Architecture
 
 - **Status:** Accepted
-- **Last updated:** 2027-01-01
-- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step. The code for the document search and the embeddings is gone. Their tables are still in the database, and nothing uses them (#125)
+- **Last updated:** 2027-01-02
+- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts. This document describes the present code, and is updated with each step. The document search and the embeddings, which the same record removes, are gone with their tables and their server (#125)
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -113,7 +113,8 @@ Ingestion stores each item once. A fingerprint of its content (a hash) detects a
 
 **What an older version left in the database** does not stop the worker:
 
-- **Documents, chunks and embeddings** stay in their tables until a later migration removes the tables (#125). An embedding that was still to be made is a mark in the row of its document, not a job, so nothing tries to make it.
+- **Documents, chunks and embeddings** are deleted with their tables by migration 0012. The runbook files are not touched.
+- **The position of the runbooks**, saved by the older worker, stays in its table. Nothing reads it.
 - **A waiting job that reads the runbooks** is tried once, fails with `UnknownSource` in the log, and is removed after 30 days like other failed jobs.
 - **A waiting job of a kind that this version does not know** is never started, and it holds up no other job. It stays in the table.
 
@@ -148,7 +149,7 @@ The Wazuh checklist, in its usual order:
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
 | 7 | Seen before | What did people decide on earlier alerts of this rule on this machine? | Shown as evidence only, and never changes the suggested verdict (decided on 2027-01-02). Proposed: approved decisions with the same `rule_id` and `machine`, by exact match. See [Earlier decisions](#earlier-decisions-check-7) | No |
-| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning. Shown as the conclusion, after the checks and the verdict, with a link to each file when its base address is set | Yes, in the result. No page shows it yet |
+| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number). Shown as the conclusion, after the checks and the verdict, with a link to each file when its base address is set | Yes, in the result. No page shows it yet |
 
 Twelve more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, five look for reasons against "noise" (`serious_alerts` to `on_source_attempts`), and the last two only inform a person:
 
@@ -438,8 +439,6 @@ The code runs as two processes from one codebase (decision record [0002](decisio
 | --- | --- | --- |
 | API | Layers 5, 6 and 7 for requests a person is waiting for: questions, approvals | Must answer in seconds |
 | Worker | Layers 2 and 3: pulling records from sources. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as the first read of a source |
-
-The embedding model runs in a server of its own, on the GPU ([0008](decisions/0008-embedding-model.md)). Neither process can call it, and #125 removes it.
 
 Both share PostgreSQL (layer 4), which also holds the job table. The API hands work to the worker by adding a job; no message broker is used. Job claiming must be safe when more than one worker runs.
 
