@@ -255,13 +255,15 @@ async def test_a_wazuh_that_refuses_shows_nothing(
     assert PRIVATE not in caplog.text
 
 
-def test_no_other_code_reads_saved_evidence() -> None:
+def test_no_other_code_loads_saved_evidence() -> None:
     """A second way could show a copy without asking its source."""
     package = Path(knowledge_platform.__file__).parent
     users = {
         path.relative_to(package).as_posix()
         for path in package.rglob("*.py")
-        if re.search(r"\bload_evidence\b|\bsaved_evidence\.c\b", path.read_text("utf-8"))
+        if re.search(
+            r"\bload_evidence\b|(import|select|FROM) saved_evidence\b", path.read_text("utf-8")
+        )
     }
 
     assert users == {
@@ -431,7 +433,28 @@ async def test_the_database_connection_is_free_while_the_source_is_asked(
     assert in_use == [0]
 
 
-async def test_a_database_that_holds_a_lock_counts_in_the_same_time_limit(
+async def test_the_source_gets_only_the_time_that_the_database_left(
+    app_engine: AsyncEngine, owner_engine: AsyncEngine
+) -> None:
+    (evidence_id,) = await save(app_engine, evidence())
+    limit, locked_seconds = timedelta(seconds=2), 1.2
+    source = SilentSource()
+    async with owner_engine.begin() as connection:
+        await connection.execute(text("LOCK TABLE saved_evidence IN ACCESS EXCLUSIVE MODE"))
+        task = asyncio.create_task(read(app_engine, source, evidence_id, time_limit=limit))
+        await asyncio.sleep(locked_seconds)
+        assert not source.was_asked.is_set()
+    await source.was_asked.wait()
+    asked_at = time.monotonic()
+
+    (found,) = await task
+
+    assert found.state is EvidenceState.NO_ANSWER
+    # With a limit of its own, the source would get 2 seconds.
+    assert time.monotonic() - asked_at < 1.5
+
+
+async def test_a_database_that_is_locked_is_stopped_by_the_time_limit(
     app_engine: AsyncEngine, owner_engine: AsyncEngine
 ) -> None:
     (evidence_id,) = await save(app_engine, evidence())

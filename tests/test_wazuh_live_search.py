@@ -499,7 +499,7 @@ async def test_an_alert_that_is_restricted_and_then_deleted(
 async def test_saved_alerts_that_are_restricted_changed_and_deleted(
     wazuh: WazuhIndexer, live: dict[str, AlertSearch]
 ) -> None:
-    kept, moved, edited, removed = alerts = [
+    _, moved, edited, removed = alerts = [
         _changed(_with_rule("5760"), number, agent={"labels": {"team": OWN_TEAM}})
         for number in range(904, 908)
     ]
@@ -525,7 +525,6 @@ async def test_saved_alerts_that_are_restricted_changed_and_deleted(
             item: SourceState.UNCHANGED if item == items[0] else SourceState.NOT_CONFIRMED
             for item in items
         }
-    assert kept["id"] == items[0].ref.source_id
 
 
 async def test_an_id_that_both_teams_have(

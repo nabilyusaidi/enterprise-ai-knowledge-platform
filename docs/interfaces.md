@@ -546,7 +546,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks and the check of claims are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome` and `Claim`. Storing and reading evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -613,7 +613,7 @@ checked.claims, checked.removed
 - **The live search supplies the hash of the source**, as `source_hash` of each piece of evidence. `NewEvidence` refuses evidence that carries another hash than the one it is saved with.
 - **Alerts can be fetched again by their ids**, many in one request, each with the hash of its source: see [Fetching alerts by their ids](#fetching-alerts-by-their-ids).
 - **An id that returns more than one alert** counts as the same when one of them fits the hash.
-- **Assets are saved the same way.** Their file is read again to compare. A runbook cannot be saved as evidence now, because evidence is always a record.
+- **Assets are saved the same way**, but they are not compared yet: their saved access label decides. A runbook cannot be saved as evidence now, because evidence is always a record.
 
 Storing it is built. The functions are in `knowledge_platform.storage`. Only `read_saved_evidence` uses one of them yet, see [Reading saved evidence](#reading-saved-evidence). Each one that reads or writes uses the caller's transaction.
 
@@ -666,7 +666,7 @@ It returns one `CheckedEvidence` for each id, in the order asked, each one once.
 | `damaged` | no | The saved copy does not fit its own hash, or cannot be read |
 
 - **The source is asked through `SourceChecker`**, a contract in `core` with a `source` and the method `check_saved`. It gets each `SavedItem` (`ref` and `source_hash`) and answers with a `SourceState`. It names nothing of Wazuh.
-- **One question for a whole page**, of at most 100 pieces of evidence (`MAX_EVIDENCE`). More is a `ValueError`. When the question fails, every item it was about is hidden.
+- **One question for a whole page**, of at most 100 pieces of evidence (`MAX_EVIDENCE`). More is a `ValueError`. When the question fails, every item it was about is hidden. This also happens when the answer is too large, for example with very long alerts, and then a smaller page can help.
 - **The saved label is checked first.** Without it the evidence is `not_confirmed`, and the source is not asked about it.
 - **Wazuh never gives `changed` today.** Another hash under the same id can be the changed alert, or another alert while the saved one is hidden. So an alert that changed is `not_confirmed`. To be certain, the index and the document id of the alert must be saved too. A role that hides or masks fields gives another hash as well, and the saved copy would show those fields, so that has to be ruled out first.
 - **Evidence that does not come from Wazuh keeps its saved access label for now** (decided on 2027-01-02). `sources_by_label` names these sources. A source in neither place is hidden, and the log names the id. A source that is asked and also listed there is a `ValueError`.

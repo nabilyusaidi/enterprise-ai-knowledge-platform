@@ -338,11 +338,11 @@ These three checks and the count of removed claims are built. No model is connec
 ### Evidence that changes
 
 - **The report keeps a copy of the evidence as it was shown**, with two hashes: one of the copy, and one of the item as its source sent it.
-- **When a report is opened,** the platform asks Wazuh for the alerts again, as the person who is looking. For each one the report says "the same", "changed since", or "could not be checked". The last one covers a deleted alert, a removed right and a Wazuh that does not answer, and the copy is then hidden.
+- **When a report is opened,** the platform asks Wazuh for the alerts again, as the person who is looking. For each one the report says "the same", "changed since", or "could not be checked". The last one covers a deleted alert, a removed right and a Wazuh that does not answer, and the copy is then hidden. "Changed since" cannot be given for an alert yet, see below.
 - **All saved evidence is read through one function**, `read_saved_evidence` in `retrieval` ([interfaces.md](interfaces.md#reading-saved-evidence)). It asks Wazuh once for a whole page of evidence. The function is built, and nothing calls it yet (#114, #117).
 - **When in doubt, the copy is hidden.** A changed alert and a hidden alert with the same id look the same today, so a changed alert is hidden too. "Changed since" needs the index and the document id of the alert, which are not saved yet.
 - **Evidence from another source, such as the asset list, keeps its saved access label for now** (decided on 2027-01-02).
-- **A changed alert does not change the decision.** The person sees the saved copy and the notice.
+- **A changed alert does not change the decision.** Once "changed since" can be given, the person sees the saved copy and the notice.
 - **A copy that no longer fits its own hash is not shown.** The report says that the saved evidence is damaged, and the log names it. Someone who can change the database as its owner can change the hash too, so this finds mistakes and not every attack.
 - **An action can be approved only while all its evidence can be read** (decided on 2027-01-01). When Wazuh is stopped, nothing can be approved.
 - **Saved actions keep a copy and both hashes too**, so that the person sees what has changed before approving. An action with changed evidence can be approved after that (decided on 2027-01-01).
