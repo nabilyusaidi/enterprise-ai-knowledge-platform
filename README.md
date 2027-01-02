@@ -36,7 +36,7 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 **Not built yet**
 
 - A screen, and API routes for alerts. The API has only the health check, the sign-in and the sign-out, so the searches and the checklist run from code and tests only.
-- Written reports, and a language model that explains the result.
+- Written reports, and the explanation in them. Code writes its sentences and a language model chooses the most important ones. That part is built, but it was tried only with a stand-in server.
 - Earlier investigations in the checklist. It does not use them yet.
 
 Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). Its code, its tables and the embedding server are gone. What an older install has to do is in the [upgrade note](docs/setup/worker.md#from-a-version-that-read-runbooks). The same record plans to remove the stored copy of the alerts.
@@ -70,6 +70,7 @@ The platform:
 - [Build and run the image](docs/setup/image.md), which starts the API in a container
 - [Run the worker](docs/setup/worker.md), which reads the sources into the database
 - [Load the samples](docs/setup/samples.md), to see it work with the saved alerts and asset list
+- [Run the language model](docs/setup/model.md), which needs an NVIDIA GPU. No report uses it yet
 - [Back up and restore the database](docs/setup/backups.md)
 
 The Wazuh lab:

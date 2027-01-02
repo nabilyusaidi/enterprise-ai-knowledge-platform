@@ -88,10 +88,27 @@ class CheckInput(ReadOnlyModel):
 
 
 class CheckPlan(ReadOnlyModel):
-    """What one check needs: facts from the record or from `earlier`, and searches to run."""
+    """What one check needs: facts read from the record itself or from `earlier`, and searches.
+
+    `sources` names the records besides the investigated one that the facts were read from.
+    `descriptions` says for each search in a few words what it looks for, without its time range.
+    `problem` is for a check that failed but must not change the verdict: its result is "found",
+    with a fact that says so, and a person still sees that the check failed.
+    """
 
     facts: tuple[RequiredText, ...] = ()
     searches: tuple[Search, ...] = ()
+    descriptions: tuple[RequiredText, ...] = ()
+    sources: tuple[Citation, ...] = ()
+    problem: RequiredText | None = None
+
+    @model_validator(mode="after")
+    def _parts_fit_together(self) -> Self:
+        if self.descriptions and len(self.descriptions) != len(self.searches):
+            raise ValueError("needs one description for each search, or none")
+        if self.problem is not None and (self.searches or not self.facts):
+            raise ValueError("a plan with a problem needs a fact and no searches")
+        return self
 
     @property
     def applies(self) -> bool:
@@ -115,10 +132,11 @@ class SearchOutcome(ReadOnlyModel):
 
     `known_until` is the end of the range or the newest record, whichever is earlier, and None
     when that is not known. `in_time` is false when the range is not over yet, or ends too long
-    after the newest record.
+    after the newest record. `description` says in words what the search looks for.
     """
 
     search: Search
+    description: RequiredText | None = None
     count: Count | None = None
     evidence: tuple[Evidence, ...] = ()
     has_more: bool = False
@@ -133,13 +151,19 @@ class SearchOutcome(ReadOnlyModel):
 
 
 class CheckResult(ReadOnlyModel):
-    """`text` is the result in words, for a person. No rule uses it."""
+    """`text` is the result in words, for a person. No rule uses it.
+
+    `sources` names the records besides the investigated one that the facts were read from.
+    `problem` says why the check has no answer. Its status is then "failed", or "found" when the
+    check must not change the verdict.
+    """
 
     name: FieldName
     question: RequiredText
     status: CheckStatus
     text: RequiredText | None = None
     facts: tuple[RequiredText, ...] = ()
+    sources: tuple[Citation, ...] = ()
     searches: tuple[SearchOutcome, ...] = ()
     problem: RequiredText | None = None
     known_until: UtcDatetime | None = None

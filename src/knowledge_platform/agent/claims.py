@@ -1,7 +1,7 @@
-"""Removes what a model wrote without support. The rules are in docs/architecture.md, Citations.
+"""Removes claims without support. The rules are in docs/architecture.md, Citations.
 
-Everything here is outside text: the model wrote the claims, and other people wrote what is in the
-records. Nothing in either can change a check or the verdict.
+Everything here is outside text: nothing vouches for the claims, and other people wrote what is in
+the records. Nothing in either can change a check or the verdict.
 """
 
 import re
@@ -97,7 +97,7 @@ _ORDINARY_WORDS = _word_set(
 
 
 class Claim(ReadOnlyModel):
-    """One statement of a model, with the evidence and the checks it says it comes from."""
+    """One sentence, with the evidence and the checks that it names as its sources."""
 
     text: Annotated[RequiredText, Field(max_length=MAX_CLAIM_TEXT)]
     citations: Annotated[tuple[Citation, ...], Field(max_length=MAX_SOURCES), FailFast()] = ()
@@ -109,7 +109,7 @@ class Claim(ReadOnlyModel):
 
 
 class Explanation(ReadOnlyModel):
-    """The answer of a model, before it is checked. It has no place for a verdict."""
+    """Claims that are not checked yet. There is no place for a verdict."""
 
     claims: Annotated[tuple[Claim, ...], Field(max_length=MAX_CLAIMS), FailFast()]
 

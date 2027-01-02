@@ -12,12 +12,15 @@ from knowledge_platform.core import (
     CheckInput,
     CheckPlan,
     CheckResult,
+    Citation,
     Filter,
     FilterOperator,
     Record,
     RecordCount,
     RecordQuery,
     describe_crash,
+    say_range,
+    say_time,
 )
 from knowledge_platform.packs.wazuh.alert_text import ROOT, adds_package
 from knowledge_platform.packs.wazuh.mapping import (
@@ -54,6 +57,7 @@ _MOST_VALUES = 100
 _MOST_NAMED = 3
 # Someone else can choose a name in an alert, so a long one is cut off.
 _LONGEST_NAME = 64
+_LONGEST_QUOTED = 90
 # Invisible and blank characters, and curly quotes, that `repr` leaves as they are.
 _ESCAPED = {
     code: f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
@@ -110,6 +114,20 @@ _KINDS_NEARBY = (
     frozenset({NEW_ACCOUNT}),
     FILE_ACTIVITIES,
     frozenset({SOFTWARE}),
+)
+
+# The words for a search, in the sentences that a person reads. They name what its filters mean.
+_SUCCESSFUL = "Successful SSH sign-ins"
+_FAILED = "Failed SSH sign-ins"
+_FAILED_KNOWN = "Failed SSH sign-ins with names that exist"
+_FAILED_UNKNOWN = "Failed SSH sign-ins with names that do not exist"
+_FILES_AND_SERVICES = "Changes of watched files and new services"
+_ADDRESSES = "addresses"
+_KINDS_NEARBY_IN_WORDS = (
+    "Administrator commands",
+    "New accounts",
+    _FILES_AND_SERVICES,
+    "Changes of software",
 )
 
 
@@ -256,18 +274,42 @@ def source_machines(
     return frozenset(surroundings.machine_at(address) for address in addresses) - {None, own}
 
 
+def _plan(
+    *described: tuple[str, RecordQuery | RecordCount], facts: tuple[str, ...] = ()
+) -> CheckPlan:
+    """Each search comes with the words for it, without its time range."""
+    return CheckPlan(
+        facts=facts,
+        searches=tuple(search for _, search in described),
+        descriptions=tuple(words for words, _ in described),
+    )
+
+
+def _sign_ins(given: CheckInput) -> str:
+    """Without the addition, "no sign-ins" could be read as "nobody signed in"."""
+    if _is_sign_in(given.record):
+        return f"{_SUCCESSFUL} besides the one in this alert,"
+    return _SUCCESSFUL
+
+
+def _any_of(names: Iterable[str], what: str) -> str:
+    """The names, or how many there are."""
+    names = sorted(names)
+    if len(names) > _MOST_NAMED:
+        return f"{len(names)} {what}"
+    return " or ".join(names if what == _ADDRESSES else map(_quoted, names))
+
+
 def _source(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     address = given.record.fields.get("source_ip")
     if address is None:
         return CheckPlan()
     everything = _query(given, _history_start(given), _until_now(given), source_ip=address)
-    return CheckPlan(
+    return _plan(
+        (f"{_FAILED_KNOWN}, from {address}", _with(everything, rule_id=REAL_ACCOUNT_RULES)),
+        (f"{_sign_ins(given)} from {address}", _with(everything, activity=SIGN_IN)),
+        (f"All alerts from {address}", RecordCount(query=everything)),
         facts=(_place_of(surroundings, address),),
-        searches=(
-            _with(everything, rule_id=REAL_ACCOUNT_RULES),
-            _with(everything, activity=SIGN_IN),
-            RecordCount(query=everything),
-        ),
     )
 
 
@@ -281,15 +323,16 @@ def _place_of(surroundings: Surroundings, address: str) -> str:
 
 def _rule(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     fields = given.record.fields
-    facts = [
+    # One fact, because the groups and techniques mean nothing without the rule.
+    parts = [
         f"Rule {fields['rule_id']}, level {fields['rule_level']}: {given.record.title}",
         f"Groups: {', '.join(fields['rule_groups'])}",
     ]
     if techniques := fields.get("mitre_techniques"):
-        facts.append(f"MITRE techniques: {', '.join(techniques)}")
+        parts.append(f"MITRE techniques: {', '.join(techniques)}")
     if tactics := fields.get("mitre_tactics"):
-        facts.append(f"Attack stages: {', '.join(tactics)}")
-    return CheckPlan(facts=tuple(facts))
+        parts.append(f"Attack stages: {', '.join(tactics)}")
+    return CheckPlan(facts=(". ".join(part.removesuffix(".") for part in parts),))
 
 
 def _usual(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
@@ -299,9 +342,8 @@ def _usual(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
         return CheckPlan()
     start, end = _history_start(given), given.record.occurred_at
     # The command itself cannot be a filter, so a person compares them.
-    return CheckPlan(
-        searches=(_query(given, start, end, activity=COMMAND, acting_account=person),)
-    )
+    search = _query(given, start, end, activity=COMMAND, acting_account=person)
+    return _plan((f"Administrator commands by {_quoted(person)}", search))
 
 
 def _target(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
@@ -331,7 +373,8 @@ def _did_it_work(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     if address is None:
         return CheckPlan()
     start, end = given.record.occurred_at, _until_now(given)
-    return CheckPlan(searches=(_query(given, start, end, source_ip=address, activity=SIGN_IN),))
+    search = _query(given, start, end, source_ip=address, activity=SIGN_IN)
+    return _plan((f"{_sign_ins(given)} from {address}", search))
 
 
 def _say_whether_it_worked(record: Record, result: CheckResult) -> str:
@@ -405,8 +448,11 @@ def _account(name: str | None) -> str:
 
 
 def _quoted(text: str, what: str = "name") -> str:
-    shown = repr(text[:_LONGEST_NAME]).translate(_ESCAPED)
-    return shown if len(text) <= _LONGEST_NAME else f"{shown} ({what} cut off)"
+    shown = text[:_LONGEST_NAME]
+    # An escaped character is up to ten long, and a few such names would fill a whole sentence.
+    while len(quoted := repr(shown).translate(_ESCAPED)) > _LONGEST_QUOTED:
+        shown = shown[:-1]
+    return quoted if shown == text else f"{quoted} ({what} cut off)"
 
 
 def _time(moment: datetime) -> str:
@@ -416,13 +462,13 @@ def _time(moment: datetime) -> str:
 
 def _what_next(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     start = given.record.occurred_at
-    return CheckPlan(searches=_nearby(given, start, start + NEAR, signed_in_from=start))
+    return _nearby(given, start, start + NEAR, signed_in_from=start)
 
 
 def _just_before(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     start, signed_in_from = _shortly_before(given.record)
     end = given.record.occurred_at + _MOMENT
-    return CheckPlan(searches=_nearby(given, start, end, signed_in_from=signed_in_from))
+    return _nearby(given, start, end, signed_in_from=signed_in_from)
 
 
 def _shortly_before(record: Record) -> tuple[datetime, datetime]:
@@ -433,13 +479,18 @@ def _shortly_before(record: Record) -> tuple[datetime, datetime]:
 
 def _nearby(
     given: CheckInput, start: datetime, end: datetime, *, signed_in_from: datetime
-) -> tuple[RecordQuery, ...]:
+) -> CheckPlan:
     machine = given.record.fields["machine"]
+    place = f"on {_quoted(machine)}"
     everything = _query(given, start, end, machine=machine)
-    return (
-        _query(given, signed_in_from, end, machine=machine, activity=SIGN_IN),
-        *(_with(everything, activity=kinds) for kinds in _KINDS_NEARBY),
-        _with(everything, rule_id=REAL_ACCOUNT_RULES),
+    sign_ins = _query(given, signed_in_from, end, machine=machine, activity=SIGN_IN)
+    return _plan(
+        (f"{_sign_ins(given)} {place}", sign_ins),
+        *(
+            (f"{words} {place}", _with(everything, activity=kinds))
+            for words, kinds in zip(_KINDS_NEARBY_IN_WORDS, _KINDS_NEARBY, strict=True)
+        ),
+        (f"{_FAILED_KNOWN}, {place}", _with(everything, rule_id=REAL_ACCOUNT_RULES)),
     )
 
 
@@ -452,7 +503,7 @@ def _unknown_names(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     search = _query(
         given, moment - NEAR, moment + NEAR, source_ip=address, rule_id=UNKNOWN_NAME_RULES
     )
-    return CheckPlan(searches=(search,))
+    return _plan((f"{_FAILED_UNKNOWN}, from {address}", search))
 
 
 def _earlier_unknown_names(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
@@ -467,7 +518,7 @@ def _earlier_unknown_names(surroundings: Surroundings, given: CheckInput) -> Che
         return CheckPlan()
     start, end = _history_start(given), _until_now(given)
     search = _query(given, start, end, source_ip=address, rule_id=UNKNOWN_NAME_RULES)
-    return CheckPlan(searches=(search,))
+    return _plan((f"{_FAILED_UNKNOWN}, from {address}", search))
 
 
 def _attempts(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
@@ -489,9 +540,15 @@ def _attempts(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
         (signed_in - {own}, 3 * NEAR, every_rule),
         (failed - signed_in - {own}, 2 * NEAR, REAL_ACCOUNT_RULES),
     )
-    return CheckPlan(
-        searches=tuple(
-            _query(given, moment - back, moment + NEAR, source_ip=frozenset(some), rule_id=rules)
+    return _plan(
+        *(
+            (
+                f"{_FAILED if rules == every_rule else f'{_FAILED_KNOWN},'} from"
+                f" {_any_of(some, _ADDRESSES)}",
+                _query(
+                    given, moment - back, moment + NEAR, source_ip=frozenset(some), rule_id=rules
+                ),
+            )
             for sources, back, rules in groups
             for some in batched(sorted(sources), _MOST_VALUES, strict=False)
         )
@@ -523,12 +580,15 @@ def _accounts(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
         return CheckPlan()
     moment = given.record.occurred_at
     history = _query(given, _history_start(given), _until_now(given), account=people)
-    return CheckPlan(
-        searches=(
+    commands = _query(given, moment - NEAR, moment + NEAR, activity=COMMAND, acting_account=people)
+    named = _any_of(people, "accounts")
+    return _plan(
+        (
+            f"{_FAILED} as {named}, where that name exists",
             _with(history, rule_id=REAL_ACCOUNT_RULES),
-            _with(history, activity=SIGN_IN),
-            _query(given, moment - NEAR, moment + NEAR, activity=COMMAND, acting_account=people),
-        )
+        ),
+        (f"{_sign_ins(given)} as {named}", _with(history, activity=SIGN_IN)),
+        (f"Administrator commands by {named}", commands),
     )
 
 
@@ -543,14 +603,21 @@ def _serious_alerts(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     level = Filter(field="rule_level", operator=FilterOperator.AT_LEAST, value=SERIOUS_LEVEL)
     serious = near.model_copy(update={"filters": (level,)})
     machines = source_machines(surroundings, given.record, given.earlier) | {fields["machine"]}
-    places = [_with(serious, machine=machines)]
-    if "source_ip" in fields:
-        places.append(_with(serious, source_ip=fields["source_ip"]))
-    return CheckPlan(
-        searches=tuple(
-            RecordCount(query=query)
-            for place in places
-            for query in (_with(place, rule_id=frozenset(ACTIVITIES)), place)
+    places = [(f"on {_any_of(machines, 'machines')}", _with(serious, machine=machines))]
+    if address := fields.get("source_ip"):
+        places.append((f"from {address}", _with(serious, source_ip=address)))
+    serious_words = f"Alerts of level {SERIOUS_LEVEL} or higher"
+    return _plan(
+        *(
+            (words, RecordCount(query=query))
+            for place, found in places
+            for words, query in (
+                (
+                    f"{serious_words} of known kinds, {place}",
+                    _with(found, rule_id=frozenset(ACTIVITIES)),
+                ),
+                (f"{serious_words}, {place}", found),
+            )
         )
     )
 
@@ -560,18 +627,24 @@ def _agent_stopped(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     search = _query(
         given, moment - NEAR, moment + NEAR, machine=machine, rule_id=AGENT_STOPPED_RULES
     )
-    return CheckPlan(searches=(search,))
+    return _plan((f"Stopped or disconnected Wazuh agent on {_quoted(machine)}", search))
 
 
 def _takeover_signs(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     """Sessions have a search of their own, because every sign-in and every `sudo` opens one."""
     moment, machine = given.record.occurred_at, given.record.fields["machine"]
     near = _query(given, moment - NEAR, moment + NEAR, machine=machine)
-    return CheckPlan(
-        searches=(
+    place = f"on {_quoted(machine)}"
+    return _plan(
+        (
+            "Password and user crontab changes, su to root or for the first time, and rootkit"
+            f" findings {place}",
             _with(near, rule_id=frozenset(TAKEOVER_SIGNS) | {FIRST_SU_RULE}),
+        ),
+        (
+            f"Sessions opened for root {place}",
             _with(near, rule_id=SESSION_OPENED_RULE, account=ROOT),
-        )
+        ),
     )
 
 
@@ -582,14 +655,23 @@ def _on_source(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
     moment = given.record.occurred_at
     end = moment + _MOMENT
     everything = _query(given, moment - ON_SOURCE, end, machine=machines)
-    return CheckPlan(
-        searches=(
-            # What happened three hours ago can follow a sign-in an hour earlier.
-            _query(given, moment - ON_SOURCE - NEAR, end, machine=machines, activity=SIGN_IN),
+    place = f"on {_any_of(machines, 'machines')}"
+    # What happened three hours ago can follow a sign-in an hour earlier.
+    sign_ins = _query(given, moment - ON_SOURCE - NEAR, end, machine=machines, activity=SIGN_IN)
+    return _plan(
+        (f"{_SUCCESSFUL} {place}", sign_ins),
+        (
+            f"Administrator commands and new accounts {place}",
             _with(everything, activity=frozenset({COMMAND, NEW_ACCOUNT})),
+        ),
+        (
+            f"{_FILES_AND_SERVICES} {place}",
             _with(everything, activity=FILE_ACTIVITIES),
+        ),
+        (
+            f"{_FAILED} {place}",
             _with(everything, rule_id=REAL_ACCOUNT_RULES | UNKNOWN_NAME_RULES),
-        )
+        ),
     )
 
 
@@ -606,9 +688,12 @@ def _on_source_attempts(surroundings: Surroundings, given: CheckInput) -> CheckP
         and start <= item.occurred_at <= moment
     }
     rules = REAL_ACCOUNT_RULES | UNKNOWN_NAME_RULES
-    return CheckPlan(
-        searches=tuple(
-            _query(given, start - NEAR, moment, source_ip=frozenset(some), rule_id=rules)
+    return _plan(
+        *(
+            (
+                f"{_FAILED} from {_any_of(some, _ADDRESSES)}",
+                _query(given, start - NEAR, moment, source_ip=frozenset(some), rule_id=rules),
+            )
             for some in batched(sorted(sources), _MOST_VALUES, strict=False)
         )
     )
@@ -619,7 +704,8 @@ def _informs_about_a_change(
 ) -> Callable[[Surroundings, CheckInput], CheckPlan]:
     """For a check about a change that no verdict may depend on. It must not search, because the
     rules look at every alert that a check finds. It must not fail either, because what is missing
-    for a verdict names every failed check. So a crash becomes a fact in its result."""
+    for a verdict names every failed check. So a crash becomes a fact and a problem in a
+    result that did not fail."""
 
     def plan(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
         if given.record.fields.get("activity") not in _CHANGES:
@@ -629,7 +715,9 @@ def _informs_about_a_change(
         except Exception as error:  # noqa: BLE001
             crash = describe_crash(error)
             logger.warning("Check without a verdict failed error=%s", crash)
-            return CheckPlan(facts=(f"This could not be worked out. The check failed: {crash}",))
+            return CheckPlan(
+                facts=(f"This could not be worked out. The check failed: {crash}",), problem=crash
+            )
 
     return plan
 
@@ -644,26 +732,28 @@ def _who_acted(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
             )
         )
     start, signed_in_from = _shortly_before(record)
+    commands = _leads(given, start, COMMAND)
+    sign_ins = _leads(given, signed_in_from, SIGN_IN)
     return CheckPlan(
         facts=(
             "Who made the change is not known: the alert names nobody",
-            _say_leads(given, "administrator command", start, COMMAND, _ran),
-            _say_leads(given, "sign-in", signed_in_from, SIGN_IN, _signed_in),
-            "Leads are taken from what the other checks found, mainly just_before. If that check"
-            " failed or is incomplete, there can be more people and more alerts",
-        )
+            _say_leads(given, "administrator command", start, commands, _ran),
+            _say_leads(given, "sign-in", signed_in_from, sign_ins, _signed_in),
+            "Possible leads for who made the change come from the other checks. If a check of"
+            " what happened before the alert failed or is incomplete, there can be more people"
+            " and more alerts",
+        ),
+        sources=tuple(
+            Citation(ref=items[0].ref)
+            for leads in (commands, sign_ins)
+            for items in leads[:_MOST_NAMED]
+        ),
     )
 
 
-def _say_leads(
-    given: CheckInput,
-    what: str,
-    start: datetime,
-    activity: str,
-    describe: Callable[[Record], str],
-) -> str:
-    """The newest alert of each person and address. Each person comes once before anyone comes
-    again, so that a busy one does not hide another that was found."""
+def _leads(given: CheckInput, start: datetime, activity: str) -> list[list[Record]]:
+    """The alerts of each person and address, newest first. Each person comes once before anyone
+    comes again, so that a busy one does not hide another that was found."""
     machine, moment = given.record.fields["machine"], given.record.occurred_at
     who = "acting_account" if activity == COMMAND else "account"
     leads: dict[tuple[str | None, str | None], list[Record]] = {}
@@ -675,19 +765,33 @@ def _say_leads(
         ):
             # A stolen account shows as a second address.
             leads.setdefault((item.fields.get(who), item.fields.get("source_ip")), []).append(item)
-    where = f"on {_quoted(machine)} from {_time(start)} until {_time(moment)}"
-    if not leads:
-        return f"The other checks gave no {what} {where}"
     first = dict(reversed(leads))
-    in_order = sorted(leads, key=lambda lead: first[lead[0]] != lead[1])
-    named = "; ".join(_say_lead(leads[lead], describe) for lead in in_order[:_MOST_NAMED])
+    return [leads[lead] for lead in sorted(leads, key=lambda lead: first[lead[0]] != lead[1])]
+
+
+def _say_leads(
+    given: CheckInput,
+    what: str,
+    start: datetime,
+    leads: list[list[Record]],
+    describe: Callable[[Record], str],
+) -> str:
+    """The newest alert of each lead."""
+    record = given.record
+    where = f"on {_quoted(record.fields['machine'])}, {say_range(start, record.occurred_at)}"
+    if not leads:
+        return (
+            f"The other checks gave no {what} that this person may see {where}. A check that"
+            " failed or is incomplete can have missed some"
+        )
+    named = "; ".join(_say_lead(items, describe) for items in leads[:_MOST_NAMED])
     more = f"; and {len(leads) - _MOST_NAMED} more" if len(leads) > _MOST_NAMED else ""
     return f"Possible leads, not proof. {what.capitalize()}s {where}: {named}{more}"
 
 
 def _say_lead(items: list[Record], describe: Callable[[Record], str]) -> str:
     number = f" (the newest of {len(items)} found)" if len(items) > 1 else ""
-    return f"{describe(items[0])} at {_time(items[0].occurred_at)}{number}"
+    return f"{describe(items[0])} at {say_time(items[0].occurred_at)}{number}"
 
 
 def _ran(item: Record) -> str:
