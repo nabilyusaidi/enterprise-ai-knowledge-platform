@@ -391,12 +391,25 @@ def test_a_value_used_twice_is_not_taken_for_one_that_holds_itself() -> None:
     assert _receipt({"one": shared, "two": [shared, shared]}).values_left_out is None
 
 
-def test_a_small_structure_that_grows_beyond_measure_is_left_out() -> None:
+def _doubled(levels: int) -> object:
     value: object = "x"
-    for _ in range(MAX_DEPTH - 1):
+    for _ in range(levels):
         value = [value, value]
+    return value
 
-    receipt = _receipt({"kept": 1, "rows": value})
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        _doubled(MAX_DEPTH - 1),
+        ["x" * 1_000_000] * 5000,
+        [{"x" * 1_000_000: 1}] * 5000,
+        [{number.to_bytes(3): 1 for number in range(200_000)}] * 100,
+    ],
+    ids=["lists", "texts", "names", "names left out"],
+)
+def test_a_small_structure_that_grows_beyond_measure_is_left_out(rows: object) -> None:
+    receipt = _receipt({"kept": 1, "rows": rows})
 
     assert receipt.previous is None
     assert receipt.values_left_out is not None
@@ -413,7 +426,7 @@ def test_old_values_that_are_no_object_are_left_out(previous: object) -> None:
 
 
 def test_the_list_of_places_stays_small() -> None:
-    receipt = _receipt({f"{number}{'é' * 5000}": {1} for number in range(5000)})
+    receipt = _receipt({f"{number}{'é' * 500}": {1} for number in range(5000)})
 
     assert receipt.values_left_out is not None
     assert receipt.values_left_out.count == 5000
@@ -452,10 +465,9 @@ def test_an_id_that_cannot_be_stored_at_all_is_replaced_by_a_note(source_id: obj
     assert receipt.values_left_out.places == ("ref.source_id",)
 
 
-def test_a_command_and_a_payload_still_refuse_what_a_receipt_leaves_out() -> None:
-    for value in UNSTORABLE.values():
-        if value != UNSTORABLE["broken character"] and not isinstance(value, int):
-            with pytest.raises(ValidationError):
-                command_with({"a": value})
-            with pytest.raises(ValidationError):
-                RawItem.model_validate({"ref": ref("1"), "payload": {"a": value}})
+@pytest.mark.parametrize("name", ["not a number", "infinite", "bytes", "set", "time", "object"])
+def test_a_command_and_a_payload_still_refuse_a_value_that_json_does_not_have(name: str) -> None:
+    with pytest.raises(ValidationError):
+        command_with({"a": UNSTORABLE[name]})
+    with pytest.raises(ValidationError):
+        RawItem.model_validate({"ref": ref("1"), "payload": {"a": UNSTORABLE[name]}})

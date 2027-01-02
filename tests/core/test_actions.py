@@ -1299,3 +1299,35 @@ def test_a_proposal_from_before_the_size_limit_can_be_rejected_but_not_approved(
     with pytest.raises(ActionLimitError):
         case.approve(person="user-7", at=NOW)
     assert case.reject(person="user-7", at=NOW).status is ActionStatus.REJECTED
+
+
+def test_a_failure_of_a_running_try_is_kept_after_an_unexpected_result() -> None:
+    running = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW)).start(at=NOW + LIMIT)
+    checked = _unexpected(lambda: running.done(OTHER, key=KEY, at=NOW + LIMIT), "current command")
+
+    both = _unexpected(
+        lambda: checked.failed(key=SECOND_KEY, at=NOW + LIMIT, comment="Refused"),
+        "the case is waiting_for_review",
+    )
+
+    assert both.log[-1].comment.endswith("Refused")
+
+
+def test_an_unexpected_result_sent_again_with_another_comment_does_not_reopen_the_case() -> None:
+    rejected = ticket_case().approve(person="user-7", at=NOW).reject(person="user-7", at=NOW)
+    checked = _unexpected(
+        lambda: rejected.done(RECEIPT, key=TICKET_KEY, at=NOW, comment="First"), "rejected"
+    )
+    closed = checked.approve(person="user-7", at=NOW)
+
+    with pytest.raises(ActionStateError, match="already in the log"):
+        closed.done(RECEIPT, key=TICKET_KEY, at=NOW, comment="Second")
+
+
+def test_an_action_that_ran_without_approval_is_kept_for_a_person_to_check() -> None:
+    checked = _unexpected(
+        lambda: ticket_case().done(RECEIPT, key=TICKET_KEY, at=NOW), "waiting_for_approval"
+    )
+
+    assert checked.status is ActionStatus.WAITING_FOR_APPROVAL
+    assert checked.log[-1].receipt == RECEIPT

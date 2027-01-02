@@ -294,7 +294,8 @@ class ActionCase(ReadOnlyModel):
 
         Of two tries that start at the same time, storage then refuses one before it runs. Raises
         ActionLimitError when the case could go over a limit with the result of this try and the
-        decision after it, or with those of earlier tries that have no result yet.
+        decision after it, or with those of earlier tries that have no result yet. This holds as
+        long as every result has a start of its own: a result itself is never refused for a limit.
         """
         if self.status is not ActionStatus.READY:
             raise ActionStateError(f"an action that is {self.status} cannot run")
@@ -399,7 +400,8 @@ class ActionCase(ReadOnlyModel):
         )
         earlier = self._results_of(key)
         if any(_is_same_result(entry, logged) for logged in earlier) or any(
-            _is_same_result(unexpected, logged) for logged in self.log
+            _is_same_result(unexpected, logged, note=_note_to_check(event, key))
+            for logged in self.log
         ):
             raise ActionStateError("this result is already in the log")
         problem = self._problem_with(entry, key, earlier)
@@ -416,11 +418,14 @@ class ActionCase(ReadOnlyModel):
             return "the result does not name the current command"
         if any(result.at == _sent_at(logged) for logged in earlier):
             return "the result has the time of an earlier try"
-        # Such as an action that was rejected while it ran.
-        is_closed = self.status not in {ActionStatus.READY, ActionStatus.WAITING_FOR_APPROVAL}
-        ran_before = any(logged.event is ActionEvent.DONE for logged in earlier)
-        if result.event is ActionEvent.DONE and is_closed and not ran_before:
-            return f"the action ran, but the case is {self.status}"
+        if self.status is ActionStatus.READY or any(
+            logged.event is ActionEvent.DONE for logged in earlier
+        ):
+            return None
+        # Such as an action that was rejected while it ran. A failure matters only to a person who
+        # has to decide still.
+        if result.event is ActionEvent.DONE or self.status is ActionStatus.WAITING_FOR_REVIEW:
+            return f"a result came in, but the case is {self.status}"
         return None
 
     def _with(self, entry: ActionLogEntry, clock: Clock) -> Self:
@@ -596,13 +601,18 @@ def _tries_without_result(log: tuple[ActionLogEntry, ...]) -> int:
     return count
 
 
-def _comment_to_check(event: ActionEvent, key: object, comment: object) -> str:
+def _note_to_check(event: ActionEvent, key: object) -> str:
     """Say what came in. It never depends on the case, so the same result is recognised again."""
     named = storable_text(key, _MAX_KEY_LENGTH) if isinstance(key, str) else NOT_STORABLE
-    note = f'A person must check this result. It says "{event}" for the command "{named}". '
+    return f'A person must check this result. It says "{event}" for the command "{named}".'
+
+
+def _comment_to_check(event: ActionEvent, key: object, comment: object) -> str:
+    note = _note_to_check(event, key)
     if not isinstance(comment, str):
-        return note + NOT_STORABLE
-    return note + storable_text(comment, MAX_COMMENT_LENGTH - len(note))
+        return f"{note} {NOT_STORABLE}"
+    kept = storable_text(comment, MAX_COMMENT_LENGTH - len(note) - 1)
+    return f"{note} {kept}" if kept else note
 
 
 def _made_smaller(result: ActionLogEntry) -> ActionLogEntry:
@@ -639,16 +649,16 @@ def _sent_at(logged: ActionLogEntry) -> datetime:
     return logged.reported_at or logged.at
 
 
-def _is_same_result(new: ActionLogEntry, logged: ActionLogEntry) -> bool:
+def _is_same_result(new: ActionLogEntry, logged: ActionLogEntry, *, note: str = "") -> bool:
     """Whether `new` was delivered before. Logging it twice could reopen or close a case."""
     if new.event is not logged.event or new.at != _sent_at(logged):
         return False
     # `new` was made smaller. A result logged before there were limits was not.
     logged = _made_smaller(logged)
-    # The receipt tells two done steps apart, also when only the comment is new.
-    return new.receipt == logged.receipt and (
-        new.event is ActionEvent.DONE or new.comment == logged.comment
-    )
+    if new.receipt is None:
+        return logged.receipt is None and new.comment == logged.comment
+    # The receipt tells two results apart. Of the comment only the note of the platform counts.
+    return new.receipt == logged.receipt and logged.comment.startswith(note)
 
 
 def _check_order(earlier: ActionLogEntry, entry: ActionLogEntry) -> None:

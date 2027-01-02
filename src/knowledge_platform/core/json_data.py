@@ -14,8 +14,9 @@ MAX_PLACE_LENGTH = 100
 # Python neither writes nor reads a whole number with more digits than this.
 _MAX_DIGITS = 4300
 _TOO_LONG_NUMBER = 10**_MAX_DIGITS
-# A small structure can hold the same list many times, and then grow beyond the memory.
+# A small structure can hold the same list or text many times, and then grow beyond the memory.
 _MAX_VALUES = 1_000_000
+_MAX_CHARACTERS = 20_000_000
 
 
 def freeze(value: object) -> object:
@@ -61,8 +62,8 @@ def without_unstorable(value: object, name: str) -> Storable:
     """Return a copy that can always be stored as JSON. `name` is how the places start.
 
     What cannot be stored is left out: a name together with its value, and in a list None takes
-    its place, so that the others keep their position. A value of more than a million parts, or
-    one that is left out as a whole, comes back as None.
+    its place, so that the others keep their position. A value with too many parts or
+    characters, or one that is left out as a whole, comes back as None.
     """
     cleaner = _Cleaner()
     try:
@@ -125,12 +126,11 @@ class _Cleaner:
         self.left_out = 0
         self.places: list[str] = []
         self._values = 0
+        self._characters = 0
 
     def clean(self, value: object, place: _Place, *, depth: int, inside: frozenset[int]) -> object:
         """Copy the value. `inside` has the ids of what holds it, to find one that holds itself."""
-        self._values += 1
-        if self._values > _MAX_VALUES:
-            raise _TooManyValuesError
+        self._count(value)
         if depth > MAX_DEPTH or id(value) in inside:
             return self._leave_out(place)
         if isinstance(value, Mapping):
@@ -152,9 +152,16 @@ class _Cleaner:
     def _clean_named(
         self, name: object, value: object, place: _Place, depth: int, inside: frozenset[int]
     ) -> object:
+        self._count(name)
         if not is_storable_text(name):
             return self._leave_out(place)
         return self.clean(value, place, depth=depth, inside=inside)
+
+    def _count(self, part: object) -> None:
+        self._values += 1
+        self._characters += len(part) if isinstance(part, str) else 0
+        if self._values > _MAX_VALUES or self._characters > _MAX_CHARACTERS:
+            raise _TooManyValuesError
 
     def _leave_out(self, place: _Place) -> object:
         self.left_out += 1
