@@ -23,7 +23,10 @@ RUN apt-get update \
 # maria is the ordinary user of the lab. The password is set when the container starts.
 RUN useradd --create-home --shell /bin/bash --groups sudo maria \
  && mkdir --parents /run/sshd \
- && printf 'PasswordAuthentication yes\nPermitRootLogin prohibit-password\nMaxAuthTries 6\n' \
+# PerSourcePenalties is off because this lab is for attacks. From OpenSSH 9.8 on, the SSH server
+# blocks an address after failed sign-ins, and the password situations could not run to the end.
+# Leave it on for a real server.
+ && printf 'PasswordAuthentication yes\nPermitRootLogin prohibit-password\nMaxAuthTries 6\nPerSourcePenalties no\n' \
       > /etc/ssh/sshd_config.d/lab.conf \
  && sed --in-place '/imklog/d' /etc/rsyslog.conf
 
