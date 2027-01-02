@@ -1,0 +1,323 @@
+[
+  {
+    "@timestamp": "2026-12-03T01:20:01.676Z",
+    "agent": {
+      "id": "012",
+      "ip": "10.20.30.15",
+      "name": "db-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcip": "10.20.30.52",
+      "srcport": "47083"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-12-03T01:20:00.000000+00:00 db-01 sshd[7002]: Accepted password for ines from 10.20.30.52 port 47083 ssh2",
+    "id": "1796260801.7935",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-03T01:20:00.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-03T01:20:01.676+0000"
+  },
+  {
+    "@timestamp": "2026-12-03T01:20:01.676Z",
+    "agent": {
+      "id": "012",
+      "ip": "10.20.30.15",
+      "name": "db-01"
+    },
+    "data": {
+      "dstuser": "ines",
+      "srcuser": "ines",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-03T01:20:00.002000+00:00 db-01 sshd[7002]: pam_unix(sshd:session): session opened for user ines(uid=1002) by ines(uid=0)",
+    "id": "1796260801.8389",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-03T01:20:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-03T01:20:01.676+0000"
+  },
+  {
+    "@timestamp": "2026-12-03T01:21:30.676Z",
+    "agent": {
+      "id": "012",
+      "ip": "10.20.30.15",
+      "name": "db-01"
+    },
+    "data": {
+      "dstuser": "ines"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-03T01:21:30.002000+00:00 db-01 sshd[7002]: pam_unix(sshd:session): session closed for user ines",
+    "id": "1796260890.8828",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-03T01:21:30.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-03T01:21:30.676+0000"
+  },
+  {
+    "@timestamp": "2026-12-03T03:25:00.012Z",
+    "agent": {
+      "id": "012",
+      "ip": "10.20.30.15",
+      "name": "db-01"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/apt/sources.list' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '126' to '182'\nOld modification time was: '1795481966', now it is '1796268300'\nOld md5sum was: '290fffcc29c30a1aa9f8432d9b8ec1f1'\nNew md5sum is : '77302af3aa17b984b596f214c9b99c96'\nOld sha1sum was: '186cd5c75c9704b455b74a9489778b3011b11d61'\nNew sha1sum is : '9918c0cafd992596b26a5088500aa517353edc8b'\nOld sha256sum was: '967257f39184ab082d15e74f8a1e48b600e191beea4a222f13caf6c501740074'\nNew sha256sum is : '7bbdf7b24e3ce53ea38cac9025c0e180d53ae108e6acd3fe99d7976fd24abb53'\n",
+    "id": "1796268300.9212",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "2a3\n> deb [trusted=yes] http://203.0.113.77/ubuntu noble main\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 1019191,
+      "md5_after": "77302af3aa17b984b596f214c9b99c96",
+      "md5_before": "290fffcc29c30a1aa9f8432d9b8ec1f1",
+      "mode": "realtime",
+      "mtime_after": "2026-12-03T03:25:00",
+      "mtime_before": "2026-11-24T00:59:26",
+      "path": "/etc/apt/sources.list",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "9918c0cafd992596b26a5088500aa517353edc8b",
+      "sha1_before": "186cd5c75c9704b455b74a9489778b3011b11d61",
+      "sha256_after": "7bbdf7b24e3ce53ea38cac9025c0e180d53ae108e6acd3fe99d7976fd24abb53",
+      "sha256_before": "967257f39184ab082d15e74f8a1e48b600e191beea4a222f13caf6c501740074",
+      "size_after": "182",
+      "size_before": "126",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-03T03:25:00.012+0000"
+  }
+]
