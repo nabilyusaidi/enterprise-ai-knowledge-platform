@@ -250,8 +250,8 @@ def ssh_machine(lab_image: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str
         docker("rm", "--force", name)
 
 
-def test_the_ssh_server_of_the_image_has_the_block_off(lab_image: str) -> None:
-    settings = docker("run", "--rm", "--network", "none", lab_image, "/usr/sbin/sshd", "-T")
+def test_the_ssh_server_of_the_image_has_the_block_off(ssh_machine: str) -> None:
+    settings = docker("exec", ssh_machine, "/usr/sbin/sshd", "-T")
 
     assert "persourcepenalties no" in settings.splitlines()
 
