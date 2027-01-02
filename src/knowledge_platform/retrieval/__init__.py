@@ -1,1 +1,1 @@
-"""Exact filter, keyword and meaning search, merging results and applying access labels."""
+"""No code yet: the searches are in `storage`, and in `packs.wazuh` for alerts in Wazuh."""
