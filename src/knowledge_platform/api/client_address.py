@@ -6,8 +6,11 @@ from ipaddress import IPv4Address, IPv6Address, IPv6Network, ip_address
 
 from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
+from starlette.status import HTTP_400_BAD_REQUEST
 from starlette.types import ASGIApp, Receive, Scope, Send
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+from knowledge_platform.api.request_checks import refuse
 
 # Everybody whose address is not known shares it, and so shares one limit.
 UNKNOWN_ADDRESS = "unknown"
@@ -19,23 +22,40 @@ _logger = logging.getLogger(__name__)
 
 
 class TrustNamedProxies:
-    """Uses the forwarded address and scheme only when a proxy named in the settings sent them."""
+    """Uses the forwarded address and scheme only when a proxy named in the settings sent them.
+
+    Refuses a request when the server may have replaced its address already. uvicorn does that by
+    itself for 127.0.0.1, and then the sender could choose the address that counts.
+    """
 
     def __init__(self, app: ASGIApp, proxies: Iterable[IPv4Address | IPv6Address]) -> None:
         self.app = app
-        self._with_proxies = ProxyHeadersMiddleware(app, [str(address) for address in proxies])
+        self._proxies = frozenset(proxies)
+        self._with_proxies = ProxyHeadersMiddleware(app, [str(proxy) for proxy in self._proxies])
         self._has_warned = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "lifespan" and _was_taken_from_a_header(scope):
+        if scope["type"] != "lifespan" and self._may_be_replaced(scope):
             if not self._has_warned:
                 self._has_warned = True
                 _logger.warning(
-                    "the server replaces the address of a request with a forwarded one, so these"
-                    " requests share one limit: start uvicorn with --no-proxy-headers"
+                    "refused a request with its own address in X-Forwarded-For. When this happens"
+                    " to everybody, start uvicorn with --no-proxy-headers"
                 )
-            scope = {**scope, "client": None}
-        await self._with_proxies({**scope}, receive, send)
+            detail = "The platform cannot tell where this request comes from."
+            await refuse(scope, receive, send, HTTP_400_BAD_REQUEST, detail)
+            return
+        await self._with_proxies(scope, receive, send)
+
+    def _may_be_replaced(self, scope: Scope) -> bool:
+        if not scope.get("client"):
+            return False
+        client = _read_or_keep(scope["client"][0])
+        header = ",".join(Headers(scope=scope).getlist("x-forwarded-for"))
+        forwarded = [_read_or_keep(_without_port(part.strip())) for part in header.split(",")]
+        # Somebody behind a named proxy can write its address too. The proxy adds the sender last,
+        # and that is never the proxy itself.
+        return client in (forwarded[-1:] if client in self._proxies else forwarded)
 
 
 def client_address(connection: HTTPConnection) -> str:
@@ -48,17 +68,14 @@ def client_address(connection: HTTPConnection) -> str:
     return str(IPv6Network((int(address), _IPV6_BITS_OF_ONE_PERSON), strict=False))
 
 
-def _was_taken_from_a_header(scope: Scope) -> bool:
-    """uvicorn does this by itself for 127.0.0.1, before the app sees the request."""
-    client = _read(scope["client"][0]) if scope.get("client") else None
-    forwarded = ",".join(Headers(scope=scope).getlist("x-forwarded-for")).split(",")
-    return bool(client) and client in {_read(_without_port(part.strip())) for part in forwarded}
-
-
 def _without_port(value: str) -> str:
     if value.startswith("["):
         return value[1:].partition("]")[0]
     return value.partition(":")[0] if value.count(":") == 1 else value
+
+
+def _read_or_keep(host: str) -> IPv4Address | IPv6Address | str:
+    return _read(host) or host
 
 
 def _read(host: str) -> IPv4Address | IPv6Address | None:

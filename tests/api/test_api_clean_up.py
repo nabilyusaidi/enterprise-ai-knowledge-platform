@@ -36,21 +36,22 @@ def test_the_login_of_an_ended_session_is_forgotten_while_nobody_uses_the_api(
             time.sleep(0.01)
 
 
-def test_the_timer_ends_with_the_app(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(app_module, "_CLEAN_UP_SECONDS", 0.01)
-    app = create_app()
-    calls: list[None] = []
-    monkeypatch.setattr(fastapi_of(app).state.sessions, "remove_ended", lambda: calls.append(None))
+def test_ended_sessions_are_removed_every_minute() -> None:
+    assert app_module._CLEAN_UP_SECONDS == 60
 
-    with TestClient(app):
-        time.sleep(0.05)
-    after_the_end = len(calls)
-    time.sleep(0.05)
 
-    assert after_the_end > 0
-    assert len(calls) == after_the_end
+@pytest.mark.anyio
+async def test_the_timer_ends_with_the_app(caplog: pytest.LogCaptureFixture) -> None:
+    """Without TestClient, because that stops every task that is left when it ends."""
+    app = fastapi_of(create_app())
+    before = asyncio.all_tasks()
+
+    async with app.router.lifespan_context(app):
+        (timer,) = asyncio.all_tasks() - before
+        await asyncio.sleep(0)
+        assert not timer.done()
+
+    assert timer.cancelled()
     assert caplog.records == []
 
 

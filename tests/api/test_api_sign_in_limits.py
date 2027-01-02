@@ -102,14 +102,17 @@ def test_a_right_password_does_not_clear_the_count(limits: SignInLimits) -> None
     assert seconds_to_wait(limits, HERE, "anna") > 0
 
 
-@pytest.mark.parametrize("other", ["ANNA", " anna ", "ａｎｎａ"])
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [("anna", "ANNA"), ("anna", " anna "), ("anna", "ａｎｎａ"), ("straße", "STRASSE")],
+)
 def test_another_spelling_of_a_name_has_no_guesses_of_its_own(
-    limits: SignInLimits, other: str
+    limits: SignInLimits, name: str, other: str
 ) -> None:
-    for spelling in ("anna", "Anna", other):
+    for spelling in (name, name.capitalize(), other):
         guess(limits, HERE, spelling)
 
-    assert seconds_to_wait(limits, ELSEWHERE, "anna") > 0
+    assert seconds_to_wait(limits, ELSEWHERE, name) > 0
 
 
 def test_attempts_that_still_run_count(limits: SignInLimits) -> None:
@@ -152,6 +155,37 @@ def test_the_memory_for_counting_has_a_maximum_that_opens_no_way_around(
     assert seconds_to_wait(limits, ELSEWHERE, "new") > 0
     clock.advance(15 * MINUTE)
     assert seconds_to_wait(limits, ELSEWHERE, "new") == 0
+
+
+def test_the_maximum_is_the_documented_one() -> None:
+    assert sign_in_limits._MOST_KEYS == 10_000
+
+
+def test_a_full_list_still_counts_the_names_that_are_in_it(
+    limits: SignInLimits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sign_in_limits, "_MOST_KEYS", 1)
+    guess(limits, HERE, "anna")
+
+    guess(limits, HERE, "anna")
+    guess(limits, HERE, "anna")
+
+    with pytest.raises(TooManyAttemptsError):
+        guess(limits, HERE, "anna")
+
+
+def test_a_full_list_is_searched_at_most_once_a_second(
+    limits: SignInLimits, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sign_in_limits, "_MOST_KEYS", 1)
+    guess(limits, HERE, "anna")
+    clock.advance(15 * MINUTE - 0.5)
+    assert seconds_to_wait(limits, HERE, "new") > 0
+
+    clock.advance(0.6)
+    assert seconds_to_wait(limits, HERE, "new") > 0
+    clock.advance(0.5)
+    assert seconds_to_wait(limits, HERE, "new") == 0
 
 
 def test_attempts_without_a_wrong_password_take_no_memory(limits: SignInLimits) -> None:
@@ -300,6 +334,28 @@ async def test_a_false_forwarded_address_does_not_get_past_the_limit(
         ]
 
     assert answers == [401] * 5 + [429] * 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("proxy", ["", "172.18.0.5"])
+async def test_a_false_forwarded_address_gives_no_second_set_of_attempts(
+    monkeypatch: pytest.MonkeyPatch, wazuh: FakeWazuh, proxy: str
+) -> None:
+    """The header names the address that connects, as if the server had taken it from there."""
+    monkeypatch.setenv("API_TRUSTED_PROXIES", proxy)
+    app = create_app()
+    connect(app, wazuh)
+    honest = {"X-Forwarded-For": HERE} if proxy else {}
+    false = {"X-Forwarded-For": f"{proxy}, {HERE}" if proxy else HERE}
+
+    async with sign_in_from(app, proxy or HERE) as client:
+        answers = [
+            await send(client, f"person{number}", "wrong", **(honest if number < 5 else false))
+            for number in range(8)
+        ]
+
+    assert answers[:5] == [401] * 5
+    assert 401 not in answers[5:]
 
 
 @pytest.mark.anyio

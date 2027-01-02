@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPResponse
@@ -48,7 +49,8 @@ class Server:
 
 @contextmanager
 def running(command: list[str], environment: dict[str, str]) -> Iterator[Server]:
-    command = [*command, "--host", "127.0.0.1", "--port", "0"]
+    # As a module of this Python, because another uvicorn can be first on the PATH.
+    command = [sys.executable, "-m", *command, "--host", "127.0.0.1", "--port", "0"]
     with subprocess.Popen(  # noqa: S603 - the command of our own image
         command,
         env={"PATH": os.environ["PATH"], "PYTHONUNBUFFERED": "1", **environment},
@@ -84,7 +86,10 @@ def test_a_false_forwarded_address_does_not_get_past_the_limit(tmp_path: Path) -
     without_option = [part for part in command if part != "--no-proxy-headers"]
 
     with wazuh_over_tls(tmp_path, {"anna": password}) as settings:
-        for start in (command, without_option):
+        for start, expected in (
+            (command, [401] * 5 + [429] * 2),
+            (without_option, [400] * 7),
+        ):
             with running(start, settings) as server:
                 right = server.sign_in("anna", password)
                 answers = [
@@ -98,7 +103,7 @@ def test_a_false_forwarded_address_does_not_get_past_the_limit(tmp_path: Path) -
 
             assert right.status == 204
             assert right.getheader("Set-Cookie", "").startswith("__Host-session=")
-            assert answers == [401] * 5 + [429] * 2
+            assert answers == expected
             assert password not in server.log
             assert wrong not in server.log
             # The timer of the clean-up must not hold up or break the end.

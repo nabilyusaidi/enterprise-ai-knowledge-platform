@@ -39,7 +39,7 @@ class RefuseOtherWebsites:
             await self.app(scope, receive, send)
             return
         detail = "This request did not come from the platform's own page."
-        await _refuse(scope, receive, send, HTTP_403_FORBIDDEN, detail)
+        await refuse(scope, receive, send, HTTP_403_FORBIDDEN, detail)
 
 
 class RequireSession:
@@ -63,7 +63,7 @@ class RequireSession:
             login = self._sessions.find(session_id, counts_as_use=_is_use(scope))
         except NoSessionError:
             # The same answer for every address, so it does not show which ones exist.
-            await _refuse(scope, receive, send, HTTP_401_UNAUTHORIZED, "Sign in first.")
+            await refuse(scope, receive, send, HTTP_401_UNAUTHORIZED, "Sign in first.")
             return
         state = {**scope.get("state", {}), "login": login}
         await self.app({**scope, "state": state}, receive, send)
@@ -96,7 +96,8 @@ def _is_from_own_page(scope: Scope) -> bool:
     )
 
 
-async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, detail: str) -> None:
+async def refuse(scope: Scope, receive: Receive, send: Send, status: int, detail: str) -> None:
+    """Answer a request, or close a websocket, before the app sees it."""
     if scope["type"] == "websocket":
         await WebSocketClose(code=WS_1008_POLICY_VIOLATION, reason=detail)(scope, receive, send)
         return
