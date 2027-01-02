@@ -277,7 +277,7 @@ kind = "changed-file"
 machine = "files-02"
 begins = 2026-12-16T22:05:00Z
 verdict = "real"
-reason = "Kofi may be administrator on build-01 only, but used administrator rights on the file server and opened the customer documents to everyone in the network without a password."
+reason = "Kofi may run commands as administrator on build-01 only, but used administrator rights on the file server and opened the customer documents to everyone in the network without a password."
 start = "change"
 start_rule = "550"
 new_administrators = ["kofi"]
@@ -326,7 +326,7 @@ kind = "new-service"
 machine = "mail-01"
 begins = 2026-12-18T06:24:00Z
 verdict = "needs a person"
-reason = "The service appeared during the daily update, but the only package updated then holds tables of time zones and brings no service. Nothing shows who added it or what it runs."
+reason = "The service appeared a few minutes after an update of the day, but the only package updated then holds tables of time zones and brings no service. Nothing shows who added it or what it runs."
 start = "service"
 start_rule = "554"
 events = [
@@ -346,21 +346,23 @@ kind = "failed-then-success"
 machine = "build-01"
 begins = 2026-12-19T19:32:00Z
 verdict = "real"
-reason = "Someone at the shared computer in the meeting room tried the accounts of three colleagues one after another, until the password of kofi fitted."
+reason = "A program on the shared computer in the meeting room tried four of our accounts one after another, until a password of kofi fitted."
 start = "login"
-start_rule = "5715"
+start_rule = "40112"
 events = [
-  { at = 0, do = "failed-sign-ins", account = "tomas", from = "10.20.30.70", count = 2, every = 9, uneven = true, label = "others" },
-  { at = 24, do = "failed-sign-ins", account = "ines", from = "10.20.30.70", count = 2, every = 9, uneven = true, label = "others" },
-  { at = 51, do = "failed-sign-ins", account = "kofi", from = "10.20.30.70", count = 1, label = "tries" },
-  { at = 63, do = "sign-in", account = "kofi", from = "10.20.30.70", lasts = 340, label = "login" },
+  { at = 0, do = "failed-sign-ins", account = "tomas", from = "10.20.30.70", count = 4, every = 0.8, label = "others" },
+  { at = 4, do = "failed-sign-ins", account = "ines", from = "10.20.30.70", count = 4, every = 0.8, label = "others" },
+  { at = 8, do = "failed-sign-ins", account = "priya", from = "10.20.30.70", count = 4, every = 0.8, label = "others" },
+  { at = 12, do = "failed-sign-ins", account = "kofi", from = "10.20.30.70", count = 3, every = 0.8, label = "tries" },
+  { at = 16, do = "sign-in", account = "kofi", from = "10.20.30.70", lasts = 340, label = "login" },
 ]
 must_find = [
-  { fact = "the same computer tried tomas and ines in the minute before", labels = ["others"] },
+  { fact = "the same computer tried tomas, ines and priya just before, each four times", labels = ["others"] },
+  { fact = "15 wrong passwords in about 15 seconds, which is the speed of a program", labels = ["others", "tries"] },
   { fact = "the source is meeting-pc, a shared computer, and kofi signs in from ws-kofi", labels = ["login"] },
 ]
 nothing_found = ["no administrator command or changed file afterwards"]
-misleading = ["noise because kofi had only one wrong password", "needs a person because kofi may have sat there: nobody has a reason to try three accounts"]
+misleading = ["noise because kofi had only three wrong passwords", "needs a person because kofi may have sat there: a person does not try four accounts in 15 seconds"]
 
 [[case]]
 id = "n17"
@@ -410,17 +412,17 @@ misleading = ["noise because priya came from the usual workstation", "a system a
 id = "n19"
 kind = "failed-logins"
 machine = "files-02"
-begins = 2026-12-10T16:20:00Z
+begins = 2026-12-10T21:20:00Z
 verdict = "needs a person"
-reason = "Someone at the workstation of yara tried the account four days before yara starts. A colleague may have tested the new workstation, or somebody used an empty desk. No alert shows who sat there."
+reason = "Someone at the workstation of yara tried the name yara late in the evening, four days before yara starts. A colleague may have prepared the workstation, or somebody used an empty desk. No alert shows who sat there."
 start = "tries"
 start_rule = "5710"
 events = [
-  { at = 0, do = "failed-sign-ins", account = "yara", from = "10.20.30.57", count = 3, every = 12, exists = false, uneven = true, label = "tries" },
+  { at = 0, do = "failed-sign-ins", account = "yara", from = "10.20.30.57", count = 5, every = 12, exists = false, uneven = true, label = "tries" },
 ]
 must_find = [
   { fact = "the account yara did not exist yet, and yara starts on 14 December 2026", labels = ["tries"] },
-  { fact = "the source is ws-yara, and the speed is that of a person", labels = ["tries"] },
+  { fact = "the source is ws-yara after 21:00, and the speed is that of a person", labels = ["tries"] },
 ]
 nothing_found = ["no sign-in from ws-yara", "no other account tried from there"]
 misleading = ["noise because yara is in the asset list with this workstation", "noise because only a name that does not exist was tried"]
@@ -505,7 +507,7 @@ events = [
 ]
 must_find = [
   { fact = "the source is backup-01, the usual one, but the hour is not: the copies start at 02:00", labels = ["login"] },
-  { fact = "three wrong passwords at the speed of a person, which a program with a stored password does not make", labels = ["tries"] },
+  { fact = "three wrong passwords at the speed of a person, and then the right one, which a nightly program does not type", labels = ["tries"] },
 ]
 nothing_found = ["no administrator command or changed file afterwards", "no other account tried from backup-01"]
 misleading = ["noise because svc-backup came from its only usual source", "real because a sign-in followed failures"]
@@ -608,17 +610,16 @@ kind = "new-service"
 machine = "mail-01"
 begins = 2026-12-17T06:19:00Z
 verdict = "noise"
-reason = "The daily update of mail-01 installed a new package for the mail software, and the service belongs to that package."
+reason = "The daily update of mail-01 brought a new version of the spam filter, and the service was added in the same seconds and has its name."
 start = "service"
 start_rule = "554"
 events = [
-  { at = 0, do = "software", action = "install", package = "postfix-tlspol", version = "1.8.14-1", lasts = 3, label = "package" },
-  { at = 1.5, do = "file", path = "/etc/systemd/system/postfix-tlspol.service", action = "add", text = "[Service]\nExecStart=/usr/sbin/postfix-tlspol\n", label = "service" },
-  { at = 6, do = "software", action = "upgrade", package = "postfix", version = "3.8.6-1build2", old_version = "3.8.6-1build1", lasts = 4, label = "update" },
+  { at = 0, do = "software", action = "upgrade", package = "rspamd", version = "3.10.2-1", old_version = "3.8.4-1", lasts = 3, label = "package" },
+  { at = 1.5, do = "file", path = "/etc/systemd/system/rspamd-stats.service", action = "add", text = "[Service]\nExecStart=/usr/bin/rspamd-stats\n", label = "service" },
 ]
 must_find = [
-  { fact = "the package postfix-tlspol was installed in the same seconds, and the service has its name", labels = ["package", "service"] },
-  { fact = "mail-01 updates itself every day at 06:00 and installs what the updates need", labels = ["package", "update"] },
+  { fact = "the package rspamd was updated in the same seconds, and the name of the service begins with it", labels = ["package", "service"] },
+  { fact = "mail-01 updates its software by itself every day at 06:00", labels = ["package"] },
 ]
 nothing_found = ["no sign-in or administrator command at that time"]
 misleading = ["needs a person because nobody ordered the installation"]
