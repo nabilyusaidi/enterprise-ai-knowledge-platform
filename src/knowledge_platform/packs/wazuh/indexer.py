@@ -282,12 +282,12 @@ class Indexer:
         most_hits = body["size"]
         milliseconds = self._timeout_seconds * 1000 - _INDEXER_MARGIN_MILLISECONDS
         request = {**body, "track_total_hits": True, "timeout": f"{milliseconds}ms"}
-        status, body = await self._ask(
+        status, answer_body = await self._ask(
             "POST", _SEARCH_PATH, params=_NOTHING_LEFT_OUT, json=request
         )
-        _check_status(status, body)
+        _check_status(status, answer_body)
         # In a thread, so that a large answer holds up other work for a shorter time.
-        answer = await asyncio.to_thread(_read_answer, body)
+        answer = await asyncio.to_thread(_read_answer, answer_body)
         if answer.timed_out or answer.shards.failed:
             raise TemporaryRetrievalError("Wazuh could not search all alerts")
         if len(answer.hits.hits) > most_hits:
@@ -302,12 +302,12 @@ class Indexer:
 
         Raises LoginRefusedError, or another error as `search` does when the answer is not known.
         """
-        status, body = await self._ask("GET", _LOGIN_PATH)
+        status, answer_body = await self._ask("GET", _LOGIN_PATH)
         if status != httpx2.codes.OK:
             raise _error_for(status)
         name = None
         with suppress(ValueError, RecursionError, ValidationError):
-            name = _LoginAnswer.model_validate(json.loads(body)).user_name
+            name = _LoginAnswer.model_validate(json.loads(answer_body)).user_name
         # Another name comes from a server that lets people in without a login.
         if name != self._name:
             raise RetrievalError("Wazuh gave an answer we cannot read")

@@ -5,7 +5,7 @@ import base64
 import json
 import ssl
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,21 +25,37 @@ def login_of(header: str) -> tuple[str, str]:
 
 
 class FakeWazuh(httpx2.AsyncBaseTransport):
-    """Knows the passwords of some people. `status` makes every answer a fault."""
+    """Knows the passwords of some people.
+
+    `status` makes every answer a fault, and `crash` is raised in place of an answer.
+    """
 
     def __init__(self, passwords: Mapping[str, str]) -> None:
         self.passwords = dict(passwords)
         self.status: int | None = None
         self.is_down = False
-        # A test that clears it holds back every answer.
+        self.crash: Exception | None = None
+        # A test that clears it holds back every answer. A request waits for the one that is here
+        # when it arrives, so a new one lets only later requests through.
         self.may_answer = asyncio.Event()
         self.may_answer.set()
         self.logins: list[tuple[str, str]] = []
+        self._arrived = asyncio.Event()
+
+    async def wait_for_logins(self, number: int) -> None:
+        """Until this many requests have arrived here."""
+        async with asyncio.timeout(10):
+            while len(self.logins) < number:
+                self._arrived.clear()
+                await self._arrived.wait()
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         name, password = login_of(request.headers["authorization"])
         self.logins.append((name, password))
+        self._arrived.set()
         await self.may_answer.wait()
+        if self.crash is not None:
+            raise self.crash
         if self.is_down:
             raise httpx2.ConnectError(password, request=request)
         if self.status is not None:
@@ -54,7 +70,7 @@ class FakeWazuh(httpx2.AsyncBaseTransport):
 def _answer(status: int, body: object) -> httpx2.Response:
     content = json.dumps(body).encode()
 
-    async def parts() -> Iterator[bytes]:
+    async def parts() -> AsyncIterator[bytes]:
         yield content
 
     return httpx2.Response(status, content=parts())

@@ -66,6 +66,12 @@ async def seen_by_the_app(
         (PROXY, ["10.0.0.1", PERSON], PROXY, PERSON),
         (PROXY, [f"10.0.0.1, {PERSON}, 172.18.0.6"], f"{PROXY},172.18.0.6", PERSON),
         (PROXY, [f"{PROXY}, {PERSON}"], PROXY, PERSON),
+        # Another proxy in the chain can write an IPv4 address in the form of IPv6.
+        (PROXY, [f"{PERSON}, ::ffff:172.18.0.6"], f"{PROXY},172.18.0.6", PERSON),
+        (PROXY, [f"{PERSON}, ::FFFF:ac12:6"], f"{PROXY},172.18.0.6", PERSON),
+        (PROXY, [f"{PERSON}, 172.18.0.6"], f"{PROXY},::ffff:172.18.0.6", PERSON),
+        (f"::ffff:{PROXY}", [PERSON], PROXY, PERSON),
+        (PROXY, [f"{PERSON}, ::ffff:172.18.0.7"], f"{PROXY},172.18.0.6", "172.18.0.7"),
         (PROXY, ["not-an-address"], PROXY, UNKNOWN_ADDRESS),
         (None, [], "", UNKNOWN_ADDRESS),
         ("::ffff:192.0.2.1", [], "", PERSON),

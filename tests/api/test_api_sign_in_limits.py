@@ -13,7 +13,11 @@ from starlette.types import ASGIApp
 
 from knowledge_platform.api import sign_in_limits
 from knowledge_platform.api.app import create_app
-from knowledge_platform.api.sign_in_limits import SignInLimits, TooManyAttemptsError
+from knowledge_platform.api.sign_in_limits import (
+    SignInBusyError,
+    SignInLimits,
+    TooManyAttemptsError,
+)
 
 MINUTE = 60
 HERE, ELSEWHERE = "192.0.2.1", "192.0.2.2"
@@ -104,7 +108,16 @@ def test_a_right_password_does_not_clear_the_count(limits: SignInLimits) -> None
 
 @pytest.mark.parametrize(
     ("name", "other"),
-    [("anna", "ANNA"), ("anna", " anna "), ("anna", "ａｎｎａ"), ("straße", "STRASSE")],
+    [
+        ("anna", "ANNA"),
+        ("anna", " anna "),
+        ("anna", "ａｎｎａ"),
+        ("straße", "STRASSE"),
+        ("anna lee", "anna  \u00a0 lee"),
+        ("anna", "an\u200bna\u00ad"),
+        ("josé", "jose\u2060\u0301"),
+        ("anna lee", "anna \u200b lee"),
+    ],
 )
 def test_another_spelling_of_a_name_has_no_guesses_of_its_own(
     limits: SignInLimits, name: str, other: str
@@ -115,16 +128,35 @@ def test_another_spelling_of_a_name_has_no_guesses_of_its_own(
     assert seconds_to_wait(limits, ELSEWHERE, name) > 0
 
 
+def test_names_that_look_different_have_counts_of_their_own(limits: SignInLimits) -> None:
+    for _ in range(3):
+        guess(limits, HERE, "anna lee")
+
+    assert seconds_to_wait(limits, ELSEWHERE, "annalee") == 0
+
+
 def test_attempts_that_still_run_count(limits: SignInLimits) -> None:
     running = [limits.begin(f"192.0.2.{number}", "anna") for number in range(3)]
 
-    assert seconds_to_wait(limits, HERE, "anna") > 0
+    with pytest.raises(SignInBusyError):
+        limits.begin(HERE, "anna")
 
     limits.finish(running[0], wrong_password=False)
     assert seconds_to_wait(limits, HERE, "anna") == 0
     for attempt in running[1:]:
         limits.finish(attempt, wrong_password=True)
     guess(limits, HERE, "anna")
+    assert seconds_to_wait(limits, HERE, "anna") == 15 * MINUTE
+
+
+def test_a_reached_limit_is_said_also_when_the_other_count_is_only_busy(
+    limits: SignInLimits,
+) -> None:
+    for _ in range(3):
+        guess(limits, ELSEWHERE, "anna")
+    for number in range(5):
+        limits.begin(HERE, f"person{number}")
+
     assert seconds_to_wait(limits, HERE, "anna") == 15 * MINUTE
 
 
@@ -303,22 +335,70 @@ async def test_many_attempts_at_the_same_time_do_not_get_past_a_limit(
     for client in clients:
         await client.aclose()
 
-    assert sorted(answers) == [401] * most + [429] * (len(requests) - most)
+    # The others were not refused for a wrong password, so they hear only that it is busy.
+    assert sorted(answers) == [401] * most + [503] * (len(requests) - most)
     assert len(wazuh.logins) == most
+    async with sign_in_from(app, address.format(1)) as client:
+        assert await send(client, name.format(1), "wrong") == 429
 
 
 @pytest.mark.anyio
-async def test_an_attempt_that_crashes_or_is_cancelled_gives_its_place_back(
+@pytest.mark.parametrize(("is_down", "expected"), [(False, 204), (True, 503)])
+async def test_right_passwords_at_the_same_moment_reach_no_limit(
+    app: ASGIApp, clock: Clock, is_down: bool, expected: int
+) -> None:
+    people = {f"person{number}": secrets.token_urlsafe(24) for number in range(8)}
+    wazuh = FakeWazuh(people)
+    connect(app, wazuh)
+    wazuh.is_down = is_down
+    wazuh.may_answer.clear()
+    async with sign_in_from(app, HERE) as here:
+
+        async def sign_in(name: str) -> httpx2.Response:
+            return await here.post("/sign-in", json={"name": name, "password": people[name]})
+
+        first = [asyncio.create_task(sign_in(name)) for name in list(people)[:5]]
+        await wazuh.wait_for_logins(5)
+        others = [await sign_in(name) for name in list(people)[5:]]
+        wazuh.may_answer.set()
+        answers = await asyncio.gather(*first)
+        later = [await sign_in(name) for name in list(people)[5:]]
+
+    assert [answer.status_code for answer in answers] == [expected] * 5
+    for answer in others:
+        assert (answer.status_code, answer.json()) == (
+            503,
+            {"detail": "The sign-in is busy. Try again in a moment."},
+        )
+        assert answer.headers["Retry-After"] == "1"
+    assert [answer.status_code for answer in later] == [expected] * 3
+
+
+@pytest.mark.anyio
+async def test_a_cancelled_attempt_gives_its_place_back(app: ASGIApp, wazuh: FakeWazuh) -> None:
+    async with sign_in_from(app, HERE) as here:
+        wazuh.may_answer.clear()
+        for number in range(1, 7):
+            request = asyncio.create_task(send(here, "anna", "wrong"))
+            await wazuh.wait_for_logins(number)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+        wazuh.may_answer.set()
+
+        assert await send(here, "anna", wazuh.passwords["anna"]) == 204
+
+
+@pytest.mark.anyio
+async def test_an_attempt_that_crashes_gives_its_place_back(
     app: ASGIApp, wazuh: FakeWazuh
 ) -> None:
     async with sign_in_from(app, HERE) as here:
-        wazuh.may_answer.clear()
+        wazuh.crash = RuntimeError("a fault in our own code")
         for _ in range(6):
-            request = asyncio.create_task(send(here, "anna", "wrong"))
-            await asyncio.sleep(0.05)
-            request.cancel()
-            await asyncio.gather(request, return_exceptions=True)
-        wazuh.may_answer.set()
+            with pytest.raises(RuntimeError, match="our own code"):
+                await send(here, "anna", "wrong")
+        wazuh.crash = None
 
         assert await send(here, "anna", wazuh.passwords["anna"]) == 204
 

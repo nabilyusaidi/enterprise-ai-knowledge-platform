@@ -10,15 +10,26 @@ from fastapi import FastAPI
 from knowledge_platform.api.access_log import leave_out_queries
 from knowledge_platform.api.client_address import TrustNamedProxies
 from knowledge_platform.api.clock import seconds_since_start_of_machine
+from knowledge_platform.api.error_answers import (
+    login_not_checked,
+    login_refused,
+    sign_in_busy,
+    too_many_attempts,
+    too_many_sessions,
+)
 from knowledge_platform.api.invalid_requests import hide_invalid_input
-from knowledge_platform.api.person_wazuh import WazuhConnection, ask_to_sign_in_again
+from knowledge_platform.api.person_wazuh import LoginNotCheckedError, WazuhConnection
 from knowledge_platform.api.repeat import repeat
 from knowledge_platform.api.request_checks import RefuseOtherWebsites, RequireSession
 from knowledge_platform.api.security_headers import SecurityHeaders
-from knowledge_platform.api.sessions import SessionStore
+from knowledge_platform.api.sessions import SessionStore, TooManySessionsError
 from knowledge_platform.api.settings import load_api_settings
 from knowledge_platform.api.sign_in import router as sign_in_router
-from knowledge_platform.api.sign_in_limits import SignInLimits
+from knowledge_platform.api.sign_in_limits import (
+    SignInBusyError,
+    SignInLimits,
+    TooManyAttemptsError,
+)
 from knowledge_platform.packs.wazuh import LoginRefusedError, WazuhLogin, load_indexer_settings
 
 _CLEAN_UP_SECONDS = 60
@@ -38,7 +49,11 @@ def create_app(*, clock: Callable[[], float] = seconds_since_start_of_machine) -
         lifespan=_clean_up_while_running,
     )
     hide_invalid_input(app)
-    app.add_exception_handler(LoginRefusedError, ask_to_sign_in_again)
+    app.add_exception_handler(LoginRefusedError, login_refused)
+    app.add_exception_handler(LoginNotCheckedError, login_not_checked)
+    app.add_exception_handler(TooManyAttemptsError, too_many_attempts)
+    app.add_exception_handler(SignInBusyError, sign_in_busy)
+    app.add_exception_handler(TooManySessionsError, too_many_sessions)
     app.state.sessions = SessionStore[WazuhLogin](settings, clock=clock)
     app.state.sign_in_limits = SignInLimits(clock=clock)
     app.state.wazuh = WazuhConnection(load_indexer_settings(os.environ))

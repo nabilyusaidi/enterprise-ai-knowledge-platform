@@ -30,8 +30,10 @@ class TrustNamedProxies:
 
     def __init__(self, app: ASGIApp, proxies: Iterable[IPv4Address | IPv6Address]) -> None:
         self.app = app
-        self._proxies = frozenset(proxies)
-        self._with_proxies = ProxyHeadersMiddleware(app, [str(proxy) for proxy in self._proxies])
+        self._proxies = frozenset(_plain(proxy) for proxy in proxies)
+        self._with_proxies = ProxyHeadersMiddleware(
+            app, [form for proxy in self._proxies for form in _forms(proxy)]
+        )
         self._has_warned = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -85,4 +87,14 @@ def _read(host: str) -> IPv4Address | IPv6Address | None:
         address = ip_address(host)
     except ValueError:
         return None
+    return _plain(address)
+
+
+def _plain(address: IPv4Address | IPv6Address) -> IPv4Address | IPv6Address:
+    """An IPv4 address that is written in the form of IPv6 is the same address."""
     return getattr(address, "ipv4_mapped", None) or address
+
+
+def _forms(address: IPv4Address | IPv6Address) -> tuple[str, ...]:
+    """Each form of the address, because uvicorn takes them for different ones."""
+    return (str(address), f"::ffff:{address}") if address.version == 4 else (str(address),)

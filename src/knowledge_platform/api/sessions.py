@@ -17,7 +17,6 @@ from knowledge_platform.api.settings import ApiSettings
 _SESSION_ID_BYTES = 32
 _SECONDS_PER_MINUTE = 60
 _SECONDS_PER_HOUR = 3600
-# Decided by the project owner on 2027-01-02.
 _SESSIONS_PER_PERSON = 3
 
 
@@ -73,6 +72,7 @@ class SessionStore[Login: NamedLogin]:
         """
         with self._lock:
             now = self._drop_ended()
+            # By the exact name: Wazuh can have both "anna" and "Anna", and they are two people.
             # A dictionary keeps its order, and `find` does not change it: the oldest is first.
             own = [
                 key for key, session in self._sessions.items() if session.login.name == login.name

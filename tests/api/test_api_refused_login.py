@@ -1,14 +1,15 @@
 """What happens when Wazuh refuses a login that it accepted at the sign-in."""
 
+import asyncio
 import secrets
 from typing import Annotated
 
+import httpx2
 import pytest
 from app_routes import COOKIE, REFUSAL, WEBSITE, fastapi_of
 from fake_wazuh import FakeWazuh, connect
 from fastapi import Depends
 from fastapi.testclient import TestClient
-from httpx2 import Response
 from starlette.types import ASGIApp
 
 from knowledge_platform.api.app import create_app
@@ -60,7 +61,7 @@ def sign_in(client: TestClient, wazuh: FakeWazuh) -> dict[str, str]:
     return {"Cookie": answer.headers["Set-Cookie"].partition(";")[0]}
 
 
-def is_over(answer: Response) -> bool:
+def is_over(answer: httpx2.Response) -> bool:
     return answer.status_code == 401 and answer.json() == REFUSAL
 
 
@@ -73,12 +74,46 @@ def test_a_changed_password_ends_the_session(client: TestClient, wazuh: FakeWazu
 
     assert answer.status_code == 401
     assert answer.json() == {"detail": "Wazuh no longer accepts this login. Sign in again."}
-    assert answer.headers["Set-Cookie"].startswith(f'{COOKIE}="";')
-    assert "Secure" in answer.headers["Set-Cookie"]
     assert old not in f"{answer.headers}{answer.text}"
     assert is_over(client.get("/no-such-address", headers=cookie))
     # Another session ends at its own next question to Wazuh.
     assert client.get("/no-such-address", headers=other).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_a_slow_answer_to_an_old_request_leaves_the_new_sign_in_alone(
+    app: ASGIApp, wazuh: FakeWazuh
+) -> None:
+    async with httpx2.AsyncClient(
+        # The cookie is Secure, so the client keeps it only with https, as a browser does.
+        transport=httpx2.ASGITransport(app),
+        base_url="https://testserver",
+        headers={"Origin": "https://testserver"},
+    ) as browser:
+
+        async def sign_in() -> int:
+            login = {"name": "analyst", "password": wazuh.passwords["analyst"]}
+            return (await browser.post("/sign-in", json=login)).status_code
+
+        assert await sign_in() == 204
+        answer_to_the_old_one = wazuh.may_answer
+        answer_to_the_old_one.clear()
+        old_request = asyncio.create_task(browser.get("/search"))
+        await wazuh.wait_for_logins(2)
+        wazuh.may_answer = asyncio.Event()
+        wazuh.may_answer.set()
+        wazuh.passwords["analyst"] = "changed"
+        assert await sign_in() == 204
+        cookie = browser.cookies[COOKIE]
+
+        answer_to_the_old_one.set()
+        old_answer = await old_request
+
+        assert old_answer.status_code == 401
+        assert "Set-Cookie" not in old_answer.headers
+        assert browser.cookies[COOKIE] == cookie
+        # Signed in, or this would be a 401.
+        assert (await browser.get("/no-such-address")).status_code == 404
 
 
 def test_the_session_ends_also_when_the_route_handles_the_error_itself(

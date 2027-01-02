@@ -1,5 +1,6 @@
 """The sign-in against a real Wazuh indexer, see docs/setup/test-indexer.md."""
 
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -10,6 +11,8 @@ from wazuh_indexer import WazuhIndexer, open_test_indexer
 from knowledge_platform.api.app import create_app
 
 pytestmark = pytest.mark.wazuh_indexer
+
+START_LIMIT_SECONDS = 60
 
 
 @pytest.fixture(scope="module")
@@ -54,7 +57,12 @@ def test_a_silent_wazuh_is_not_a_wrong_password(
     with wazuh.silent():
         assert [sign_in(impatient, "limited", "wrong") for _ in range(4)] == [503] * 4
 
-    assert sign_in(impatient, "limited", wazuh.password("limited")) == 204
+    # Just after the pause, an answer can still take longer than the limit of one second.
+    end = time.monotonic() + START_LIMIT_SECONDS
+    while (answer := sign_in(impatient, "limited", wazuh.password("limited"))) == 503:
+        assert time.monotonic() < end, "Wazuh did not answer again"
+        time.sleep(0.5)
+    assert answer == 204
 
 
 def test_a_changed_password_is_refused(client: TestClient, wazuh: WazuhIndexer) -> None:
@@ -71,3 +79,22 @@ def test_a_changed_password_is_refused(client: TestClient, wazuh: WazuhIndexer) 
         assert len(fastapi_of(client.app).state.sessions._sessions) == 2
     finally:
         wazuh.admin("DELETE", user)
+
+
+def test_names_that_differ_only_in_case_are_two_people_in_wazuh(
+    client: TestClient, wazuh: WazuhIndexer
+) -> None:
+    """So the sessions of a person are counted by the exact name."""
+    users = "/_plugins/_security/api/internalusers/"
+    passwords = {name: wazuh.password("limited") + name for name in ("twin", "TWIN")}
+    try:
+        wazuh.admin("PUT", users + "twin", {"password": passwords["twin"]})
+        assert sign_in(client, "TWIN", passwords["twin"]) == 401
+
+        wazuh.admin("PUT", users + "TWIN", {"password": passwords["TWIN"]})
+
+        assert sign_in(client, "twin", passwords["twin"]) == 204
+        assert sign_in(client, "TWIN", passwords["TWIN"]) == 204
+    finally:
+        for name in passwords:
+            wazuh.raw("admin", "DELETE", users + name)

@@ -1,7 +1,6 @@
 """Limits on wrong passwords, for each name and for each address.
 
-The project owner decided the numbers on 2027-01-02. The counts are only in memory, so a restart
-clears them, as it does with the sessions.
+The counts are only in memory, so a restart clears them, as it does with the sessions.
 """
 
 import math
@@ -16,8 +15,6 @@ from knowledge_platform.api.clock import seconds_since_start_of_machine
 _MINUTE = 60
 # For names and for addresses each. One entry takes less than 1 KB.
 _MOST_KEYS = 10_000
-# When other attempts for the same name or address still wait for Wazuh.
-_WAIT_FOR_OTHERS_SECONDS = 1
 # A pass over a full list for every request would let many requests keep the API busy.
 _SECONDS_BETWEEN_PASSES = 1
 
@@ -28,6 +25,13 @@ class TooManyAttemptsError(Exception):
     def __init__(self, seconds: int) -> None:
         super().__init__("too many sign-in attempts, try again later")
         self.seconds = seconds
+
+
+class SignInBusyError(Exception):
+    """Too many attempts for the same name or address still wait for Wazuh."""
+
+    def __init__(self) -> None:
+        super().__init__("other sign-in attempts still run, try again in a moment")
 
 
 @dataclass(frozen=True)
@@ -54,18 +58,20 @@ class _Counter:
         self._counts: dict[str, _Count] = {}
         self._last_pass = -math.inf
 
-    def seconds_to_wait(self, key: str, now: float) -> float:
-        """0 when one more attempt may start."""
+    def seconds_refused(self, key: str, now: float) -> float:
+        """0 when the key did not reach the limit."""
         count = self._current(key, now)
         if len(count.wrong) >= self._limit:
             return count.wrong[-1] + self._seconds - now
-        # A running attempt may turn out wrong, so it takes a place until it ends.
-        if len(count.wrong) + count.running >= self._limit:
-            return _WAIT_FOR_OTHERS_SECONDS
         if key not in self._counts and self._is_full(now):
             # Dropping a count instead would let somebody end a block with many other names.
             return self._seconds
         return 0
+
+    def is_busy(self, key: str, now: float) -> bool:
+        """A running attempt may turn out wrong, so it takes a place until it ends."""
+        count = self._current(key, now)
+        return len(count.wrong) + count.running >= self._limit
 
     def start(self, key: str, now: float) -> None:
         count = self._current(key, now)
@@ -120,16 +126,23 @@ class SignInLimits:
         self._names = _Counter(limit=3, seconds=15 * _MINUTE)
 
     def begin(self, address: str, name: str) -> Attempt:
-        """Raises TooManyAttemptsError when the name or the address reached its limit."""
+        """Raises TooManyAttemptsError when the name or the address reached its limit.
+
+        Raises SignInBusyError when it could reach the limit with the attempts that still run.
+        """
         attempt = Attempt(address=address, name=_hash_of_name(name))
         with self._lock:
             now = self._clock()
             seconds = max(
-                self._addresses.seconds_to_wait(attempt.address, now),
-                self._names.seconds_to_wait(attempt.name, now),
+                self._addresses.seconds_refused(attempt.address, now),
+                self._names.seconds_refused(attempt.name, now),
             )
             if seconds > 0:
                 raise TooManyAttemptsError(math.ceil(seconds))
+            if self._addresses.is_busy(attempt.address, now) or self._names.is_busy(
+                attempt.name, now
+            ):
+                raise SignInBusyError
             self._addresses.start(attempt.address, now)
             self._names.start(attempt.name, now)
         return attempt
@@ -144,5 +157,7 @@ class SignInLimits:
 
 def _hash_of_name(name: str) -> str:
     """One key for every spelling. Hashed, because people sometimes type their password here."""
-    spelling = unicodedata.normalize("NFKC", name).strip().casefold()
+    # Cf holds the characters that nobody sees, such as a space without width.
+    visible = "".join(letter for letter in name if unicodedata.category(letter) != "Cf")
+    spelling = " ".join(unicodedata.normalize("NFKC", visible).casefold().split())
     return sha256(spelling.encode("utf-8", "surrogatepass")).hexdigest()

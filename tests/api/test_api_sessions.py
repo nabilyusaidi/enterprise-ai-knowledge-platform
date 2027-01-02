@@ -125,6 +125,16 @@ def test_a_fourth_session_of_one_person_ends_their_oldest(
         store.find(session_id)
 
 
+def test_names_that_differ_only_in_case_are_two_people(store: SessionStore[WazuhLogin]) -> None:
+    """Wazuh can have both, so one of them must not end a session of the other."""
+    first = store.start(make_login("analyst"))
+
+    for _ in range(4):
+        store.start(make_login("Analyst"))
+
+    assert store.find(first).name == "analyst"
+
+
 def test_a_full_store_still_lets_a_person_replace_their_oldest_session(clock: Clock) -> None:
     store = SessionStore[WazuhLogin](ApiSettings(session_limit=3), clock=clock)
     oldest, *_ = (store.start(make_login()) for _ in range(3))
