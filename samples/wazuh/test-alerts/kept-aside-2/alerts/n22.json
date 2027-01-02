@@ -1,6 +1,6 @@
 [
   {
-    "@timestamp": "2026-12-26T05:02:00.008Z",
+    "@timestamp": "2026-12-26T05:02:00.006Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -10,7 +10,7 @@
       "name": "syscheck_new_entry"
     },
     "full_log": "File '/etc/systemd/system/systemd-udev-helper.service' added\nMode: realtime\n",
-    "id": "1798261320.8612",
+    "id": "1798261320.8167",
     "input": {
       "type": "log"
     },
@@ -59,7 +59,7 @@
       "event": "added",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1016123,
+      "inode_after": 1016217,
       "md5_after": "6c291d4c8ca08068826eccd11892a088",
       "mode": "realtime",
       "mtime_after": "2026-12-26T05:02:00",
@@ -71,10 +71,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-26T05:02:00.008+0000"
+    "timestamp": "2026-12-26T05:02:00.006+0000"
   },
   {
-    "@timestamp": "2026-12-26T05:02:48.023Z",
+    "@timestamp": "2026-12-26T05:02:48.013Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -84,7 +84,7 @@
       "name": "syscheck_integrity_changed"
     },
     "full_log": "File '/etc/systemd/system/systemd-udev-helper.service' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '31' to '99'\nOld modification time was: '1798261320', now it is '1798261368'\nOld md5sum was: '6c291d4c8ca08068826eccd11892a088'\nNew md5sum is : '9ed2a848792d2c8f3308080f0e870d57'\nOld sha1sum was: 'efdd87aca75f047225fc34ccb08091901f648019'\nNew sha1sum is : '1d9258a633f408cf1aee1118a134229b9de1075b'\nOld sha256sum was: '53b6cf897937630e05a455f31cba1345e2c04119dad6b67a92550f1fb5fe62d3'\nNew sha256sum is : 'ca46391ffa5aa67ee9ea59118284d2ef89a4c7285b9c2a3174b20f452b72b826'\n",
-    "id": "1798261368.9992",
+    "id": "1798261368.8869",
     "input": {
       "type": "log"
     },
@@ -152,7 +152,7 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1016123,
+      "inode_after": 1016217,
       "md5_after": "9ed2a848792d2c8f3308080f0e870d57",
       "md5_before": "6c291d4c8ca08068826eccd11892a088",
       "mode": "realtime",
@@ -169,6 +169,6 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-26T05:02:48.023+0000"
+    "timestamp": "2026-12-26T05:02:48.013+0000"
   }
 ]

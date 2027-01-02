@@ -1,6 +1,6 @@
 [
   {
-    "@timestamp": "2026-12-19T19:32:01.883Z",
+    "@timestamp": "2026-12-19T19:32:00.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -17,7 +17,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:00.002000+00:00 build-01 sshd[24411]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=tomas",
-    "id": "1797708721.8645",
+    "id": "1797708720.5477",
     "input": {
       "type": "log"
     },
@@ -76,10 +76,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:01.883+0000"
+    "timestamp": "2026-12-19T19:32:00.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:01.883Z",
+    "@timestamp": "2026-12-19T19:32:00.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -96,7 +96,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:00.802000+00:00 build-01 sshd[24414]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=tomas",
-    "id": "1797708721.9189",
+    "id": "1797708720.6021",
     "input": {
       "type": "log"
     },
@@ -155,10 +155,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:01.883+0000"
+    "timestamp": "2026-12-19T19:32:00.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:01.883Z",
+    "@timestamp": "2026-12-19T19:32:02.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -174,7 +174,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:01.600000+00:00 build-01 sshd[24411]: Failed password for tomas from 10.20.30.70 port 58371 ssh2",
-    "id": "1797708721.9733",
+    "id": "1797708722.6565",
     "input": {
       "type": "log"
     },
@@ -236,10 +236,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:01.883+0000"
+    "timestamp": "2026-12-19T19:32:02.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:01.883Z",
+    "@timestamp": "2026-12-19T19:32:02.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -256,7 +256,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:01.602000+00:00 build-01 sshd[24417]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=tomas",
-    "id": "1797708721.10222",
+    "id": "1797708722.7054",
     "input": {
       "type": "log"
     },
@@ -315,10 +315,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:01.883+0000"
+    "timestamp": "2026-12-19T19:32:02.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:03.883Z",
+    "@timestamp": "2026-12-19T19:32:02.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -334,7 +334,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:02.400000+00:00 build-01 sshd[24414]: Failed password for tomas from 10.20.30.70 port 46913 ssh2",
-    "id": "1797708723.10767",
+    "id": "1797708722.7598",
     "input": {
       "type": "log"
     },
@@ -396,10 +396,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:03.883+0000"
+    "timestamp": "2026-12-19T19:32:02.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:03.883Z",
+    "@timestamp": "2026-12-19T19:32:02.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -416,7 +416,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:02.402000+00:00 build-01 sshd[24420]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=tomas",
-    "id": "1797708723.11257",
+    "id": "1797708722.8087",
     "input": {
       "type": "log"
     },
@@ -475,10 +475,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:03.883+0000"
+    "timestamp": "2026-12-19T19:32:02.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:03.883Z",
+    "@timestamp": "2026-12-19T19:32:04.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -494,7 +494,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:03.200000+00:00 build-01 sshd[24417]: Failed password for tomas from 10.20.30.70 port 53699 ssh2",
-    "id": "1797708723.11802",
+    "id": "1797708724.8631",
     "input": {
       "type": "log"
     },
@@ -556,10 +556,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:03.883+0000"
+    "timestamp": "2026-12-19T19:32:04.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:05.883Z",
+    "@timestamp": "2026-12-19T19:32:04.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -575,7 +575,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:04.000000+00:00 build-01 sshd[24420]: Failed password for tomas from 10.20.30.70 port 42805 ssh2",
-    "id": "1797708725.12292",
+    "id": "1797708724.9120",
     "input": {
       "type": "log"
     },
@@ -637,10 +637,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:05.883+0000"
+    "timestamp": "2026-12-19T19:32:04.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:05.883Z",
+    "@timestamp": "2026-12-19T19:32:04.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -657,7 +657,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:04.002000+00:00 build-01 sshd[24427]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=ines",
-    "id": "1797708725.12782",
+    "id": "1797708724.9609",
     "input": {
       "type": "log"
     },
@@ -716,10 +716,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:05.883+0000"
+    "timestamp": "2026-12-19T19:32:04.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:05.883Z",
+    "@timestamp": "2026-12-19T19:32:04.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -736,7 +736,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:04.802000+00:00 build-01 sshd[24430]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=ines",
-    "id": "1797708725.13325",
+    "id": "1797708724.10151",
     "input": {
       "type": "log"
     },
@@ -795,10 +795,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:05.883+0000"
+    "timestamp": "2026-12-19T19:32:04.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:05.883Z",
+    "@timestamp": "2026-12-19T19:32:06.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -814,7 +814,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:05.600000+00:00 build-01 sshd[24427]: Failed password for ines from 10.20.30.70 port 42420 ssh2",
-    "id": "1797708725.13868",
+    "id": "1797708726.10694",
     "input": {
       "type": "log"
     },
@@ -876,10 +876,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:05.883+0000"
+    "timestamp": "2026-12-19T19:32:06.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:05.883Z",
+    "@timestamp": "2026-12-19T19:32:06.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -896,7 +896,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:05.602000+00:00 build-01 sshd[24433]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=ines",
-    "id": "1797708725.14356",
+    "id": "1797708726.11182",
     "input": {
       "type": "log"
     },
@@ -955,10 +955,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:05.883+0000"
+    "timestamp": "2026-12-19T19:32:06.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:07.883Z",
+    "@timestamp": "2026-12-19T19:32:06.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -974,7 +974,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:06.400000+00:00 build-01 sshd[24430]: Failed password for ines from 10.20.30.70 port 38353 ssh2",
-    "id": "1797708727.14899",
+    "id": "1797708726.11725",
     "input": {
       "type": "log"
     },
@@ -1036,10 +1036,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:07.883+0000"
+    "timestamp": "2026-12-19T19:32:06.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:07.884Z",
+    "@timestamp": "2026-12-19T19:32:06.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1056,7 +1056,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:06.402000+00:00 build-01 sshd[24436]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=ines",
-    "id": "1797708727.15387",
+    "id": "1797708726.12213",
     "input": {
       "type": "log"
     },
@@ -1119,10 +1119,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:07.884+0000"
+    "timestamp": "2026-12-19T19:32:06.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:07.884Z",
+    "@timestamp": "2026-12-19T19:32:08.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1138,7 +1138,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:07.200000+00:00 build-01 sshd[24433]: Failed password for ines from 10.20.30.70 port 59135 ssh2",
-    "id": "1797708727.17166",
+    "id": "1797708728.13992",
     "input": {
       "type": "log"
     },
@@ -1200,10 +1200,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:07.884+0000"
+    "timestamp": "2026-12-19T19:32:08.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:09.884Z",
+    "@timestamp": "2026-12-19T19:32:08.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1219,7 +1219,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:08.000000+00:00 build-01 sshd[24436]: Failed password for ines from 10.20.30.70 port 43372 ssh2",
-    "id": "1797708729.17654",
+    "id": "1797708728.14480",
     "input": {
       "type": "log"
     },
@@ -1279,10 +1279,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:09.884+0000"
+    "timestamp": "2026-12-19T19:32:08.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:09.884Z",
+    "@timestamp": "2026-12-19T19:32:08.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1299,7 +1299,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:08.002000+00:00 build-01 sshd[24443]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=priya",
-    "id": "1797708729.19014",
+    "id": "1797708728.15840",
     "input": {
       "type": "log"
     },
@@ -1358,10 +1358,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:09.884+0000"
+    "timestamp": "2026-12-19T19:32:08.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:09.884Z",
+    "@timestamp": "2026-12-19T19:32:08.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1378,7 +1378,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:08.802000+00:00 build-01 sshd[24446]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=priya",
-    "id": "1797708729.19559",
+    "id": "1797708728.16385",
     "input": {
       "type": "log"
     },
@@ -1437,10 +1437,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:09.884+0000"
+    "timestamp": "2026-12-19T19:32:08.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:09.884Z",
+    "@timestamp": "2026-12-19T19:32:10.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1456,7 +1456,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:09.600000+00:00 build-01 sshd[24443]: Failed password for priya from 10.20.30.70 port 50326 ssh2",
-    "id": "1797708729.20104",
+    "id": "1797708730.16930",
     "input": {
       "type": "log"
     },
@@ -1518,10 +1518,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:09.884+0000"
+    "timestamp": "2026-12-19T19:32:10.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:09.884Z",
+    "@timestamp": "2026-12-19T19:32:10.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1538,7 +1538,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:09.602000+00:00 build-01 sshd[24449]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=priya",
-    "id": "1797708729.20594",
+    "id": "1797708730.17420",
     "input": {
       "type": "log"
     },
@@ -1597,10 +1597,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:09.884+0000"
+    "timestamp": "2026-12-19T19:32:10.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:11.884Z",
+    "@timestamp": "2026-12-19T19:32:10.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1616,7 +1616,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:10.400000+00:00 build-01 sshd[24446]: Failed password for priya from 10.20.30.70 port 43774 ssh2",
-    "id": "1797708731.21139",
+    "id": "1797708730.17965",
     "input": {
       "type": "log"
     },
@@ -1678,10 +1678,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:11.884+0000"
+    "timestamp": "2026-12-19T19:32:10.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:11.884Z",
+    "@timestamp": "2026-12-19T19:32:10.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1698,7 +1698,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:10.402000+00:00 build-01 sshd[24452]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=priya",
-    "id": "1797708731.21629",
+    "id": "1797708730.18455",
     "input": {
       "type": "log"
     },
@@ -1757,10 +1757,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:11.884+0000"
+    "timestamp": "2026-12-19T19:32:10.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:11.884Z",
+    "@timestamp": "2026-12-19T19:32:12.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1776,7 +1776,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:11.200000+00:00 build-01 sshd[24449]: Failed password for priya from 10.20.30.70 port 50508 ssh2",
-    "id": "1797708731.22174",
+    "id": "1797708732.19000",
     "input": {
       "type": "log"
     },
@@ -1838,10 +1838,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:11.884+0000"
+    "timestamp": "2026-12-19T19:32:12.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:13.884Z",
+    "@timestamp": "2026-12-19T19:32:12.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1857,7 +1857,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:12.000000+00:00 build-01 sshd[24452]: Failed password for priya from 10.20.30.70 port 33150 ssh2",
-    "id": "1797708733.22664",
+    "id": "1797708732.19490",
     "input": {
       "type": "log"
     },
@@ -1919,10 +1919,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:13.884+0000"
+    "timestamp": "2026-12-19T19:32:12.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:13.884Z",
+    "@timestamp": "2026-12-19T19:32:12.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -1939,7 +1939,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:12.002000+00:00 build-01 sshd[24459]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=kofi",
-    "id": "1797708733.23154",
+    "id": "1797708732.19980",
     "input": {
       "type": "log"
     },
@@ -1998,10 +1998,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:13.884+0000"
+    "timestamp": "2026-12-19T19:32:12.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:13.884Z",
+    "@timestamp": "2026-12-19T19:32:12.857Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2018,7 +2018,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:12.802000+00:00 build-01 sshd[24462]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=kofi",
-    "id": "1797708733.23697",
+    "id": "1797708732.20523",
     "input": {
       "type": "log"
     },
@@ -2077,10 +2077,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:13.884+0000"
+    "timestamp": "2026-12-19T19:32:12.857+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:13.884Z",
+    "@timestamp": "2026-12-19T19:32:14.858Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2096,7 +2096,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:13.600000+00:00 build-01 sshd[24459]: Failed password for kofi from 10.20.30.70 port 45904 ssh2",
-    "id": "1797708733.24240",
+    "id": "1797708734.21066",
     "input": {
       "type": "log"
     },
@@ -2158,10 +2158,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:13.884+0000"
+    "timestamp": "2026-12-19T19:32:14.858+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:13.884Z",
+    "@timestamp": "2026-12-19T19:32:14.858Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2178,7 +2178,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-19T19:32:13.602000+00:00 build-01 sshd[24465]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=10.20.30.70  user=kofi",
-    "id": "1797708733.24728",
+    "id": "1797708734.21554",
     "input": {
       "type": "log"
     },
@@ -2237,10 +2237,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:13.884+0000"
+    "timestamp": "2026-12-19T19:32:14.858+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:15.884Z",
+    "@timestamp": "2026-12-19T19:32:14.858Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2256,7 +2256,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:14.400000+00:00 build-01 sshd[24462]: Failed password for kofi from 10.20.30.70 port 32928 ssh2",
-    "id": "1797708735.25271",
+    "id": "1797708734.22097",
     "input": {
       "type": "log"
     },
@@ -2318,10 +2318,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:15.884+0000"
+    "timestamp": "2026-12-19T19:32:14.858+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:15.884Z",
+    "@timestamp": "2026-12-19T19:32:16.858Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2337,7 +2337,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:15.200000+00:00 build-01 sshd[24465]: Failed password for kofi from 10.20.30.70 port 42709 ssh2",
-    "id": "1797708735.25759",
+    "id": "1797708736.22585",
     "input": {
       "type": "log"
     },
@@ -2399,10 +2399,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:15.884+0000"
+    "timestamp": "2026-12-19T19:32:16.858+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:17.884Z",
+    "@timestamp": "2026-12-19T19:32:16.858Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2418,7 +2418,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-19T19:32:16.000000+00:00 build-01 sshd[24475]: Accepted password for kofi from 10.20.30.70 port 59649 ssh2",
-    "id": "1797708737.26247",
+    "id": "1797708736.23073",
     "input": {
       "type": "log"
     },
@@ -2486,10 +2486,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:17.884+0000"
+    "timestamp": "2026-12-19T19:32:16.858+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:32:17.884Z",
+    "@timestamp": "2026-12-19T19:32:16.858Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2505,7 +2505,7 @@
       "parent": "pam"
     },
     "full_log": "2026-12-19T19:32:16.002000+00:00 build-01 sshd[24475]: pam_unix(sshd:session): session opened for user kofi(uid=1004) by kofi(uid=0)",
-    "id": "1797708737.26906",
+    "id": "1797708736.23732",
     "input": {
       "type": "log"
     },
@@ -2565,10 +2565,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:32:17.884+0000"
+    "timestamp": "2026-12-19T19:32:16.858+0000"
   },
   {
-    "@timestamp": "2026-12-19T19:37:56.884Z",
+    "@timestamp": "2026-12-19T19:37:57.858Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -2582,7 +2582,7 @@
       "parent": "pam"
     },
     "full_log": "2026-12-19T19:37:56.002000+00:00 build-01 sshd[24475]: pam_unix(sshd:session): session closed for user kofi",
-    "id": "1797709076.28717",
+    "id": "1797709077.26907",
     "input": {
       "type": "log"
     },
@@ -2627,6 +2627,6 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-19T19:37:56.884+0000"
+    "timestamp": "2026-12-19T19:37:57.858+0000"
   }
 ]

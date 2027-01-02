@@ -1,6 +1,6 @@
 [
   {
-    "@timestamp": "2026-12-23T10:41:00.369Z",
+    "@timestamp": "2026-12-23T10:41:01.868Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -16,7 +16,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-23T10:41:00.000000+00:00 build-01 sshd[7393]: Accepted password for kofi from 10.20.30.54 port 49158 ssh2",
-    "id": "1798022460.5767",
+    "id": "1798022461.8487",
     "input": {
       "type": "log"
     },
@@ -79,10 +79,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-23T10:41:00.369+0000"
+    "timestamp": "2026-12-23T10:41:01.868+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:41:00.369Z",
+    "@timestamp": "2026-12-23T10:41:01.868Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -98,7 +98,7 @@
       "parent": "pam"
     },
     "full_log": "2026-12-23T10:41:00.002000+00:00 build-01 sshd[7393]: pam_unix(sshd:session): session opened for user kofi(uid=1004) by kofi(uid=0)",
-    "id": "1798022460.6227",
+    "id": "1798022461.8947",
     "input": {
       "type": "log"
     },
@@ -158,17 +158,17 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-23T10:41:00.369+0000"
+    "timestamp": "2026-12-23T10:41:01.868+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:45:20.369Z",
+    "@timestamp": "2026-12-23T10:45:21.869Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
       "name": "build-01"
     },
     "data": {
-      "command": "/usr/bin/apt-get purge redis-server",
+      "command": "/usr/bin/apt-get purge memcached",
       "dstuser": "root",
       "pwd": "/home/kofi",
       "srcuser": "kofi"
@@ -178,8 +178,8 @@
       "name": "sudo",
       "parent": "sudo"
     },
-    "full_log": "2026-12-23T10:45:20.000000+00:00 build-01 sudo:     kofi : PWD=/home/kofi ; USER=root ; COMMAND=/usr/bin/apt-get purge redis-server",
-    "id": "1798022720.6672",
+    "full_log": "2026-12-23T10:45:20.000000+00:00 build-01 sudo:     kofi : PWD=/home/kofi ; USER=root ; COMMAND=/usr/bin/apt-get purge memcached",
+    "id": "1798022721.9392",
     "input": {
       "type": "log"
     },
@@ -193,7 +193,7 @@
     },
     "rule": {
       "description": "Successful sudo to ROOT executed.",
-      "firedtimes": 4,
+      "firedtimes": 6,
       "gdpr": [
         "IV_32.2"
       ],
@@ -239,10 +239,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-23T10:45:20.369+0000"
+    "timestamp": "2026-12-23T10:45:21.869+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:45:20.369Z",
+    "@timestamp": "2026-12-23T10:45:21.869Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -258,7 +258,7 @@
       "parent": "pam"
     },
     "full_log": "2026-12-23T10:45:20.000500+00:00 build-01 sudo: pam_unix(sudo:session): session opened for user root(uid=0) by kofi(uid=1004)",
-    "id": "1798022720.7199",
+    "id": "1798022721.9913",
     "input": {
       "type": "log"
     },
@@ -318,10 +318,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-23T10:45:20.369+0000"
+    "timestamp": "2026-12-23T10:45:21.869+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:45:24.369Z",
+    "@timestamp": "2026-12-23T10:45:25.869Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -330,14 +330,14 @@
     "data": {
       "arch": "amd64",
       "dpkg_status": "status installed",
-      "package": "redis-server",
-      "version": "5:7.0.15-1build2"
+      "package": "memcached",
+      "version": "1.6.24-1build3"
     },
     "decoder": {
       "name": "dpkg-decoder"
     },
-    "full_log": "2026-12-23 10:45:24 status installed redis-server:amd64 5:7.0.15-1build2",
-    "id": "1798022724.7641",
+    "full_log": "2026-12-23 10:45:24 status installed memcached:amd64 1.6.24-1build3",
+    "id": "1798022725.10355",
     "input": {
       "type": "log"
     },
@@ -380,10 +380,72 @@
         "CC8.1"
       ]
     },
-    "timestamp": "2026-12-23T10:45:24.369+0000"
+    "timestamp": "2026-12-23T10:45:25.869+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:45:24.369Z",
+    "@timestamp": "2026-12-23T10:45:25.869Z",
+    "agent": {
+      "id": "003",
+      "ip": "10.20.30.13",
+      "name": "build-01"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "remove",
+      "package": "memcached",
+      "version": "1.6.24-1build3"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-12-23 10:45:24 remove memcached:amd64 1.6.24-1build3 <none>",
+    "id": "1798022725.10831",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Dpkg (Debian Package) removed.",
+      "firedtimes": 6,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2903",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-12-23T10:45:25.869+0000"
+  },
+  {
+    "@timestamp": "2026-12-23T10:45:25.869Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -392,14 +454,14 @@
     "data": {
       "arch": "amd64",
       "dpkg_status": "status half-configured",
-      "package": "redis-server",
-      "version": "5:7.0.15-1build2"
+      "package": "memcached",
+      "version": "1.6.24-1build3"
     },
     "decoder": {
       "name": "dpkg-decoder"
     },
-    "full_log": "2026-12-23 10:45:24 status half-configured redis-server:amd64 5:7.0.15-1build2",
-    "id": "1798022724.8126",
+    "full_log": "2026-12-23 10:45:24 status half-configured memcached:amd64 1.6.24-1build3",
+    "id": "1798022725.11288",
     "input": {
       "type": "log"
     },
@@ -442,10 +504,10 @@
         "CC8.1"
       ]
     },
-    "timestamp": "2026-12-23T10:45:24.369+0000"
+    "timestamp": "2026-12-23T10:45:25.869+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:45:27.003Z",
+    "@timestamp": "2026-12-23T10:45:27.002Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -454,8 +516,8 @@
     "decoder": {
       "name": "syscheck_deleted"
     },
-    "full_log": "File '/etc/redis/redis.conf' deleted\nMode: realtime\n",
-    "id": "1798022727.8625",
+    "full_log": "File '/etc/memcached.conf' deleted\nMode: realtime\n",
+    "id": "1798022727.11778",
     "input": {
       "type": "log"
     },
@@ -518,22 +580,22 @@
       "event": "deleted",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1017767,
-      "md5_after": "bbc535a76d7ca0e3ca470b828ce14e39",
+      "inode_after": 1017539,
+      "md5_after": "d5b6ce4f2e79e4209ab5c260cb5bb92d",
       "mode": "realtime",
       "mtime_after": "2026-12-14T10:20:26",
-      "path": "/etc/redis/redis.conf",
+      "path": "/etc/memcached.conf",
       "perm_after": "rw-r--r--",
-      "sha1_after": "3ef7fb453d13ea6f686e8e870b775bc1f2b61fe8",
-      "sha256_after": "f490899072bff3c3889975f97365fb6e6640a63671c2d2a73b863bde88a0dd69",
-      "size_after": "25",
+      "sha1_after": "b934b3060e700287cefcbfcc16f05eb08a72a1d0",
+      "sha256_after": "b5ba43094bf6dbe37c2360bdf4a2e5c5a9fc71063ba54414817df788e9246a06",
+      "size_after": "28",
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-23T10:45:27.003+0000"
+    "timestamp": "2026-12-23T10:45:27.002+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:45:30.369Z",
+    "@timestamp": "2026-12-23T10:45:29.869Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -547,7 +609,7 @@
       "parent": "pam"
     },
     "full_log": "2026-12-23T10:45:29.000500+00:00 build-01 sudo: pam_unix(sudo:session): session closed for user root",
-    "id": "1798022730.9302",
+    "id": "1798022729.12454",
     "input": {
       "type": "log"
     },
@@ -592,10 +654,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-23T10:45:30.369+0000"
+    "timestamp": "2026-12-23T10:45:29.869+0000"
   },
   {
-    "@timestamp": "2026-12-23T10:54:20.370Z",
+    "@timestamp": "2026-12-23T10:54:21.869Z",
     "agent": {
       "id": "003",
       "ip": "10.20.30.13",
@@ -609,7 +671,7 @@
       "parent": "pam"
     },
     "full_log": "2026-12-23T10:54:20.002000+00:00 build-01 sshd[7393]: pam_unix(sshd:session): session closed for user kofi",
-    "id": "1798023260.10367",
+    "id": "1798023261.15567",
     "input": {
       "type": "log"
     },
@@ -654,6 +716,6 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-23T10:54:20.370+0000"
+    "timestamp": "2026-12-23T10:54:21.869+0000"
   }
 ]

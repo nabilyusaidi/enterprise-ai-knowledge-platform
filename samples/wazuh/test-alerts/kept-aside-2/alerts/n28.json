@@ -1,80 +1,6 @@
 [
   {
-    "@timestamp": "2026-12-17T06:19:01.508Z",
-    "agent": {
-      "id": "001",
-      "ip": "10.20.30.11",
-      "name": "mail-01"
-    },
-    "decoder": {
-      "name": "syscheck_new_entry"
-    },
-    "full_log": "File '/etc/systemd/system/rspamd-stats.service' added\nMode: realtime\n",
-    "id": "1797488341.8187",
-    "input": {
-      "type": "log"
-    },
-    "location": "syscheck",
-    "manager": {
-      "name": "wazuh.manager"
-    },
-    "rule": {
-      "description": "File added to the system.",
-      "firedtimes": 6,
-      "gdpr": [
-        "II_5.1.f"
-      ],
-      "gpg13": [
-        "4.11"
-      ],
-      "groups": [
-        "ossec",
-        "syscheck",
-        "syscheck_entry_added",
-        "syscheck_file"
-      ],
-      "hipaa": [
-        "164.312.c.1",
-        "164.312.c.2"
-      ],
-      "id": "554",
-      "level": 5,
-      "mail": false,
-      "nist_800_53": [
-        "SI.7"
-      ],
-      "pci_dss": [
-        "11.5"
-      ],
-      "tsc": [
-        "PI1.4",
-        "PI1.5",
-        "CC6.1",
-        "CC6.8",
-        "CC7.2",
-        "CC7.3"
-      ]
-    },
-    "syscheck": {
-      "event": "added",
-      "gid_after": "0",
-      "gname_after": "root",
-      "inode_after": 1018492,
-      "md5_after": "47dc8b88ca63290fde504b3dd29347a8",
-      "mode": "realtime",
-      "mtime_after": "2026-12-17T06:19:01",
-      "path": "/etc/systemd/system/rspamd-stats.service",
-      "perm_after": "rw-r--r--",
-      "sha1_after": "02cb11208914adbc0785356affb0ea4665a3ad0f",
-      "sha256_after": "2cfc3cb7ba61c8538da7e1490bb535e1647cd28db11eaa53f5097697d0908262",
-      "size_after": "42",
-      "uid_after": "0",
-      "uname_after": "root"
-    },
-    "timestamp": "2026-12-17T06:19:01.508+0000"
-  },
-  {
-    "@timestamp": "2026-12-17T06:19:01.862Z",
+    "@timestamp": "2026-12-17T06:19:00.826Z",
     "agent": {
       "id": "001",
       "ip": "10.20.30.11",
@@ -90,7 +16,7 @@
       "name": "dpkg-decoder"
     },
     "full_log": "2026-12-17 06:19:00 status half-configured rspamd:amd64 3.8.4-1",
-    "id": "1797488341.8884",
+    "id": "1797488340.5470",
     "input": {
       "type": "log"
     },
@@ -133,10 +59,10 @@
         "CC8.1"
       ]
     },
-    "timestamp": "2026-12-17T06:19:01.862+0000"
+    "timestamp": "2026-12-17T06:19:00.826+0000"
   },
   {
-    "@timestamp": "2026-12-17T06:19:01.862Z",
+    "@timestamp": "2026-12-17T06:19:00.826Z",
     "agent": {
       "id": "001",
       "ip": "10.20.30.11",
@@ -152,7 +78,7 @@
       "name": "dpkg-decoder"
     },
     "full_log": "2026-12-17 06:19:00 status half-configured rspamd:amd64 3.10.2-1",
-    "id": "1797488341.9352",
+    "id": "1797488340.5938",
     "input": {
       "type": "log"
     },
@@ -195,10 +121,84 @@
         "CC8.1"
       ]
     },
-    "timestamp": "2026-12-17T06:19:01.862+0000"
+    "timestamp": "2026-12-17T06:19:00.826+0000"
   },
   {
-    "@timestamp": "2026-12-17T06:19:03.862Z",
+    "@timestamp": "2026-12-17T06:19:01.508Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/systemd/system/rspamd-stats.service' added\nMode: realtime\n",
+    "id": "1797488341.6408",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 4,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 1025377,
+      "md5_after": "47dc8b88ca63290fde504b3dd29347a8",
+      "mode": "realtime",
+      "mtime_after": "2026-12-17T06:19:01",
+      "path": "/etc/systemd/system/rspamd-stats.service",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "02cb11208914adbc0785356affb0ea4665a3ad0f",
+      "sha256_after": "2cfc3cb7ba61c8538da7e1490bb535e1647cd28db11eaa53f5097697d0908262",
+      "size_after": "42",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-17T06:19:01.508+0000"
+  },
+  {
+    "@timestamp": "2026-12-17T06:19:04.826Z",
     "agent": {
       "id": "001",
       "ip": "10.20.30.11",
@@ -214,7 +214,7 @@
       "name": "dpkg-decoder"
     },
     "full_log": "2026-12-17 06:19:03 status installed rspamd:amd64 3.10.2-1",
-    "id": "1797488343.11183",
+    "id": "1797488344.11660",
     "input": {
       "type": "log"
     },
@@ -257,6 +257,6 @@
         "CC8.1"
       ]
     },
-    "timestamp": "2026-12-17T06:19:03.862+0000"
+    "timestamp": "2026-12-17T06:19:04.826+0000"
   }
 ]

@@ -1,6 +1,6 @@
 [
   {
-    "@timestamp": "2026-12-09T13:42:03.372Z",
+    "@timestamp": "2026-12-09T13:42:04.867Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -17,7 +17,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-09T13:42:03.234262+00:00 db-01 sshd[2593]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=203.0.113.118  user=rafael",
-    "id": "1796823723.5456",
+    "id": "1796823724.8612",
     "input": {
       "type": "log"
     },
@@ -76,10 +76,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-09T13:42:03.372+0000"
+    "timestamp": "2026-12-09T13:42:04.867+0000"
   },
   {
-    "@timestamp": "2026-12-09T13:42:05.372Z",
+    "@timestamp": "2026-12-09T13:42:04.867Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -95,7 +95,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-09T13:42:04.832262+00:00 db-01 sshd[2593]: Failed password for rafael from 203.0.113.118 port 47399 ssh2",
-    "id": "1796823725.5999",
+    "id": "1796823724.9155",
     "input": {
       "type": "log"
     },
@@ -157,10 +157,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-09T13:42:05.372+0000"
+    "timestamp": "2026-12-09T13:42:04.867+0000"
   },
   {
-    "@timestamp": "2026-12-09T13:42:19.373Z",
+    "@timestamp": "2026-12-09T13:42:18.868Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -177,7 +177,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-09T13:42:18.348939+00:00 db-01 sshd[2654]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=203.0.113.118  user=rafael",
-    "id": "1796823739.6487",
+    "id": "1796823738.9643",
     "input": {
       "type": "log"
     },
@@ -236,10 +236,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-09T13:42:19.373+0000"
+    "timestamp": "2026-12-09T13:42:18.868+0000"
   },
   {
-    "@timestamp": "2026-12-09T13:42:21.373Z",
+    "@timestamp": "2026-12-09T13:42:20.868Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -255,7 +255,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-09T13:42:19.946939+00:00 db-01 sshd[2654]: Failed password for rafael from 203.0.113.118 port 57003 ssh2",
-    "id": "1796823741.7030",
+    "id": "1796823740.10186",
     "input": {
       "type": "log"
     },
@@ -317,10 +317,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-09T13:42:21.373+0000"
+    "timestamp": "2026-12-09T13:42:20.868+0000"
   },
   {
-    "@timestamp": "2026-12-09T13:42:33.374Z",
+    "@timestamp": "2026-12-09T13:42:32.868Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -337,7 +337,7 @@
       "name": "pam"
     },
     "full_log": "2026-12-09T13:42:31.575023+00:00 db-01 sshd[2707]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=203.0.113.118  user=rafael",
-    "id": "1796823753.8196",
+    "id": "1796823752.10675",
     "input": {
       "type": "log"
     },
@@ -396,10 +396,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-09T13:42:33.374+0000"
+    "timestamp": "2026-12-09T13:42:32.868+0000"
   },
   {
-    "@timestamp": "2026-12-09T13:42:33.374Z",
+    "@timestamp": "2026-12-09T13:42:34.869Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -415,7 +415,7 @@
       "parent": "sshd"
     },
     "full_log": "2026-12-09T13:42:33.173023+00:00 db-01 sshd[2707]: Failed password for rafael from 203.0.113.118 port 34188 ssh2",
-    "id": "1796823753.8739",
+    "id": "1796823754.13935",
     "input": {
       "type": "log"
     },
@@ -477,6 +477,6 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-09T13:42:33.374+0000"
+    "timestamp": "2026-12-09T13:42:34.869+0000"
   }
 ]

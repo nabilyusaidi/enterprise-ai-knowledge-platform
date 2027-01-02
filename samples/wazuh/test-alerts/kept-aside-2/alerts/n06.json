@@ -1,6 +1,6 @@
 [
   {
-    "@timestamp": "2026-12-14T08:12:00.923Z",
+    "@timestamp": "2026-12-14T08:12:00.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -79,10 +79,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:12:00.923+0000"
+    "timestamp": "2026-12-14T08:12:00.867+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:12:00.923Z",
+    "@timestamp": "2026-12-14T08:12:00.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -158,7 +158,7 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:12:00.923+0000"
+    "timestamp": "2026-12-14T08:12:00.867+0000"
   },
   {
     "@timestamp": "2026-12-14T08:13:35.107Z",
@@ -220,7 +220,7 @@
       "event": "added",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020928,
+      "inode_after": 1020646,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -235,7 +235,7 @@
     "timestamp": "2026-12-14T08:13:35.107+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.112Z",
+    "@timestamp": "2026-12-14T08:13:35.113Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -294,7 +294,7 @@
       "event": "added",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020929,
+      "inode_after": 1020650,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -306,7 +306,7 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.112+0000"
+    "timestamp": "2026-12-14T08:13:35.113+0000"
   },
   {
     "@timestamp": "2026-12-14T08:13:35.118Z",
@@ -368,7 +368,7 @@
       "event": "added",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020930,
+      "inode_after": 1020651,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -442,7 +442,7 @@
       "event": "added",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020931,
+      "inode_after": 1020652,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -457,7 +457,7 @@
     "timestamp": "2026-12-14T08:13:35.124+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.129Z",
+    "@timestamp": "2026-12-14T08:13:35.130Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -516,7 +516,7 @@
       "event": "added",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020932,
+      "inode_after": 1020653,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -528,7 +528,7 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.129+0000"
+    "timestamp": "2026-12-14T08:13:35.130+0000"
   },
   {
     "@timestamp": "2026-12-14T08:13:35.135Z",
@@ -590,7 +590,7 @@
       "event": "added",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020933,
+      "inode_after": 1020654,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -614,7 +614,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/group-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '256' to '275'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019024', now it is '1020934'\nOld md5sum was: '1b1444b9f7c0f05c4c41c39af0c6b882'\nNew md5sum is : 'b3872c010ac3097e5f5ad6c7f681fe4e'\nOld sha1sum was: '7c43f1097e7a325bd5cfa50b1880a7b4ad908e62'\nNew sha1sum is : 'ad93dbea26bc85868443378e68af17d789ab8591'\nOld sha256sum was: '72b52dfd982c180980d3deee63fdec3922456eeb79df5629f19785b48aac96d9'\nNew sha256sum is : '69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558'\n",
+    "full_log": "File '/etc/group-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '256' to '275'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018196', now it is '1020655'\nOld md5sum was: '1b1444b9f7c0f05c4c41c39af0c6b882'\nNew md5sum is : 'b3872c010ac3097e5f5ad6c7f681fe4e'\nOld sha1sum was: '7c43f1097e7a325bd5cfa50b1880a7b4ad908e62'\nNew sha1sum is : 'ad93dbea26bc85868443378e68af17d789ab8591'\nOld sha256sum was: '72b52dfd982c180980d3deee63fdec3922456eeb79df5629f19785b48aac96d9'\nNew sha256sum is : '69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558'\n",
     "id": "1797236015.10718",
     "input": {
       "type": "log"
@@ -684,8 +684,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020934,
-      "inode_before": 1019024,
+      "inode_after": 1020655,
+      "inode_before": 1018196,
       "md5_after": "b3872c010ac3097e5f5ad6c7f681fe4e",
       "md5_before": "1b1444b9f7c0f05c4c41c39af0c6b882",
       "mode": "realtime",
@@ -714,7 +714,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/group' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '275' to '288'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018977', now it is '1019024'\nOld md5sum was: 'b3872c010ac3097e5f5ad6c7f681fe4e'\nNew md5sum is : '8fb6bd9476fd70a4014a5da714d670cc'\nOld sha1sum was: 'ad93dbea26bc85868443378e68af17d789ab8591'\nNew sha1sum is : '2661997a613b419b9d56b87d89ffae9e6515c8bb'\nOld sha256sum was: '69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558'\nNew sha256sum is : '854579549f4f5a006b6cab85286fc715f89bef3a7b922f0edd366c00115a5b7f'\n",
+    "full_log": "File '/etc/group' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '275' to '288'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018004', now it is '1018196'\nOld md5sum was: 'b3872c010ac3097e5f5ad6c7f681fe4e'\nNew md5sum is : '8fb6bd9476fd70a4014a5da714d670cc'\nOld sha1sum was: 'ad93dbea26bc85868443378e68af17d789ab8591'\nNew sha1sum is : '2661997a613b419b9d56b87d89ffae9e6515c8bb'\nOld sha256sum was: '69edcbad1d5e7ec4412d856c4907a83ad49b8b611f11eca4f93e4f425b27a558'\nNew sha256sum is : '854579549f4f5a006b6cab85286fc715f89bef3a7b922f0edd366c00115a5b7f'\n",
     "id": "1797236015.12036",
     "input": {
       "type": "log"
@@ -784,8 +784,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1019024,
-      "inode_before": 1018977,
+      "inode_after": 1018196,
+      "inode_before": 1018004,
       "md5_after": "8fb6bd9476fd70a4014a5da714d670cc",
       "md5_before": "b3872c010ac3097e5f5ad6c7f681fe4e",
       "mode": "realtime",
@@ -814,7 +814,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/gshadow' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '227' to '236'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018980', now it is '1019028'\nOld md5sum was: '0a79e297851f75ed9cc9bd00fae15e2c'\nNew md5sum is : 'ee82508b87ca1a775a4f9641d3afd638'\nOld sha1sum was: '92380d2497b5a9ca1d0cbd80902c2e9ebe91c478'\nNew sha1sum is : '4287af7cfe3bd1b4bf4b2a6e503aca2f7a16923c'\nOld sha256sum was: '12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0'\nNew sha256sum is : 'a0e32426f8279d33c929573081e9770846c4a9ae364513c475d24bff17fe719c'\n",
+    "full_log": "File '/etc/gshadow' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '227' to '236'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018023', now it is '1018212'\nOld md5sum was: '0a79e297851f75ed9cc9bd00fae15e2c'\nNew md5sum is : 'ee82508b87ca1a775a4f9641d3afd638'\nOld sha1sum was: '92380d2497b5a9ca1d0cbd80902c2e9ebe91c478'\nNew sha1sum is : '4287af7cfe3bd1b4bf4b2a6e503aca2f7a16923c'\nOld sha256sum was: '12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0'\nNew sha256sum is : 'a0e32426f8279d33c929573081e9770846c4a9ae364513c475d24bff17fe719c'\n",
     "id": "1797236015.13347",
     "input": {
       "type": "log"
@@ -884,8 +884,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1019028,
-      "inode_before": 1018980,
+      "inode_after": 1018212,
+      "inode_before": 1018023,
       "md5_after": "ee82508b87ca1a775a4f9641d3afd638",
       "md5_before": "0a79e297851f75ed9cc9bd00fae15e2c",
       "mode": "realtime",
@@ -905,7 +905,7 @@
     "timestamp": "2026-12-14T08:13:35.187+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.192Z",
+    "@timestamp": "2026-12-14T08:13:35.193Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -914,7 +914,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/gshadow-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '212' to '227'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019028', now it is '1018977'\nOld md5sum was: '65027a4c71c3fa38a0ad62e6dd94f55b'\nNew md5sum is : '0a79e297851f75ed9cc9bd00fae15e2c'\nOld sha1sum was: 'c1d3c0ee0c6977057775ee3989cf1d09743e9fa3'\nNew sha1sum is : '92380d2497b5a9ca1d0cbd80902c2e9ebe91c478'\nOld sha256sum was: '6ad35ba5dba93320f5179ba78690071fbf83b47fb6d3bea9d24d0dfc89eae586'\nNew sha256sum is : '12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0'\n",
+    "full_log": "File '/etc/gshadow-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '212' to '227'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018212', now it is '1018004'\nOld md5sum was: '65027a4c71c3fa38a0ad62e6dd94f55b'\nNew md5sum is : '0a79e297851f75ed9cc9bd00fae15e2c'\nOld sha1sum was: 'c1d3c0ee0c6977057775ee3989cf1d09743e9fa3'\nNew sha1sum is : '92380d2497b5a9ca1d0cbd80902c2e9ebe91c478'\nOld sha256sum was: '6ad35ba5dba93320f5179ba78690071fbf83b47fb6d3bea9d24d0dfc89eae586'\nNew sha256sum is : '12ffa01a012f9d2b1780b072212e45691f7ef8c21331bbe75cdccacdc6143bc0'\n",
     "id": "1797236015.14707",
     "input": {
       "type": "log"
@@ -984,8 +984,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1018977,
-      "inode_before": 1019028,
+      "inode_after": 1018004,
+      "inode_before": 1018212,
       "md5_after": "0a79e297851f75ed9cc9bd00fae15e2c",
       "md5_before": "65027a4c71c3fa38a0ad62e6dd94f55b",
       "mode": "realtime",
@@ -1002,10 +1002,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.192+0000"
+    "timestamp": "2026-12-14T08:13:35.193+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.202Z",
+    "@timestamp": "2026-12-14T08:13:35.203Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1014,7 +1014,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/passwd' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '788' to '827'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018993', now it is '1019032'\nOld md5sum was: 'd8248cc1c1c52b892c0cdbbf46016299'\nNew md5sum is : 'b771b5bfa511cb92aee989041d460e10'\nOld sha1sum was: 'c8ac699af064031e23f57b2db528635d8508f3bd'\nNew sha1sum is : 'bb18dfaf3e30cbf6a3981dd3ac3896a363478a86'\nOld sha256sum was: 'e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a'\nNew sha256sum is : '425503263f20948be21e65ba10e879a7b64a31fa142ead10cbaa238e5865dab0'\n",
+    "full_log": "File '/etc/passwd' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '788' to '827'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018071', now it is '1018231'\nOld md5sum was: 'd8248cc1c1c52b892c0cdbbf46016299'\nNew md5sum is : 'b771b5bfa511cb92aee989041d460e10'\nOld sha1sum was: 'c8ac699af064031e23f57b2db528635d8508f3bd'\nNew sha1sum is : 'bb18dfaf3e30cbf6a3981dd3ac3896a363478a86'\nOld sha256sum was: 'e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a'\nNew sha256sum is : '425503263f20948be21e65ba10e879a7b64a31fa142ead10cbaa238e5865dab0'\n",
     "id": "1797236015.16068",
     "input": {
       "type": "log"
@@ -1084,8 +1084,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1019032,
-      "inode_before": 1018993,
+      "inode_after": 1018231,
+      "inode_before": 1018071,
       "md5_after": "b771b5bfa511cb92aee989041d460e10",
       "md5_before": "d8248cc1c1c52b892c0cdbbf46016299",
       "mode": "realtime",
@@ -1102,7 +1102,7 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.202+0000"
+    "timestamp": "2026-12-14T08:13:35.203+0000"
   },
   {
     "@timestamp": "2026-12-14T08:13:35.212Z",
@@ -1114,7 +1114,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/passwd-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '737' to '788'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019032', now it is '1018980'\nOld md5sum was: 'ca61ef9a22a7f1692685067c0c7f227b'\nNew md5sum is : 'd8248cc1c1c52b892c0cdbbf46016299'\nOld sha1sum was: '53271997bb6d3cccf9409c69242a8648a0b27e07'\nNew sha1sum is : 'c8ac699af064031e23f57b2db528635d8508f3bd'\nOld sha256sum was: 'ddf6d95215227c5f08bdf9a25a812806a0d560f7b962d55b321215db62149144'\nNew sha256sum is : 'e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a'\n",
+    "full_log": "File '/etc/passwd-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '737' to '788'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018231', now it is '1018023'\nOld md5sum was: 'ca61ef9a22a7f1692685067c0c7f227b'\nNew md5sum is : 'd8248cc1c1c52b892c0cdbbf46016299'\nOld sha1sum was: '53271997bb6d3cccf9409c69242a8648a0b27e07'\nNew sha1sum is : 'c8ac699af064031e23f57b2db528635d8508f3bd'\nOld sha256sum was: 'ddf6d95215227c5f08bdf9a25a812806a0d560f7b962d55b321215db62149144'\nNew sha256sum is : 'e43de7f1ab02e60304be288a45af32c5b2ca0f859bcc74e46701e5326c5e581a'\n",
     "id": "1797236015.17406",
     "input": {
       "type": "log"
@@ -1184,8 +1184,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1018980,
-      "inode_before": 1019032,
+      "inode_after": 1018023,
+      "inode_before": 1018231,
       "md5_after": "d8248cc1c1c52b892c0cdbbf46016299",
       "md5_before": "ca61ef9a22a7f1692685067c0c7f227b",
       "mode": "realtime",
@@ -1205,7 +1205,7 @@
     "timestamp": "2026-12-14T08:13:35.212+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.217Z",
+    "@timestamp": "2026-12-14T08:13:35.218Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1214,7 +1214,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/shadow' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '476' to '502'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018997', now it is '1019036'\nOld md5sum was: '1aa10745cbee7b1856ff5fc6bd2e457c'\nNew md5sum is : 'c27eb9f1975713d48b0795e59db1be5f'\nOld sha1sum was: '2470c2d59ad0ec0d2f17839a002231f41e2ba72e'\nNew sha1sum is : 'bb57e22275c419cf507a040908fcf4383955ea46'\nOld sha256sum was: '22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968'\nNew sha256sum is : '926e5636b1328a0316da2211f36da2acc401a8c66422bebf959e752781ce9ad6'\n",
+    "full_log": "File '/etc/shadow' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '476' to '502'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018087', now it is '1018247'\nOld md5sum was: '1aa10745cbee7b1856ff5fc6bd2e457c'\nNew md5sum is : 'c27eb9f1975713d48b0795e59db1be5f'\nOld sha1sum was: '2470c2d59ad0ec0d2f17839a002231f41e2ba72e'\nNew sha1sum is : 'bb57e22275c419cf507a040908fcf4383955ea46'\nOld sha256sum was: '22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968'\nNew sha256sum is : '926e5636b1328a0316da2211f36da2acc401a8c66422bebf959e752781ce9ad6'\n",
     "id": "1797236015.18757",
     "input": {
       "type": "log"
@@ -1284,8 +1284,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1019036,
-      "inode_before": 1018997,
+      "inode_after": 1018247,
+      "inode_before": 1018087,
       "md5_after": "c27eb9f1975713d48b0795e59db1be5f",
       "md5_before": "1aa10745cbee7b1856ff5fc6bd2e457c",
       "mode": "realtime",
@@ -1302,10 +1302,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.217+0000"
+    "timestamp": "2026-12-14T08:13:35.218+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.223Z",
+    "@timestamp": "2026-12-14T08:13:35.224Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1314,7 +1314,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/shadow-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '444' to '476'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019036', now it is '1018993'\nOld md5sum was: 'cedd9ffbff185b6df5b9c681bfaca291'\nNew md5sum is : '1aa10745cbee7b1856ff5fc6bd2e457c'\nOld sha1sum was: 'e1e13cd12670ca5e8e6fbc013de7fc170a97cfe0'\nNew sha1sum is : '2470c2d59ad0ec0d2f17839a002231f41e2ba72e'\nOld sha256sum was: '41a3f41201f1d8ff61f9a97b9eac9289ae08aeecccbd3dd405c28910fec710c6'\nNew sha256sum is : '22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968'\n",
+    "full_log": "File '/etc/shadow-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '444' to '476'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018247', now it is '1018071'\nOld md5sum was: 'cedd9ffbff185b6df5b9c681bfaca291'\nNew md5sum is : '1aa10745cbee7b1856ff5fc6bd2e457c'\nOld sha1sum was: 'e1e13cd12670ca5e8e6fbc013de7fc170a97cfe0'\nNew sha1sum is : '2470c2d59ad0ec0d2f17839a002231f41e2ba72e'\nOld sha256sum was: '41a3f41201f1d8ff61f9a97b9eac9289ae08aeecccbd3dd405c28910fec710c6'\nNew sha256sum is : '22aa845b8f1d9c5faecb804c9b3284d38ae7ea949e3a727ce9ae92ace6737968'\n",
     "id": "1797236015.20116",
     "input": {
       "type": "log"
@@ -1384,8 +1384,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1018993,
-      "inode_before": 1019036,
+      "inode_after": 1018071,
+      "inode_before": 1018247,
       "md5_after": "1aa10745cbee7b1856ff5fc6bd2e457c",
       "md5_before": "cedd9ffbff185b6df5b9c681bfaca291",
       "mode": "realtime",
@@ -1402,10 +1402,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.223+0000"
+    "timestamp": "2026-12-14T08:13:35.224+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.233Z",
+    "@timestamp": "2026-12-14T08:13:35.234Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1414,7 +1414,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/subgid' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '98' to '116'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019005', now it is '1019040'\nOld md5sum was: 'f4bf54c658df6a4c111901d63bd5d521'\nNew md5sum is : 'c11b5be02cade4019225af78fd2c5c5e'\nOld sha1sum was: 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nNew sha1sum is : '6af074b6a9927ee2036eb5a499b7ad6cbfdae410'\nOld sha256sum was: 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\nNew sha256sum is : '3b1637aa551d8519deed20e2586d90ad37b10600e6db0a487c1fe36857316f40'\n",
+    "full_log": "File '/etc/subgid' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '98' to '116'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018119', now it is '1018263'\nOld md5sum was: 'f4bf54c658df6a4c111901d63bd5d521'\nNew md5sum is : 'c11b5be02cade4019225af78fd2c5c5e'\nOld sha1sum was: 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nNew sha1sum is : '6af074b6a9927ee2036eb5a499b7ad6cbfdae410'\nOld sha256sum was: 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\nNew sha256sum is : '3b1637aa551d8519deed20e2586d90ad37b10600e6db0a487c1fe36857316f40'\n",
     "id": "1797236015.21476",
     "input": {
       "type": "log"
@@ -1484,8 +1484,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1019040,
-      "inode_before": 1019005,
+      "inode_after": 1018263,
+      "inode_before": 1018119,
       "md5_after": "c11b5be02cade4019225af78fd2c5c5e",
       "md5_before": "f4bf54c658df6a4c111901d63bd5d521",
       "mode": "realtime",
@@ -1502,10 +1502,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.233+0000"
+    "timestamp": "2026-12-14T08:13:35.234+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.243Z",
+    "@timestamp": "2026-12-14T08:13:35.244Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1514,7 +1514,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/subgid-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '74' to '98'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019040', now it is '1018997'\nOld md5sum was: '9364fd737cf4acde2dac2f0a5ec127ee'\nNew md5sum is : 'f4bf54c658df6a4c111901d63bd5d521'\nOld sha1sum was: 'bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab'\nNew sha1sum is : 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nOld sha256sum was: '51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c'\nNew sha256sum is : 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\n",
+    "full_log": "File '/etc/subgid-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '74' to '98'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018263', now it is '1018087'\nOld md5sum was: '9364fd737cf4acde2dac2f0a5ec127ee'\nNew md5sum is : 'f4bf54c658df6a4c111901d63bd5d521'\nOld sha1sum was: 'bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab'\nNew sha1sum is : 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nOld sha256sum was: '51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c'\nNew sha256sum is : 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\n",
     "id": "1797236015.22790",
     "input": {
       "type": "log"
@@ -1584,8 +1584,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1018997,
-      "inode_before": 1019040,
+      "inode_after": 1018087,
+      "inode_before": 1018263,
       "md5_after": "f4bf54c658df6a4c111901d63bd5d521",
       "md5_before": "9364fd737cf4acde2dac2f0a5ec127ee",
       "mode": "realtime",
@@ -1602,10 +1602,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.243+0000"
+    "timestamp": "2026-12-14T08:13:35.244+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.252Z",
+    "@timestamp": "2026-12-14T08:13:35.254Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1614,7 +1614,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/subuid' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '98' to '116'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019009', now it is '1019044'\nOld md5sum was: 'f4bf54c658df6a4c111901d63bd5d521'\nNew md5sum is : 'c11b5be02cade4019225af78fd2c5c5e'\nOld sha1sum was: 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nNew sha1sum is : '6af074b6a9927ee2036eb5a499b7ad6cbfdae410'\nOld sha256sum was: 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\nNew sha256sum is : '3b1637aa551d8519deed20e2586d90ad37b10600e6db0a487c1fe36857316f40'\n",
+    "full_log": "File '/etc/subuid' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '98' to '116'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018134', now it is '1018279'\nOld md5sum was: 'f4bf54c658df6a4c111901d63bd5d521'\nNew md5sum is : 'c11b5be02cade4019225af78fd2c5c5e'\nOld sha1sum was: 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nNew sha1sum is : '6af074b6a9927ee2036eb5a499b7ad6cbfdae410'\nOld sha256sum was: 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\nNew sha256sum is : '3b1637aa551d8519deed20e2586d90ad37b10600e6db0a487c1fe36857316f40'\n",
     "id": "1797236015.24109",
     "input": {
       "type": "log"
@@ -1684,8 +1684,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1019044,
-      "inode_before": 1019009,
+      "inode_after": 1018279,
+      "inode_before": 1018134,
       "md5_after": "c11b5be02cade4019225af78fd2c5c5e",
       "md5_before": "f4bf54c658df6a4c111901d63bd5d521",
       "mode": "realtime",
@@ -1702,19 +1702,19 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.252+0000"
+    "timestamp": "2026-12-14T08:13:35.254+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.262Z",
+    "@timestamp": "2026-12-14T08:13:35.263Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
       "name": "files-02"
     },
     "decoder": {
-      "name": "syscheck_deleted"
+      "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/subuid-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '74' to '98'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1019044', now it is '1019005'\nOld md5sum was: '9364fd737cf4acde2dac2f0a5ec127ee'\nNew md5sum is : 'f4bf54c658df6a4c111901d63bd5d521'\nOld sha1sum was: 'bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab'\nNew sha1sum is : 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nOld sha256sum was: '51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c'\nNew sha256sum is : 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\n",
+    "full_log": "File '/etc/subuid-' modified\nMode: realtime\nChanged attributes: size,inode,mtime,md5,sha1,sha256\nSize changed from '74' to '98'\nOld modification time was: '1796457086', now it is '1797236015'\nOld inode was: '1018279', now it is '1018119'\nOld md5sum was: '9364fd737cf4acde2dac2f0a5ec127ee'\nNew md5sum is : 'f4bf54c658df6a4c111901d63bd5d521'\nOld sha1sum was: 'bb42a12fabe74697ba6cdfcf6bc547e87d53d1ab'\nNew sha1sum is : 'eb3d143c5429cd3294961f6cb1d4cdbe90ecfb64'\nOld sha256sum was: '51841e274169dec32de3664892087186a223c16f421ee2484c7e9120ff50aa1c'\nNew sha256sum is : 'ea12cd8e5eb063ddd4e4c321ce2000c4728f8f7d68a1a8e89b55a41a56518dc2'\n",
     "id": "1797236015.25423",
     "input": {
       "type": "log"
@@ -1784,8 +1784,8 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1019005,
-      "inode_before": 1019044,
+      "inode_after": 1018119,
+      "inode_before": 1018279,
       "md5_after": "f4bf54c658df6a4c111901d63bd5d521",
       "md5_before": "9364fd737cf4acde2dac2f0a5ec127ee",
       "mode": "realtime",
@@ -1802,10 +1802,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.262+0000"
+    "timestamp": "2026-12-14T08:13:35.263+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.262Z",
+    "@timestamp": "2026-12-14T08:13:35.264Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1878,7 +1878,7 @@
       "event": "deleted",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020928,
+      "inode_after": 1020646,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -1890,10 +1890,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.262+0000"
+    "timestamp": "2026-12-14T08:13:35.264+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.263Z",
+    "@timestamp": "2026-12-14T08:13:35.264Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -1966,7 +1966,7 @@
       "event": "deleted",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020929,
+      "inode_after": 1020650,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -1978,10 +1978,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.263+0000"
+    "timestamp": "2026-12-14T08:13:35.264+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.263Z",
+    "@timestamp": "2026-12-14T08:13:35.265Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2054,7 +2054,7 @@
       "event": "deleted",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020930,
+      "inode_after": 1020651,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -2066,10 +2066,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.263+0000"
+    "timestamp": "2026-12-14T08:13:35.265+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.264Z",
+    "@timestamp": "2026-12-14T08:13:35.265Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2142,7 +2142,7 @@
       "event": "deleted",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020931,
+      "inode_after": 1020652,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -2154,10 +2154,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.264+0000"
+    "timestamp": "2026-12-14T08:13:35.265+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.264Z",
+    "@timestamp": "2026-12-14T08:13:35.266Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2230,7 +2230,7 @@
       "event": "deleted",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020932,
+      "inode_after": 1020653,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -2242,10 +2242,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.264+0000"
+    "timestamp": "2026-12-14T08:13:35.266+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.265Z",
+    "@timestamp": "2026-12-14T08:13:35.266Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2318,7 +2318,7 @@
       "event": "deleted",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1020933,
+      "inode_after": 1020654,
       "md5_after": "fe7ecc4de28b2c83c016b5c6c2acd826",
       "mode": "realtime",
       "mtime_after": "2026-12-14T08:13:35",
@@ -2330,10 +2330,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-14T08:13:35.265+0000"
+    "timestamp": "2026-12-14T08:13:35.266+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.923Z",
+    "@timestamp": "2026-12-14T08:13:35.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2411,10 +2411,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:13:35.923+0000"
+    "timestamp": "2026-12-14T08:13:35.867+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.923Z",
+    "@timestamp": "2026-12-14T08:13:35.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2490,10 +2490,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:13:35.923+0000"
+    "timestamp": "2026-12-14T08:13:35.867+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.923Z",
+    "@timestamp": "2026-12-14T08:13:35.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2554,10 +2554,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:13:35.923+0000"
+    "timestamp": "2026-12-14T08:13:35.867+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:35.923Z",
+    "@timestamp": "2026-12-14T08:13:35.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2637,10 +2637,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:13:35.923+0000"
+    "timestamp": "2026-12-14T08:13:35.867+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:13:37.923Z",
+    "@timestamp": "2026-12-14T08:13:37.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2699,10 +2699,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:13:37.923+0000"
+    "timestamp": "2026-12-14T08:13:37.867+0000"
   },
   {
-    "@timestamp": "2026-12-14T08:19:00.923Z",
+    "@timestamp": "2026-12-14T08:19:00.867Z",
     "agent": {
       "id": "002",
       "ip": "10.20.30.12",
@@ -2761,6 +2761,6 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-14T08:19:00.923+0000"
+    "timestamp": "2026-12-14T08:19:00.867+0000"
   }
 ]

@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -45,6 +46,24 @@ VERDICTS = {"real", "noise", "needs a person"}
 MIN_KEPT_ASIDE_PER_VERDICT = 8
 
 
+@contextmanager
+def name_only(part: str, case_id: str | None = None) -> Iterator[None]:
+    """A failure in the closed part names the case, because people who write rules read it."""
+    if part != CLOSED:
+        yield
+        return
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        yield
+    except Exception:  # noqa: BLE001 - any error text could show what the case tells
+        text = f"something is wrong with {f'case {case_id} in ' if case_id else ''}{part}"
+        # "from None" and no trace: pytest would print the first error as well.
+        raise pytest.fail.Exception(text, pytrace=False) from None
+    finally:
+        logging.disable(previous)
+
+
 def read_file(part: str) -> dict:
     return tomllib.loads((FOLDER / part / "cases.toml").read_text(encoding="utf-8"))
 
@@ -64,17 +83,10 @@ def read_case_alerts(part: str) -> dict[str, list[dict]]:
     }
 
 
-@contextmanager
-def name_only(part: str, case_id: str) -> Iterator[None]:
-    """A failure in the closed part names the case, because people who write rules read it."""
-    try:
-        yield
-    except Exception:
-        if part != CLOSED:
-            raise
-        text = f"something is wrong with case {case_id} in {part}"
-        # "from None" and no trace: pytest would print the first error as well.
-        raise pytest.fail.Exception(text, pytrace=False) from None
+def read_part(part: str) -> tuple[list[dict], dict[str, list[dict]]]:
+    """The written cases, and the alerts of each."""
+    with name_only(part):
+        return read_file(part)["case"], read_case_alerts(part)
 
 
 def map_part(part: str) -> list[Record]:
@@ -87,8 +99,9 @@ def map_part(part: str) -> list[Record]:
     return [ALERTS.map(item) for item in items]
 
 
-CASES = {part: read_file(part)["case"] for part in PARTS}
-CASE_ALERTS = {part: read_case_alerts(part) for part in PARTS}
+_READ = {part: read_part(part) for part in PARTS}
+CASES = {part: cases for part, (cases, _) in _READ.items()}
+CASE_ALERTS = {part: alerts for part, (_, alerts) in _READ.items()}
 RECORDS = {part: map_part(part) for part in PARTS if part != CLOSED}
 ALL_CASES = [(part, case) for part in PARTS for case in CASES[part]]
 CASE_IDS = [case["id"] for _, case in ALL_CASES]
@@ -97,22 +110,34 @@ MACHINES = reader.read_machines(FOLDER / "assets.csv")
 
 @pytest.mark.parametrize("part", PARTS)
 def test_the_part_has_its_size_and_every_kind(part: str) -> None:
-    assert len(CASES[part]) == SIZES[part]
-    assert {case["kind"] for case in CASES[part]} == set(SITUATIONS)
-    assert set(CASE_ALERTS[part]) == set(read_index(part)) == {case["id"] for case in CASES[part]}
+    with name_only(part):
+        assert len(CASES[part]) == SIZES[part]
+        assert {case["kind"] for case in CASES[part]} == set(SITUATIONS)
+        ids = {case["id"] for case in CASES[part]}
+        assert set(CASE_ALERTS[part]) == set(read_index(part)) == ids
 
 
 @pytest.mark.parametrize("part", ["kept-aside", CLOSED])
 def test_each_verdict_is_kept_aside_often_enough(part: str) -> None:
-    counts = Counter(case["verdict"] for case in CASES[part])
+    with name_only(part):
+        counts = Counter(case["verdict"] for case in CASES[part])
 
-    assert set(counts) == VERDICTS
-    assert min(counts.values()) >= MIN_KEPT_ASIDE_PER_VERDICT
+        assert set(counts) == VERDICTS
+        assert min(counts.values()) >= MIN_KEPT_ASIDE_PER_VERDICT
 
 
 @pytest.mark.parametrize("kind", SITUATIONS)
 def test_each_kind_has_a_harmless_and_a_harmful_case(kind: str) -> None:
-    assert {"real", "noise"} <= {case["verdict"] for _, case in ALL_CASES if case["kind"] == kind}
+    older = [case for part, case in ALL_CASES if part != CLOSED]
+
+    assert {"real", "noise"} <= {case["verdict"] for case in older if case["kind"] == kind}
+
+
+@pytest.mark.parametrize("kind", SITUATIONS)
+def test_each_kind_of_the_closed_part_has_a_harmless_and_a_harmful_case(kind: str) -> None:
+    with name_only(CLOSED):
+        found = {case["verdict"] for case in CASES[CLOSED] if case["kind"] == kind}
+        assert {"real", "noise"} <= found
 
 
 @pytest.mark.parametrize("part", PARTS)
@@ -156,7 +181,7 @@ def test_a_failure_in_another_part_shows_the_problem() -> None:
 
 
 def test_the_scripts_read_every_part() -> None:
-    with name_only(CLOSED, "unknown"):
+    with name_only(CLOSED):
         assert Counter(case.part for case in reader.read_cases(FOLDER)) == SIZES
 
 
@@ -171,7 +196,7 @@ def test_the_pack_reads_every_alert_of_the_closed_part(case_id: str) -> None:
 
 
 def test_the_connector_reads_the_whole_closed_part() -> None:
-    with name_only(CLOSED, "unknown"):
+    with name_only(CLOSED):
         assert len(map_part(CLOSED)) == sum(len(alerts) for alerts in CASE_ALERTS[CLOSED].values())
 
 
@@ -187,19 +212,14 @@ def test_the_pack_reads_the_asset_list_with_every_account_that_exists() -> None:
     connector = connect(assets_file=str(FOLDER / "assets.csv"))["assets"]
     items, _, _ = asyncio.run(read_all(connector))
     names = {ASSETS.map(item).title for item in items}
-    # Case ids only, because a name could tell something about a closed case.
-    unknown = [
-        case["id"]
-        for _, case in ALL_CASES
-        if case["machine"] not in names
-        or any(
-            event["account"] not in names
-            for event in case["events"]
-            if event["do"] in {"sign-in", "command"}
-        )
-    ]
-
-    assert unknown == []
+    for part, case in ALL_CASES:
+        with name_only(part, case["id"]):
+            signed_in = {
+                event["account"]
+                for event in case["events"]
+                if event["do"] in {"sign-in", "command"}
+            }
+            assert signed_in | {case["machine"]} <= names
 
 
 def test_no_alert_is_used_twice_or_is_one_of_the_older_samples() -> None:
@@ -257,7 +277,7 @@ def test_the_index_gives_no_answer_away(part: str) -> None:
 
 @pytest.mark.parametrize("part", PARTS)
 def test_a_search_for_software_finds_alerts_in_every_part(part: str) -> None:
-    with name_only(part, "unknown"):
+    with name_only(part):
         assert any(r.fields.get("activity") == "software_changed" for r in map_part(part))
 
 

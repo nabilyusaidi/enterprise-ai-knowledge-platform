@@ -61,7 +61,11 @@ events = [
   { at = 7200, do = "file", path = "/etc/crontab", action = "append", text = "#", label = "ssh" },
 ]
 """
-CHANGED_AGAIN = CHANGED.replace("k01", "n01").replace("2026-11-05", "2026-11-06")
+CHANGED_AGAIN = (
+    CHANGED.replace("k01", "n01")
+    .replace("2026-11-05", "2026-11-06")
+    .replace("/etc/crontab", "/etc/sudoers")
+)
 MACHINES = {
     "mail-01": reader.Machine("mail-01", "10.20.30.11", "001"),
     "files-02": reader.Machine("files-02", "10.20.30.12", "002"),
@@ -387,7 +391,8 @@ def run(folder: Path, servers: FakeServers) -> int:
 
 
 def fail_on_the_changed_file(alert: dict) -> dict:
-    if alert["location"] == "syscheck":
+    # Only in case k01, because the cases end in any order.
+    if alert["location"] == "syscheck" and alert["syscheck"]["path"] == "/etc/crontab":
         raise subprocess.TimeoutExpired("docker", 1)
     return alert
 

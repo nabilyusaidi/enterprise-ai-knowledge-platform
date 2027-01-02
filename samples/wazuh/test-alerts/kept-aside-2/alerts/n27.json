@@ -1,6 +1,6 @@
 [
   {
-    "@timestamp": "2026-12-16T11:07:00.858Z",
+    "@timestamp": "2026-12-16T11:07:00.893Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -79,10 +79,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:07:00.858+0000"
+    "timestamp": "2026-12-16T11:07:00.893+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:07:00.858Z",
+    "@timestamp": "2026-12-16T11:07:00.893Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -158,10 +158,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:07:00.858+0000"
+    "timestamp": "2026-12-16T11:07:00.893+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:09:30.859Z",
+    "@timestamp": "2026-12-16T11:09:30.893Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -239,10 +239,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:09:30.859+0000"
+    "timestamp": "2026-12-16T11:09:30.893+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:09:30.859Z",
+    "@timestamp": "2026-12-16T11:09:30.893Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -318,10 +318,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:09:30.859+0000"
+    "timestamp": "2026-12-16T11:09:30.893+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:10:51.012Z",
+    "@timestamp": "2026-12-16T11:10:51.013Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -330,7 +330,7 @@
     "decoder": {
       "name": "syscheck_integrity_changed"
     },
-    "full_log": "File '/etc/postgresql/16/main/pg_hba.conf' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '202' to '259'\nOld modification time was: '1796640386', now it is '1797419450'\nOld md5sum was: 'c120ca34b72ec2e840a4c4764974ef56'\nNew md5sum is : '5cb1d0d7ca735870652150f6855f3208'\nOld sha1sum was: '1d606f01bf53a70eefea60aedb91bfb311370d14'\nNew sha1sum is : '5c1738fdbcad9914f642f663f6b1baa8c3ea8b65'\nOld sha256sum was: '692da06c6920fb9fa5a8681f57c3c7cf9e4fe297dd74fcb76348205f0f798830'\nNew sha256sum is : '908eddc3f67a6f33760db2d213d34b42dfa9cae01bf35c1dcec894efe76c0469'\n",
+    "full_log": "File '/etc/postgresql/16/main/pg_hba.conf' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '202' to '259'\nOld modification time was: '1796640386', now it is '1797419451'\nOld md5sum was: 'c120ca34b72ec2e840a4c4764974ef56'\nNew md5sum is : '5cb1d0d7ca735870652150f6855f3208'\nOld sha1sum was: '1d606f01bf53a70eefea60aedb91bfb311370d14'\nNew sha1sum is : '5c1738fdbcad9914f642f663f6b1baa8c3ea8b65'\nOld sha256sum was: '692da06c6920fb9fa5a8681f57c3c7cf9e4fe297dd74fcb76348205f0f798830'\nNew sha256sum is : '908eddc3f67a6f33760db2d213d34b42dfa9cae01bf35c1dcec894efe76c0469'\n",
     "id": "1797419451.7610",
     "input": {
       "type": "log"
@@ -399,11 +399,11 @@
       "event": "modified",
       "gid_after": "0",
       "gname_after": "root",
-      "inode_after": 1017319,
+      "inode_after": 1016172,
       "md5_after": "5cb1d0d7ca735870652150f6855f3208",
       "md5_before": "c120ca34b72ec2e840a4c4764974ef56",
       "mode": "realtime",
-      "mtime_after": "2026-12-16T11:10:50",
+      "mtime_after": "2026-12-16T11:10:51",
       "mtime_before": "2026-12-07T10:46:26",
       "path": "/etc/postgresql/16/main/pg_hba.conf",
       "perm_after": "rw-r--r--",
@@ -416,10 +416,10 @@
       "uid_after": "0",
       "uname_after": "root"
     },
-    "timestamp": "2026-12-16T11:10:51.012+0000"
+    "timestamp": "2026-12-16T11:10:51.013+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:11:01.859Z",
+    "@timestamp": "2026-12-16T11:11:01.893Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -478,10 +478,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:11:01.859+0000"
+    "timestamp": "2026-12-16T11:11:01.893+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:11:21.859Z",
+    "@timestamp": "2026-12-16T11:11:21.894Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -559,10 +559,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:11:21.859+0000"
+    "timestamp": "2026-12-16T11:11:21.894+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:11:21.859Z",
+    "@timestamp": "2026-12-16T11:11:21.894Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -638,10 +638,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:11:21.859+0000"
+    "timestamp": "2026-12-16T11:11:21.894+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:11:21.860Z",
+    "@timestamp": "2026-12-16T11:11:21.894Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -700,10 +700,10 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:11:21.860+0000"
+    "timestamp": "2026-12-16T11:11:21.894+0000"
   },
   {
-    "@timestamp": "2026-12-16T11:17:41.860Z",
+    "@timestamp": "2026-12-16T11:17:41.894Z",
     "agent": {
       "id": "012",
       "ip": "10.20.30.15",
@@ -717,7 +717,7 @@
       "parent": "pam"
     },
     "full_log": "2026-12-16T11:17:40.002000+00:00 db-01 sshd[20948]: pam_unix(sshd:session): session closed for user mei",
-    "id": "1797419861.13361",
+    "id": "1797419861.15153",
     "input": {
       "type": "log"
     },
@@ -762,6 +762,6 @@
         "CC7.3"
       ]
     },
-    "timestamp": "2026-12-16T11:17:41.860+0000"
+    "timestamp": "2026-12-16T11:17:41.894+0000"
   }
 ]

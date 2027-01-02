@@ -8,7 +8,7 @@
 | `kept-aside/` | 30 | 10 | 9 | 11 | Used up: scored once |
 | `kept-aside-2/` | 30 | 11 | 10 | 9 | The next score only. Closed until then |
 
-**`kept-aside-2/` stays closed until the next score.** Whoever writes a rule, a pattern or an instruction does not open, search or print it, and copies nothing from it. Leave it out of a search with `git grep <words> -- ':!samples/wazuh/test-alerts/kept-aside-2/'`. A pull request, a commit message or a comment never describes one of its cases. A test that fails names only the number of the case.
+**`kept-aside-2/` stays closed until the next score.** Whoever writes a rule, a pattern or an instruction does not open, search or print it, and copies nothing from it. Leave it out of a search with `git grep <words> -- ':!samples/wazuh/test-alerts/kept-aside*'`. A pull request, a commit message or a comment never describes one of its cases. A test that fails names only the folder, or the number of the case. The script `make_alerts.py` shows more, so do not copy its output either.
 
 `kept-aside/` was scored once, so it no longer gives a fair test. Do not use it for building either: its score is there to compare with.
 
