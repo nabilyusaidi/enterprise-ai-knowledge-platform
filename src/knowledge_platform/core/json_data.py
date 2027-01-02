@@ -3,6 +3,7 @@
 `without_unstorable` also removes the values from a result that cannot be stored.
 """
 
+import json
 import math
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -19,7 +20,9 @@ _MAX_DIGITS = 4300
 _TOO_LONG_NUMBER = 10**_MAX_DIGITS
 # A small structure can hold the same list or text many times, and then grow beyond the memory.
 _MAX_VALUES = 1_000_000
-_MAX_CHARACTERS = 20_000_000
+_MAX_JSON_BYTES = 20_000_000
+# Texts are measured in parts, so that their JSON never takes much memory.
+_MEASURED_LENGTH = 100_000
 
 
 def freeze(value: object) -> object:
@@ -66,7 +69,7 @@ def without_unstorable(value: object, name: str) -> Storable:
 
     What cannot be stored is left out: a name together with its value, and in a list None takes
     its place, so that the others keep their position. A value with too many parts or
-    characters, or one that is left out as a whole, comes back as None.
+    too much JSON, or one that is left out as a whole, comes back as None.
     """
     cleaner = _Cleaner()
     try:
@@ -129,7 +132,7 @@ class _Cleaner:
         self.left_out = 0
         self.places: list[str] = []
         self._values = 0
-        self._characters = 0
+        self._size = 0
 
     def clean(self, value: object, place: _Place, *, depth: int, inside: frozenset[int]) -> object:
         """Copy the value. `inside` has the ids of what holds it, to find one that holds itself."""
@@ -164,8 +167,8 @@ class _Cleaner:
 
     def _count(self, part: object) -> None:
         self._values += 1
-        self._characters += _length(part)
-        if self._values > _MAX_VALUES or self._characters > _MAX_CHARACTERS:
+        self._size += _json_size(part)
+        if self._values > _MAX_VALUES or self._size > _MAX_JSON_BYTES:
             raise _TooManyValuesError
 
     def _leave_out(self, place: _Place) -> object:
@@ -175,14 +178,26 @@ class _Cleaner:
         return _LEFT_OUT
 
 
-def _length(part: object) -> int:
-    """About how many characters a text or a whole number that is kept takes in JSON."""
+def _json_size(part: object) -> int:
+    """About how many bytes a value or a name takes as it is stored, without what it holds.
+
+    With the comma or colon and the space after it. A letter outside ASCII takes 6 or 12 bytes.
+    """
+    separator = 2
     if isinstance(part, str):
-        return len(part)
-    if isinstance(part, int) and _is_storable(part):
+        # One character more than the limit is enough to be over it.
+        text = part[: _MAX_JSON_BYTES + 1]
+        starts = range(0, len(text), _MEASURED_LENGTH)
+        quotes = 2
+        parts = (len(json.dumps(text[start : start + _MEASURED_LENGTH])) for start in starts)
+        return sum(size - quotes for size in parts) + quotes + separator
+    if isinstance(part, int) and not isinstance(part, bool) and _is_storable(part):
         # Counted from the bits, because writing out a long number is slow.
-        return int(part.bit_length() * math.log10(2)) + 1
-    return 0
+        return int(part.bit_length() * math.log10(2)) + 1 + (part < 0) + separator
+    if isinstance(part, float):
+        return len(repr(part)) + separator
+    # The brackets of a list or dict, true, false or null.
+    return (2 if isinstance(part, Mapping | list | tuple) else 5) + separator
 
 
 def _is_storable(value: object) -> bool:

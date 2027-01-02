@@ -1,10 +1,13 @@
 """The connector contract: read changes from a source, and optionally act on it."""
 
 import math
+import re
 from collections.abc import Mapping
 from hashlib import sha256
+from reprlib import Repr
 from types import MappingProxyType
 from typing import Annotated, Protocol, Self, runtime_checkable
+from uuid import UUID
 
 from pydantic import Field, model_validator
 
@@ -121,9 +124,18 @@ _MAX_REF_LENGTHS = MappingProxyType(
 )
 
 
+MAX_UNUSABLE_ID_LENGTH = 100
+# Cuts long values, and never fails on one that cannot show itself.
+_SHORT_REPR = Repr(
+    maxstring=MAX_UNUSABLE_ID_LENGTH,
+    maxlong=MAX_UNUSABLE_ID_LENGTH,
+    maxother=MAX_UNUSABLE_ID_LENGTH,
+)
+_MEMORY_ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
 # The most JSON a receipt can take beside `previous`. One character takes up to 12 bytes.
 MAX_RECEIPT_BYTES_BESIDE_PREVIOUS = (
-    12 * (sum(_MAX_REF_LENGTHS.values()) + MAX_PLACES * MAX_PLACE_LENGTH) + 1_000
+    12 * (sum(_MAX_REF_LENGTHS.values()) + MAX_PLACES * MAX_PLACE_LENGTH + MAX_UNUSABLE_ID_LENGTH)
+    + 1_000
 )
 # Stands for a value of a result that is not text and cannot be stored either, such as bytes.
 NOT_STORABLE = "[left out]"
@@ -154,9 +166,22 @@ def _storable_ref(
 
 
 def _id_as_text(part: object) -> object:
-    """Many sources number their items, so a plain number is an id too."""
+    """Many sources number their items, so a plain number or a UUID is an id too."""
+    if isinstance(part, UUID):
+        return str(part)
     is_number = isinstance(part, int) and not isinstance(part, bool)
     return str(part) if is_number and without_unstorable(part, "").left_out == 0 else part
+
+
+def _text_of_unusable_id(ref: Mapping[object, object]) -> str | None:
+    """Show what came in place of an id, such as bytes. None when it was text or missing."""
+    part = ref.get("source_id")
+    if part is None or isinstance(part, str):
+        return None
+    # An address in the memory is another one each time the same result is sent.
+    text = _MEMORY_ADDRESS.sub("", _SHORT_REPR.repr(part))
+    shown = "".join(character if character.isprintable() else " " for character in text)
+    return storable_text(shown, MAX_UNUSABLE_ID_LENGTH)
 
 
 class LeftOut(ReadOnlyModel):
@@ -188,10 +213,16 @@ class ActionReceipt(ReadOnlyModel):
 
     An id that is too long or has such a character is made to fit, but only when `ref` is a dict:
     see `ActionConnector.perform`. Without a readable id `ref` is None, and a person has to find
-    the item.
+    the item. `unusable_id` then shows what came in its place, when that was no text.
     """
 
     ref: SourceRef | None
+    unusable_id: str | None = Field(
+        default=None,
+        max_length=MAX_UNUSABLE_ID_LENGTH,
+        repr=False,
+        exclude_if=lambda value: value is None,
+    )
     already_done: bool
     previous: JsonObject | None = Field(default=None, repr=False)
     # Neither is written when empty, so a version without these fields can still read the receipt.
@@ -209,15 +240,17 @@ class ActionReceipt(ReadOnlyModel):
         previous, count, places = without_unstorable(data.get("previous"), "previous")
         if previous is not None and not isinstance(previous, Mapping):
             previous, count, places = None, 1, ("previous",)
-        ref, places_in_ref = data.get("ref"), ()
+        ref, places_in_ref, unusable_id = data.get("ref"), (), data.get("unusable_id")
         if isinstance(ref, Mapping):
-            ref, places_in_ref = _storable_ref(ref)
+            given = ref
+            ref, places_in_ref = _storable_ref(given)
+            unusable_id = None if ref is not None else _text_of_unusable_id(given)
         elif not isinstance(ref, SourceRef):
             # A stored receipt without a ref says so already.
             is_noted = ref is None and data.get("values_left_out") is not None
             ref, places_in_ref = None, () if is_noted else ("ref",)
         count, places = count + len(places_in_ref), places_in_ref + places
-        cleaned = {**data, "ref": ref, "previous": previous}
+        cleaned = {**data, "ref": ref, "unusable_id": unusable_id, "previous": previous}
         if count:
             cleaned["values_left_out"] = _added_up(data.get("values_left_out"), count, places)
         if previous is not None:

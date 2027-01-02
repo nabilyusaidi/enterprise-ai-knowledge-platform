@@ -2,8 +2,12 @@
 
 import json
 import random
+import re
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from typing import NamedTuple
 
 import pytest
 from pydantic import BaseModel
@@ -21,8 +25,10 @@ from knowledge_platform.core import (
     RecordEvidence,
     SourceRef,
     UnexpectedResultError,
+    action_limits,
 )
 from knowledge_platform.core.action_limits import MAX_CASE_BYTES, MAX_STEPS, stored_bytes
+from knowledge_platform.core.connector import storable_text
 from knowledge_platform.core.json_data import MAX_DEPTH
 
 NOW = datetime(2026, 12, 24, 3, 0, tzinfo=UTC)
@@ -422,6 +428,81 @@ def test_a_result_with_an_invisible_id_is_kept_for_a_person_to_check(source_id: 
     assert saved.log[-1].receipt == receipt(source_id)
 
 
+def test_the_error_says_what_to_do_with_a_result_that_does_not_fit() -> None:
+    rejected = new_case().start(at=NOW).reject(person="maria", at=NOW)
+
+    for report in (
+        lambda: rejected.done(receipt(), key=KEY, at=NOW),
+        lambda: rejected.failed(key=KEY, at=NOW, comment="Refused"),
+    ):
+        with pytest.raises(UnexpectedResultError, match="[Ss]ave the case that comes with this"):
+            report()
+
+
+def test_old_values_are_hashed_once_for_a_result_however_long_the_log_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = new_case()
+    for number in range(40):
+        case = unexpected(
+            lambda case=case, number=number: case.done(
+                receipt(str(number), LARGE), key="case-9:1", at=NOW
+            )
+        )
+    hashed: list[int] = []
+
+    def count(data: bytes) -> object:
+        hashed.append(len(data))
+        return sha256(data)
+
+    monkeypatch.setattr(action_limits, "sha256", count)
+    unexpected(lambda: case.done(receipt("new", LARGE), key="case-9:1", at=NOW))
+
+    assert len(hashed) == 1
+
+
+@pytest.mark.parametrize("times", [(minute(1), minute(60)), (minute(60), minute(1))])
+@pytest.mark.parametrize("source_id", ["\x00", None])
+def test_a_wrong_time_is_not_taken_for_the_time_at_which_it_came_in(
+    source_id: str | None, times: tuple[datetime, datetime]
+) -> None:
+    case = new_case().start(at=NOW).start(at=NOW)
+
+    for at in times:
+        try:
+            if source_id is None:
+                case = case.failed(key=KEY, at=at, comment="No", clock=lambda: minute(1))
+            else:
+                case = case.done(receipt(source_id), key=KEY, at=at, clock=lambda: minute(1))
+        except UnexpectedResultError as error:
+            case = error.case
+
+    assert len(case.log) == 5
+
+
+@pytest.mark.parametrize("is_expected", [True, False])
+def test_a_second_run_is_kept_when_its_old_values_were_too_large_to_compare(
+    is_expected: bool,
+) -> None:
+    def report(case: ActionCase, letter: str, at: datetime) -> ActionCase:
+        # Over the limit for reading old values, so not even their hash is kept.
+        item = receipt(previous={"text": letter * 3_500_000})
+        return case.done(item, key=KEY, at=at, clock=lambda: minute(5))
+
+    case = new_case().start(at=NOW).start(at=NOW)
+    if is_expected:
+        first = report(case, "é", minute(1))
+    else:
+        case = case.reject(person="maria", at=NOW)
+        first = unexpected(lambda: report(case, "é", minute(1)))
+    with pytest.raises(ActionStateError, match="already in the log"):
+        report(first, "é", minute(1))
+
+    second = unexpected(lambda: report(first, "ö", minute(2)))
+
+    assert len(second.log) == len(first.log) + 1
+
+
 # Any order of steps
 
 # An id of 500 emoji takes 6,000 bytes of JSON, and each comment of 4,000 takes 16,000 bytes.
@@ -444,7 +525,10 @@ class Worker:
             [("😀" * 4000, "x" * 300, "😀" * 490), ("No", "maria", "")]
         )
         self.running: list[tuple[str, datetime]] = []
-        self.reported: list[tuple[str, ActionReceipt, datetime]] = []
+        self.reported: list[tuple[str, ActionReceipt | None, str, datetime]] = []
+        # Each different result with its time. The same one can be delivered many times.
+        self.expected: dict[Result, set[datetime]] = {}
+        self.logged: list[Result | None] = []
 
     def step(self) -> None:
         self.now += timedelta(seconds=self.random.choice([0, 1, 60, 400, 4000]))
@@ -483,15 +567,13 @@ class Worker:
             [started, self.now, self.now + timedelta(days=self.random.random())]
         )
         if self.random.random() < 0.3:
-            self.keep(
-                lambda: self.case.failed(key=key, at=at, comment="x" * 9000, clock=self.clock)
-            )
+            self.deliver(key, None, self.random.choice(["", "Refused", "x" * 9000]), at)
         else:
-            self.done(key, self.any_receipt(), at)
+            self.deliver(key, self.any_receipt(), self.comment, at)
 
     def report_again(self) -> None:
         if self.reported:
-            self.done(*self.random.choice(self.reported))
+            self.deliver(*self.random.choice(self.reported))
 
     def stray(self) -> None:
         names = ["case-9:1", KEY, SECOND_KEY, '\ud800"', f'{KEY}". More']
@@ -499,9 +581,9 @@ class Worker:
         open_keys = {key for key, _ in self.running}
         key = self.random.choice([name for name in names if name not in open_keys])
         if self.random.random() < 0.5:
-            self.done(key, self.any_receipt(), self.now)
+            self.deliver(key, self.any_receipt(), self.comment, self.now)
         else:
-            self.keep(lambda: self.case.failed(key=key, at=self.now, comment="", clock=self.clock))
+            self.deliver(key, None, "", self.now)
 
     def decide(self) -> None:
         decisions = [
@@ -542,28 +624,74 @@ class Worker:
         source_id = self.random.choice([number, number, "\x00", number * 99])
         return receipt(source_id, self.random.choice(previous))
 
-    def done(self, key: str, item: ActionReceipt, at: datetime) -> None:
-        self.reported.append((key, item, at))
-        self.keep(
-            lambda: self.case.done(item, key=key, at=at, comment=self.comment, clock=self.clock)
-        )
-
-    def keep(self, report: Callable[[], ActionCase]) -> None:
+    def deliver(self, key: str, item: ActionReceipt | None, comment: str, at: datetime) -> None:
+        self.reported.append((key, item, comment, at))
+        self.expected.setdefault(_result(_readable(key), item, comment), set()).add(at)
         try:
-            self.case = report()
+            if item is None:
+                self.case = self.case.failed(key=key, at=at, comment=comment, clock=self.clock)
+            else:
+                self.case = self.case.done(item, key=key, at=at, comment=comment, clock=self.clock)
         except UnexpectedResultError as error:
             self.case = error.case
         except ActionStateError as error:
             assert str(error) == "this result is already in the log"  # noqa: PT017
 
     def check(self) -> None:
-        logged = [entry.receipt for entry in self.case.log if entry.receipt is not None]
-        for _, item, _ in self.reported:
-            assert any(
-                saved.ref == item.ref
-                and (saved.previous == item.previous or saved.previous_left_out is not None)
-                for saved in logged
+        """Count the steps for each result. One with a reference is the same at any time."""
+        self.logged.extend(_logged_results(self.case, after=len(self.logged)))
+        found = Counter(self.logged)
+        for result, times in self.expected.items():
+            assert found[result] >= (1 if result.ref else len(times))
+
+
+class Result(NamedTuple):
+    """What tells two results apart, beside their time."""
+
+    command: str
+    ref: SourceRef | None
+    # The hash of the old values, or the comment of a failure.
+    content: str | None
+    has_receipt: bool
+
+
+def _result(command: str, item: ActionReceipt | None, comment: str) -> Result:
+    if item is None:
+        # A comment after the note of the platform is cut off earlier.
+        return Result(command, None, comment[:100], has_receipt=False)
+    if item.previous_left_out is not None:
+        return Result(command, item.ref, item.previous_left_out.sha256, has_receipt=True)
+    previous = item.model_dump(mode="json")["previous"]
+    stored = None if previous is None else json.dumps(previous, sort_keys=True).encode()
+    content = None if stored is None else sha256(stored).hexdigest()
+    return Result(command, item.ref, content, has_receipt=True)
+
+
+def _readable(key: str) -> str:
+    """The key as the note of the platform has it. Only one of the keys here is changed."""
+    return storable_text(key, 300)
+
+
+def _logged_results(case: ActionCase, after: int = 0) -> list[Result | None]:
+    """The result in each step, or None for another step."""
+    results: list[Result | None] = []
+    version = 0
+    for number, entry in enumerate(case.log):
+        version += entry.arguments is not None
+        if number < after:
+            continue
+        command, comment = f"case-1:{version}", entry.comment
+        if entry.event is ActionEvent.UNEXPECTED:
+            note = re.match(
+                r'.*? It says "(?:done|failed)" for the command ("(?:[^"\\]|\\.)*")\.'
+                r"(?: It was sent with the time \S+\.(?= |$))? ?",
+                comment,
             )
+            assert note is not None
+            command, comment = json.loads(note[1]), comment[note.end() :]
+        is_result = entry.event in {ActionEvent.DONE, ActionEvent.FAILED, ActionEvent.UNEXPECTED}
+        results.append(_result(command, entry.receipt, comment) if is_result else None)
+    return results
 
 
 @pytest.mark.parametrize("seed", range(150))
@@ -577,7 +705,9 @@ def test_in_any_order_no_result_is_lost_and_no_try_starts_over_a_limit(
         worker.step()
     worker.finish()
 
-    assert ActionCase.model_validate_json(worker.case.model_dump_json()) == worker.case
+    stored = ActionCase.model_validate_json(worker.case.model_dump_json())
+    assert stored == worker.case
+    assert _logged_results(stored) == worker.logged
     if not strays:
         assert len(worker.case.log) <= MAX_STEPS
         assert stored_bytes(worker.case) <= MAX_CASE_BYTES

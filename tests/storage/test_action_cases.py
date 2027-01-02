@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from knowledge_platform.core import (
     ActionCase,
+    ActionEvent,
     ActionLimitError,
     ActionReceipt,
     ActionSpec,
@@ -1594,8 +1595,57 @@ async def test_an_unexpected_result_is_saved_and_waits_for_a_person(
         waiting.done(RECEIPT, key=KEY, at=NOW, comment="Done")
 
 
-def _nested(levels: int) -> object:
-    return [_nested(levels - 1)] if levels else []
+@pytest.mark.parametrize("receipt", [RECEIPT, None], ids=["done", "failed"])
+async def test_a_result_is_logged_again_on_the_newest_case_until_it_is_saved(
+    app_engine: AsyncEngine, receipt: ActionReceipt | None
+) -> None:
+    """The steps for a worker in docs/interfaces.md, while people change the case."""
+    running = new_case(spec=SET_SUBJECT).start(at=NOW)
+    await store(app_engine, running)
+
+    def rejects(case: ActionCase) -> ActionCase:
+        return case.reject(person="maria", at=NOW)
+
+    def reports_another_result(case: ActionCase) -> ActionCase:
+        with pytest.raises(UnexpectedResultError) as caught:
+            case.failed(key="case-9:1", at=NOW, comment="Refused")
+        return caught.value.case
+
+    meanwhile = [rejects, reports_another_result]
+    outdated = 0
+    case: ActionCase | None = running
+    while True:
+        assert case is not None
+        try:
+            if receipt is None:
+                logged = case.failed(key=KEY, at=NOW, comment="No such field")
+            else:
+                logged = case.done(receipt, key=KEY, at=NOW)
+        except UnexpectedResultError as error:
+            logged = error.case
+        except ActionStateError as error:
+            assert str(error) == "this result is already in the log"  # noqa: PT017
+            break
+        if meanwhile:
+            newest = await load(app_engine)
+            assert newest is not None
+            await save(app_engine, meanwhile.pop(0)(newest))
+        try:
+            await save(app_engine, logged)
+        except OutdatedActionCaseError:
+            outdated += 1
+        case = await load(app_engine)
+
+    assert outdated == 2
+    events = [entry.event for entry in case.log[-3:]]
+    assert events == [ActionEvent.REJECTED, ActionEvent.UNEXPECTED, ActionEvent.UNEXPECTED]
+    assert case.log[-1].receipt == receipt
+    is_waiting = case.status is ActionStatus.WAITING_FOR_REVIEW
+    assert is_waiting == (receipt is not None)
+
+
+def _nested_lists(levels: int) -> object:
+    return [_nested_lists(levels - 1)] if levels else []
 
 
 @pytest.mark.parametrize(
@@ -1616,7 +1666,10 @@ async def test_a_result_with_an_odd_time_or_id_and_deep_values_is_saved_whole(
         {
             "ref": {"source": "tickets", "instance": "lab", "source_id": source_id},
             "already_done": False,
-            "previous": {"deepest": _nested(MAX_DEPTH - 1), "too deep": _nested(MAX_DEPTH + 9)},
+            "previous": {
+                "deepest": _nested_lists(MAX_DEPTH - 1),
+                "too deep": _nested_lists(MAX_DEPTH + 9),
+            },
         }
     )
     started = new_case(spec=SET_SUBJECT).start(at=NOW)

@@ -156,11 +156,15 @@ def storable_comment(comment: object) -> str:
     return storable_text(comment, MAX_COMMENT_LENGTH)
 
 
-def within_its_limit(receipt: ActionReceipt) -> ActionReceipt:
-    """Return the receipt without its old values when these are too large by themselves."""
-    if receipt.previous is None or len(_stored_json(receipt.previous)) <= MAX_PREVIOUS_BYTES:
+def within_its_limit(receipt: ActionReceipt, smaller: ActionReceipt) -> ActionReceipt:
+    """Return the receipt, or `smaller` when its old values are too large by themselves.
+
+    `smaller` is the same receipt from `without_old_values`.
+    """
+    left_out = smaller.previous_left_out
+    if receipt.previous is None or left_out is None:
         return receipt
-    return without_old_values(receipt)
+    return receipt if left_out.size_bytes <= MAX_PREVIOUS_BYTES else smaller
 
 
 def without_old_values(receipt: ActionReceipt) -> ActionReceipt:

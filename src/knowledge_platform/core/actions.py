@@ -163,6 +163,7 @@ _NOTE_STARTS = MappingProxyType(
         ActionEvent.FAILED: "This result does not fit the case.",
     }
 )
+_WRONG_TIME = "It was sent with the time"
 _NOTE = re.compile(
     rf"(?:{'|'.join(re.escape(start) for start in _NOTE_STARTS.values())})"
     r' It says "(?:done|failed)" for the command ("(?:[^"\\]|\\.)*+")\.'
@@ -395,7 +396,9 @@ class ActionCase(ReadOnlyModel):
         now = clock()
         sent_at = _usable_time(at, now)
         last = self.log[-1]
-        receipt = receipt and within_its_limit(receipt)
+        # Compared with every step of the log, so its old values are hashed only once.
+        smaller = receipt and without_old_values(receipt)
+        receipt = receipt and smaller and within_its_limit(receipt, smaller)
         comment = storable_comment(comment)
         plain_note = _note_to_check(event, key)
         note_with_time = f"{plain_note} {_note_of_wrong_time(at)}"
@@ -403,32 +406,42 @@ class ActionCase(ReadOnlyModel):
         placed = {
             "at": max(last.at, now if sent_at is None else sent_at),
             "reported_at": sent_at if sent_at is not None and sent_at < last.at else None,
-            "receipt": receipt,
         }
         unexpected = ActionLogEntry(
-            event=ActionEvent.UNEXPECTED, comment=_after_note(note, comment), **placed
+            event=ActionEvent.UNEXPECTED,
+            receipt=smaller,
+            comment=_after_note(note, comment),
+            **placed,
         )
         problem = self._problem_with(receipt, key, sent_at)
         if (
-            any(_is_same_result(unexpected, comment, logged) for logged in self._results_of(key))
+            any(
+                _is_same_result(smaller, comment, sent_at, logged)
+                for logged in self._results_of(key)
+            )
             or any(
-                _is_same_unexpected(receipt, comment, plain_note, logged)
+                _is_same_unexpected(smaller, comment, plain_note, logged)
                 for logged in self.log
-                if sent_at == _sent_at(logged)
+                if sent_at == _sent_at(logged) and not _came_with_wrong_time(logged, plain_note)
             )
             # It can come again when a time that was too far ahead has passed.
             or any(
-                _is_same_unexpected(receipt, comment, note_with_time, logged)
+                _is_same_unexpected(smaller, comment, note_with_time, logged)
                 for logged in self.log
             )
             # A result that does fit now is logged, or the case could never be finished.
-            or (problem is not None and self._has_item(receipt, key))
+            or (problem is not None and self._has_item(smaller, key))
         ):
             raise ActionStateError("this result is already in the log")
         if problem is None:
-            return self._with(ActionLogEntry(event=event, comment=comment, **placed))
+            return self._with(
+                ActionLogEntry(event=event, receipt=receipt, comment=comment, **placed)
+            )
         follows = "the case stays as it is" if receipt is None else "a person must check it"
-        raise UnexpectedResultError(f"{problem}, so {follows}", self._with_unexpected(unexpected))
+        raise UnexpectedResultError(
+            f"{problem}, so {follows}. Save the case that comes with this error",
+            self._with_unexpected(unexpected, receipt),
+        )
 
     def _problem_with(
         self, receipt: ActionReceipt | None, key: str, sent_at: datetime | None
@@ -458,15 +471,15 @@ class ActionCase(ReadOnlyModel):
             for logged in self.log
         )
 
-    def _with_unexpected(self, entry: ActionLogEntry) -> Self:
-        case = self._with(entry)
-        if entry.receipt is None or entry.receipt.previous is None:
+    def _with_unexpected(self, smaller: ActionLogEntry, receipt: ActionReceipt | None) -> Self:
+        """Add the step with this receipt, or without its old values when there is no room."""
+        case = self._with(smaller.model_copy(update={"receipt": receipt}))
+        if receipt is None or receipt.previous is None:
             return case
         before, after = self._open_tries().total(), case._open_tries().total()
         if has_room_for_old_values(case, after, belongs_to_a_try=after < before):
             return case
-        smaller = without_old_values(entry.receipt)
-        return self._with(entry.model_copy(update={"receipt": smaller}))
+        return self._with(smaller)
 
     def _open_tries(self) -> Counter[str]:
         """How many tries of each command started and have no result yet."""
@@ -607,7 +620,12 @@ def _note_to_check(event: ActionEvent, key: object) -> str:
 def _note_of_wrong_time(at: object) -> str:
     """The step has the time at which the result came in, so the one that was sent goes here."""
     sent = at.isoformat() if isinstance(at, datetime) else NOT_STORABLE
-    return f"It was sent with the time {sent}."
+    return f"{_WRONG_TIME} {sent}."
+
+
+def _came_with_wrong_time(logged: ActionLogEntry, note: str) -> bool:
+    """Whether the time of this step is the one at which the result came in, not its own."""
+    return logged.comment.startswith(f"{note} {_WRONG_TIME}")
 
 
 def _after_note(note: str, comment: str) -> str:
@@ -630,39 +648,59 @@ def _has_readable_id(receipt: ActionReceipt) -> bool:
 def _is_same_item(new: ActionReceipt, logged: ActionReceipt) -> bool:
     """Whether a receipt says nothing new about a command, given one that is in the log.
 
-    With other old values, and not marked as already done, the action ran a second time.
+    With other old values, and not marked as already done, the action ran a second time. `new` is
+    without its old values, and compared by their hash: the room in the case decides whether the
+    log has the values themselves.
     """
     if new.ref is None or new.ref != logged.ref:
         return False
-    # By their hash, because the room in the case decides whether the values themselves are kept.
-    hashes = (without_old_values(receipt).previous_left_out for receipt in (new, logged))
-    return new.already_done or next(hashes) == next(hashes)
+    if new.already_done:
+        return True
+    if _has_unknown_old_values(new) or _has_unknown_old_values(logged):
+        return False
+    return new.previous_left_out == without_old_values(logged).previous_left_out
 
 
-def _is_same_result(new: ActionLogEntry, comment: str, logged: ActionLogEntry) -> bool:
-    """Whether `new`, an unexpected result with this comment, was logged as expected before."""
-    if new.receipt is None or logged.receipt is None:
+def _has_unknown_old_values(receipt: ActionReceipt) -> bool:
+    """Whether the old values were left out as a whole, without a hash to compare them by."""
+    noted = receipt.values_left_out
+    return noted is not None and "previous" in noted.places
+
+
+def _is_same_result(
+    receipt: ActionReceipt | None, comment: str, sent_at: datetime | None, logged: ActionLogEntry
+) -> bool:
+    """Whether this result was logged as `done` or `failed` before.
+
+    `receipt` is without its old values, and `sent_at` is None for a time that cannot be right.
+    """
+    if receipt is None or logged.receipt is None:
         return (
-            new.receipt is logged.receipt
-            and _sent_at(new) == _sent_at(logged)
+            receipt is logged.receipt
+            and sent_at == _sent_at(logged)
             # A failure logged before there were limits was not shortened.
             and comment == storable_comment(logged.comment)
         )
-    return _is_same_item(new.receipt, logged.receipt)
+    return _is_same_item(receipt, logged.receipt) or (
+        sent_at == _sent_at(logged) and receipt == without_old_values(logged.receipt)
+    )
 
 
 def _is_same_unexpected(
     receipt: ActionReceipt | None, comment: str, note: str, logged: ActionLogEntry
 ) -> bool:
-    """Whether this result was logged as unexpected before, with this note of the platform."""
+    """Whether this result was logged as unexpected before, with this note of the platform.
+
+    `receipt` is without its old values.
+    """
     if logged.event is not ActionEvent.UNEXPECTED or not logged.comment.startswith(note):
         return False
     if receipt is None or logged.receipt is None:
         return receipt is logged.receipt and logged.comment == _after_note(note, comment)
-    # Without a reference, only an equal receipt is the same.
-    return _is_same_item(receipt, logged.receipt) or (
-        without_old_values(receipt) == without_old_values(logged.receipt)
-    )
+    if _is_same_item(receipt, logged.receipt):
+        return True
+    # Without a reference, or with unknown old values, only an equal receipt is the same.
+    return receipt.ref == logged.receipt.ref and receipt == without_old_values(logged.receipt)
 
 
 def _check_order(earlier: ActionLogEntry, entry: ActionLogEntry) -> None:

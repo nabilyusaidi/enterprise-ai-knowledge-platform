@@ -3,6 +3,7 @@ import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -19,7 +20,14 @@ from knowledge_platform.core import (
     SourceRef,
     TemporaryConnectorError,
 )
-from knowledge_platform.core.json_data import MAX_DEPTH, MAX_PLACE_LENGTH, MAX_PLACES
+from knowledge_platform.core.json_data import (
+    MAX_DEPTH,
+    MAX_PLACE_LENGTH,
+    MAX_PLACES,
+    _Cleaner,
+    _Place,
+    without_unstorable,
+)
 
 
 def ref(source_id: str, instance: str = "lab") -> SourceRef:
@@ -416,6 +424,24 @@ def test_a_small_structure_that_grows_beyond_measure_is_left_out(rows: object) -
     assert receipt.values_left_out.places == ("previous",)
 
 
+@pytest.mark.parametrize("letter", ["😀", "é", "\x01", '"'])
+def test_the_size_of_old_values_is_counted_as_json(letter: str) -> None:
+    rows = ["x" * 1000] * 19_000
+
+    assert without_unstorable({"rows": rows}, "previous").left_out == 0
+    assert without_unstorable({"rows": [letter * 1000] * 19_000}, "previous").value is None
+
+
+def test_values_of_every_kind_are_counted_with_their_json_size() -> None:
+    row = [None, True, False, 1, -7, 1.5, -1e-300, "é", {"a": []}]
+    counted = _Cleaner()
+
+    counted.clean([row] * 1000, _Place(None, ""), depth=0, inside=frozenset())
+
+    size = len(json.dumps([row] * 1000))
+    assert size <= counted._size <= size * 1.3
+
+
 @pytest.mark.parametrize("previous", [b"old", float("nan"), ["a"], "text", 7])
 def test_old_values_that_are_no_object_are_left_out(previous: object) -> None:
     receipt = _receipt(previous)
@@ -465,6 +491,55 @@ def test_an_id_that_cannot_be_read_at_all_leaves_a_receipt_without_a_reference(
     assert receipt.previous == {"kept": 1}
     assert receipt.values_left_out is not None
     assert receipt.values_left_out.places == ("ref.source_id",)
+
+
+def test_the_text_of_a_uuid_is_an_id() -> None:
+    number = uuid4()
+
+    receipt = _receipt(None, number)
+
+    assert receipt == _receipt(None, str(number))
+    assert receipt.ref is not None
+
+
+class _Odd:
+    def __repr__(self) -> str:
+        return "item\x0042\n\ud800\u202e" + "x" * 9000
+
+
+class _Broken:
+    def __repr__(self) -> str:
+        raise RuntimeError
+
+
+@pytest.mark.parametrize(
+    ("source_id", "text"),
+    [
+        (b"INC-42", r"b'INC-42'"),
+        (42.5, r"42\.5"),
+        (float("nan"), "nan"),
+        (True, "True"),
+        ({"number": 42}, r"\{'number': 42\}"),
+        (b"4" * 9000, r"b'4+.*\.\.\..*'"),
+        (_Odd(), r"item.*42.*"),
+        (_Broken(), r"<_Broken instance>"),
+    ],
+    ids=["bytes", "float", "nan", "true", "dict", "long", "odd", "broken"],
+)
+def test_something_that_cannot_be_an_id_is_shown_to_a_person(source_id: object, text: str) -> None:
+    receipt = _receipt({"kept": 1}, source_id)
+
+    assert receipt.ref is None
+    assert receipt.unusable_id is not None
+    assert re.fullmatch(text, receipt.unusable_id)
+    assert len(receipt.unusable_id) <= 100
+    assert receipt.unusable_id.isprintable()
+    assert ActionReceipt.model_validate_json(receipt.model_dump_json()) == receipt
+
+
+@pytest.mark.parametrize("source_id", [None, "", " ", "\x00", "7"])
+def test_an_id_that_is_text_or_missing_has_no_text_beside_it(source_id: object) -> None:
+    assert "unusable_id" not in _receipt(None, source_id).model_dump()
 
 
 @pytest.mark.parametrize("name", ["not a number", "infinite", "bytes", "set", "time", "object"])
