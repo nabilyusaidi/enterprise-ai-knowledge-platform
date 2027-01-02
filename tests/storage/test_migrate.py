@@ -70,6 +70,8 @@ def test_a_document_without_embeddings_survives_the_migration(
     engine.dispose()
     assert rows == [("whole", None, None)]
     assert waits
+    # The later steps accept such a document too.
+    migrate(empty_database)
 
 
 def test_a_document_with_its_embeddings_does_not_wait_after_the_migration(

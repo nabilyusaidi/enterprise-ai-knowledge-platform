@@ -5,12 +5,12 @@ from collections.abc import Iterator
 import psycopg
 import pytest
 from psycopg import sql
-from table_rows import DOCUMENT_ROWS, ROWS
+from table_rows import DOCUMENT_ROWS, ROWS, TABLES
 
-from knowledge_platform.storage import DatabaseSettings, metadata
+from knowledge_platform.storage import DatabaseSettings
 from knowledge_platform.storage.migrate import main, migrate
 
-BEFORE = "0011"
+BEFORE, AFTER = "0011", "0012"
 DROPPED = ("documents", "chunks")
 # The position that an older worker saved for the runbooks.
 OLD_POSITION = (
@@ -67,12 +67,10 @@ def _fill(connection: psycopg.Connection) -> None:
 def _kept_rows(connection: psycopg.Connection) -> dict[str, Rows]:
     """Every row of every other table. xmin shows a row that was written again unchanged."""
     return {
-        table.name: connection.execute(
-            sql.SQL("SELECT xmin::text, * FROM {} ORDER BY 2, 3").format(
-                sql.Identifier(table.name)
-            )
+        table: connection.execute(
+            sql.SQL("SELECT xmin::text, * FROM {} ORDER BY 2, 3").format(sql.Identifier(table))
         ).fetchall()
-        for table in metadata.sorted_tables
+        for table in TABLES
     }
 
 
@@ -96,7 +94,7 @@ def test_only_the_tables_for_documents_go(
     structure = _structure(connection)
     assert any(_belongs_to_a_dropped_table(line) for line in structure)
 
-    migrate(empty_database)
+    migrate(empty_database, revision=AFTER)
 
     assert _kept_rows(connection) == rows
     kept = [line for line in structure if not _belongs_to_a_dropped_table(line)]

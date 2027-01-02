@@ -21,7 +21,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg import sql
-from table_rows import DOCUMENT_ROWS, ROWS
+from table_rows import DOCUMENT_ROWS, ROWS, TABLES
 
 from knowledge_platform.storage import DatabaseAccount, DatabaseSettings, metadata
 from knowledge_platform.storage.migrate import migrate
@@ -200,13 +200,13 @@ def test_a_restored_server_is_the_same(
 
 
 def _rows(server: Server) -> dict[str, list[tuple[object, ...]]]:
-    """Every row of every table that the code has."""
+    """Every row of every table that migration 0012 keeps."""
     with server.connect(DatabaseAccount.OWNER) as connection:
         return {
-            table.name: connection.execute(
-                sql.SQL("SELECT * FROM {} ORDER BY 1, 2").format(sql.Identifier(table.name))
+            table: connection.execute(
+                sql.SQL("SELECT * FROM {} ORDER BY 1, 2").format(sql.Identifier(table))
             ).fetchall()
-            for table in metadata.sorted_tables
+            for table in TABLES
         }
 
 
@@ -226,7 +226,7 @@ def test_a_backup_from_before_the_documents_were_dropped_can_be_restored_and_upd
 
     counts = "SELECT (SELECT count(*) FROM documents), (SELECT count(*) FROM chunks)"
     assert empty_server.admin_sql(counts).strip() == "2|2"
-    migrate(empty_server.settings())
+    migrate(empty_server.settings(), revision="0012")
     left = "SELECT to_regclass('documents') IS NULL AND to_regclass('chunks') IS NULL"
     assert empty_server.admin_sql(left).strip() == "t"
     assert _rows(empty_server) == before

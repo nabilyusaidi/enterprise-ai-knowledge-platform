@@ -52,7 +52,7 @@ After a migration that failed or did harm, go back to the version of the code fr
 
 Then, in both cases, [run the migrations](database.md#start) of the code you use, and start the API and the worker.
 
-A backup from a version that stored runbooks can be restored too. The restore brings its documents back, and the migrations then delete them: see the [upgrade note](worker.md#from-a-version-that-read-runbooks).
+A backup from a version that stored runbooks can be restored too. The restore brings its documents back, and the migrations of the present code then delete them: see the [upgrade note](worker.md#from-a-version-that-read-runbooks).
 
 A restore puts back everything or nothing, also when you stop it with Ctrl+C, so after an error you can solve the cause and run it again. Closing the terminal can leave it running in the database. If in doubt, run `docker compose restart database`. Each step may take two hours. Change that with `RESTORE_TIME_LIMIT_SECONDS`.
 

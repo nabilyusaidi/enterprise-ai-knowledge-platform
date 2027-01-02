@@ -10,7 +10,7 @@ down_revision = "0011"
 
 
 def upgrade() -> None:
-    # Their indexes, rules and rights go with them. Anything else that somebody made on top of them
-    # stops the update, because CASCADE would delete it without a word.
+    # Their indexes, rules, triggers and rights go with them. A view or table that somebody made on
+    # top of them stops the update, because CASCADE would delete it without a word.
     op.drop_table("chunks")
     op.drop_table("documents")
