@@ -3,11 +3,13 @@
 from knowledge_platform.core.actions import (
     ActionCase,
     ActionEvent,
+    ActionLimitError,
     ActionLogEntry,
     ActionSpec,
     ActionStateError,
     ActionStatus,
     ApprovalMode,
+    UnexpectedResultError,
 )
 from knowledge_platform.core.base import ReadOnlyModel, describe_crash
 from knowledge_platform.core.connector import (
@@ -93,6 +95,7 @@ __all__ = [
     "ActionCommand",
     "ActionConnector",
     "ActionEvent",
+    "ActionLimitError",
     "ActionLogEntry",
     "ActionReceipt",
     "ActionSpec",
@@ -158,6 +161,7 @@ __all__ = [
     "Tool",
     "ToolContext",
     "ToolResult",
+    "UnexpectedResultError",
     "UnknownPartError",
     "UtcDatetime",
     "Verdict",

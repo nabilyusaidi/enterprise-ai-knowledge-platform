@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-29
+- **Note of 2027-01-02:** no table holds embeddings any more (#125). The extension, its Python package and the database image stay, because migrations 0001, 0005 and 0007 need them
 
 ## Context
 

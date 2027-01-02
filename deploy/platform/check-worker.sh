@@ -2,12 +2,12 @@
 # Lets the worker of an image read the samples into the running database, and checks the result.
 # Usage, with an empty but migrated database running, because the samples stay in it:
 #   PLATFORM_IMAGE=<image> deploy/platform/check-worker.sh --store-samples
-# CI may leave out the flag. The worker must not store documents, so those are counted too.
+# CI may leave out the flag.
 set -euo pipefail
 
 START_LIMIT_SECONDS=90
 DOCKER_LIMIT_SECONDS=90
-EXPECTED="110 alerts, 7 assets, 0 documents"
+EXPECTED="110 alerts, 7 assets"
 FLAG="--store-samples"
 
 fail() {
@@ -47,12 +47,10 @@ query() {
 
 count_stored() {
   query "SELECT count(*) FILTER (WHERE source = 'wazuh') || ' alerts, '
-    || count(*) FILTER (WHERE source = 'assets') || ' assets, '
-    || (SELECT count(*) FROM documents) || ' documents' FROM records"
+    || count(*) FILTER (WHERE source = 'assets') || ' assets' FROM records"
 }
 
-rows=$(query "SELECT (SELECT count(*) FROM records) + (SELECT count(*) FROM documents)
-  + (SELECT count(*) FROM connector_positions)")
+rows=$(query "SELECT (SELECT count(*) FROM records) + (SELECT count(*) FROM connector_positions)")
 [[ "$rows" == 0 ]] || fail "the database is not empty, so nothing was started."
 
 docker compose --profile worker run --detach --no-deps -T --name "$container" worker >/dev/null ||

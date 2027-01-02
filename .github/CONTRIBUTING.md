@@ -29,7 +29,7 @@ For example `feat(retrieval): add keyword search`. The whole line is at most 72 
 | `connectors` | The connector runner |
 | `storage` | Database access and migrations |
 | `ingestion` | Duplicate checks, writing |
-| `retrieval` | Searches, merging, permissions |
+| `retrieval` | Searches and their check of the access labels |
 | `agent` | Model calls, tool loop, checklists, approvals |
 | `packs` | Use-case packs |
 | `api` | The FastAPI application |

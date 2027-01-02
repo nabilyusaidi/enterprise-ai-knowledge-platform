@@ -14,10 +14,17 @@ import psycopg
 import pytest
 from sqlalchemy import Connection, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from table_rows import DOCUMENT_ROWS
 from wazuh_samples import SAMPLES_FOLDER, read_assets
 
 from knowledge_platform.core import Connector, FetchPage
-from knowledge_platform.storage import DatabaseSettings, NewJob, add_job
+from knowledge_platform.storage import (
+    DatabaseSettings,
+    NewJob,
+    add_job,
+    create_database_engine,
+)
+from knowledge_platform.storage.migrate import migrate
 from knowledge_platform.worker.jobs import ALL_KINDS, JobKind, ReadPayload, add_read_job
 from knowledge_platform.worker.reread import ask_for_reread
 from knowledge_platform.worker.sources import ReadableSource, load_sources
@@ -45,10 +52,6 @@ CONTENT = {
 VERSIONS = {
     "records": "SELECT source_id, id, xmin::text FROM records ORDER BY id",
     "positions": "SELECT source, instance, xmin::text FROM connector_positions ORDER BY 1, 2",
-}
-DOCUMENTS = {
-    "documents": "SELECT source_id, xmin::text, embedding_due_at, embedding_tries FROM documents",
-    "chunks": "SELECT passage, xmin::text, embedding::text FROM chunks",
 }
 
 
@@ -226,47 +229,49 @@ JOBS = """
 
 
 @pytest.fixture
-async def old_work(owner_engine: AsyncEngine, app_engine: AsyncEngine) -> AsyncIterator[None]:
-    """What an older worker left: a runbook that waits for its embedding, and waiting jobs."""
-    async with app_engine.begin() as connection:
-        await connection.execute(
-            text(
-                """
-                WITH document AS (
-                    INSERT INTO documents (source, instance, source_id, kind, title,
-                        access_label, updated_at, text, metadata, content_hash, chunks_hash,
-                        embedding_due_at)
-                    VALUES ('runbooks', 'repository', 'new-account.md', 'runbook', 'New account',
-                        'staff', now(), '# New account', '{}', '', '', now())
-                    RETURNING id
-                )
-                INSERT INTO chunks (document_id, passage, section, text, splitting_version)
-                SELECT id, 1, 'New account', '# New account', '1' FROM document
-                """
+async def updated_install(
+    empty_database: DatabaseSettings, app_settings: DatabaseSettings
+) -> AsyncIterator[tuple[AsyncEngine, DatabaseSettings]]:
+    """The app account on a database that an older worker used, and that was then updated.
+
+    That worker left two runbooks, of which one waits for its embedding, and waiting jobs.
+    """
+    migrate(empty_database, revision="0011")
+    settings = app_settings.model_copy(update={"name": empty_database.name})
+    with psycopg.connect(
+        host=settings.host,
+        port=settings.port,
+        dbname=settings.name,
+        user=settings.account,
+        password=settings.password.get_secret_value(),
+        connect_timeout=settings.connect_timeout_seconds,
+    ) as old_worker:
+        for statement in DOCUMENT_ROWS:
+            old_worker.execute(statement, {"text": "# New account"})
+    engine = create_database_engine(settings)
+    try:
+        async with engine.begin() as connection:
+            runbooks = ReadPayload(source="runbooks", instance="repository")
+            for kind in (JobKind.READ, JobKind.REREAD):
+                assert await add_read_job(connection, kind, runbooks, moment=1)
+            unknown = NewJob(
+                kind=UNKNOWN_KIND, key="1", payload=runbooks.model_dump(), max_attempts=3
             )
-        )
-        runbooks = ReadPayload(source="runbooks", instance="repository")
-        for kind in (JobKind.READ, JobKind.REREAD):
-            assert await add_read_job(connection, kind, runbooks, moment=1)
-        unknown = NewJob(kind=UNKNOWN_KIND, key="1", payload=runbooks.model_dump(), max_attempts=3)
-        assert (await add_job(connection, unknown)).created
-    yield
-    # The fixtures empty only the tables that the code still has.
-    async with owner_engine.begin() as connection:
-        await connection.execute(text("TRUNCATE documents CASCADE"))
+            assert (await add_job(connection, unknown)).created
+        migrate(empty_database)
+        yield engine, settings
+    finally:
+        await engine.dispose()
 
 
-@pytest.mark.usefixtures("old_work")
-async def test_an_install_with_old_settings_documents_and_jobs_still_starts_and_reads(
-    app_engine: AsyncEngine, app_settings: DatabaseSettings, samples: Path
+async def test_an_updated_install_with_old_settings_and_jobs_starts_and_reads(
+    updated_install: tuple[AsyncEngine, DatabaseSettings], samples: Path
 ) -> None:
-    before = await _read_rows(app_engine, DOCUMENTS)
-    assert [len(rows) for rows in before.values()] == [1, 1]
+    engine, settings = updated_install
 
-    log = await _run_program(app_engine, app_settings, _environment(samples) | OLD_SETTINGS)
+    log = await _run_program(engine, settings, _environment(samples) | OLD_SETTINGS)
 
-    assert _counts(await _read_rows(app_engine, CONTENT)) == (ALERTS, ASSETS)
-    assert await _read_rows(app_engine, DOCUMENTS) == before
+    assert _counts(await _read_rows(engine, CONTENT)) == (ALERTS, ASSETS)
     assert log.count("the worker does not read runbooks") == 1
     errors = [line for line in log.splitlines() if " ERROR " in line]
     assert len(errors) == 2
@@ -278,11 +283,11 @@ async def test_an_install_with_old_settings_documents_and_jobs_still_starts_and_
         ("reread_source", "failed", 1, "UnknownSource"),
         (UNKNOWN_KIND, "waiting", 0, None),
     ]
-    assert (await _read_rows(app_engine, {"jobs": JOBS}))["jobs"] == jobs
+    assert (await _read_rows(engine, {"jobs": JOBS}))["jobs"] == jobs
     later = int(time.time()) // 60 + 2
     sources = load_sources(_environment(samples))
-    await _read_everything(Worker(app_engine, sources, clock=lambda: later * 60.0))
-    assert (await _read_rows(app_engine, {"jobs": JOBS}))["jobs"] == jobs
+    await _read_everything(Worker(engine, sources, clock=lambda: later * 60.0))
+    assert (await _read_rows(engine, {"jobs": JOBS}))["jobs"] == jobs
 
 
 @dataclass(frozen=True)

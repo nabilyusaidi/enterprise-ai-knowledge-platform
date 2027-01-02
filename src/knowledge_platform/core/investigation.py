@@ -88,7 +88,7 @@ class CheckInput(ReadOnlyModel):
 
 
 class CheckPlan(ReadOnlyModel):
-    """What one check needs: facts read from the record itself, and searches to run."""
+    """What one check needs: facts from the record or from `earlier`, and searches to run."""
 
     facts: tuple[RequiredText, ...] = ()
     searches: tuple[Search, ...] = ()
