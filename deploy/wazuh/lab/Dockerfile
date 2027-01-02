@@ -8,7 +8,7 @@ ARG WAZUH_SIGNER_FINGERPRINT=0DCFCA5547B19D2A6099506096B3EE5F29111145
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       ca-certificates curl gnupg openssh-server rsyslog sshpass sudo \
- && curl --fail --silent --show-error --max-time 30 --output /tmp/wazuh.asc \
+ && curl --fail --silent --show-error --retry 3 --max-time 30 --output /tmp/wazuh.asc \
       https://packages.wazuh.com/key/GPG-KEY-WAZUH \
  && export GNUPGHOME=/tmp/gnupg && mkdir --mode=0700 "$GNUPGHOME" \
  && gpg --batch --import /tmp/wazuh.asc \
@@ -23,7 +23,10 @@ RUN apt-get update \
 # maria is the ordinary user of the lab. The password is set when the container starts.
 RUN useradd --create-home --shell /bin/bash --groups sudo maria \
  && mkdir --parents /run/sshd \
- && printf 'PasswordAuthentication yes\nPermitRootLogin prohibit-password\nMaxAuthTries 6\n' \
+# PerSourcePenalties is off because this lab is for attacks. From OpenSSH 9.8 on, the SSH server
+# blocks an address after failed sign-ins, and the password situations could not run to the end.
+# Leave it on for a real server.
+ && printf 'PasswordAuthentication yes\nPermitRootLogin prohibit-password\nMaxAuthTries 6\nPerSourcePenalties no\n' \
       > /etc/ssh/sshd_config.d/lab.conf \
  && sed --in-place '/imklog/d' /etc/rsyslog.conf
 
