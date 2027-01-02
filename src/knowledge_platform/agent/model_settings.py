@@ -25,7 +25,12 @@ VARIABLES = {
 _PORT = r"(?::(\d{1,5}))?"
 # Only numbers: the name localhost can be pointed at another computer.
 _SAME_COMPUTER = re.compile(rf"(http://(?:127\.0\.0\.1|\[::1\]){_PORT})/?", re.ASCII)
-_ENCRYPTED = re.compile(rf"(https://(?:[\w.-]+|\[[0-9a-f:]+\]){_PORT})/?", re.ASCII)
+# Each part between two dots has a letter or digit at both ends.
+_HOST_PART = r"\w(?:[\w-]*\w)?"
+_ENCRYPTED = re.compile(
+    rf"(https://(?:{_HOST_PART}(?:\.{_HOST_PART})*|\[[0-9a-f:]+\]){_PORT})/?",
+    re.ASCII,
+)
 
 
 class ModelSettingsError(ValueError):

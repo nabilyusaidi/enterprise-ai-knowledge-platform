@@ -326,12 +326,14 @@ Code checks every claim before a person sees the report:
 
 These three checks and the count of removed claims are built. A model can be asked with `explain`, but no report shows its text or the count yet (#115).
 
-- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one. Code removes a claim that names a check that found nothing, and a claim with the number 0 or a word such as "no", "nothing" or "harmless". A model can say the same in other words, and code does not notice that.
+- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one. Code removes a claim that names a check that found nothing, and a claim with the number 0. No code writes these sentences yet (#115).
+- **A model's sentence has only words of its source, or a few fixed ones** (decided on 2027-01-02). It repeats one fact of a check, or names the values of one alert. A list of refused words is not used, because "this can be closed" was not on it. When a fact has a negation such as "not", only the whole fact may be repeated. The words of a username, a title or a question do not count.
+- **This removes most sentences of the model's own.** "The account X signed in to Y" is removed too, also when it is true. The exact rule is in [interfaces.md](interfaces.md#explanation).
 - **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
 - **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
-- **What code cannot check:** whether the evidence supports the meaning of a sentence. A model can still cite a real alert and write that nothing followed. The report says so next to the model's text. Two more examples:
-  - **What a number counts.** An alert of level 5 makes "5 failures" pass, also when there was one failure.
-  - **What kind of value it is.** Whoever signs in chooses the username. The username `198.51.100.7` makes that address pass, also when nothing came from it.
+- **What code cannot check:** whether a sentence tells a person what matters, and whether a title is true. A Wazuh rule can put text of an attacker into a title, and a repeated fact shows it. The report says so next to the model's text. The first check alone (`remove_unsupported_claims`) would also let these pass, and the fixed forms of `explain` stop them:
+  - **What a number counts.** An alert of level 5 holds the 5 of "5 failures".
+  - **What kind of value it is.** Whoever signs in chooses the username, and it can be `198.51.100.7`.
 - **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user". The instructions for the model must ask for the quotes.
 - **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does.
 
@@ -383,7 +385,7 @@ Each text and each proposed action stores which model wrote it, the exact versio
 - **Only the server of the settings is asked.** An unencrypted connection is allowed only to the same computer. Every other address needs https, with a certificate from the authority in the settings. Redirects and proxies are not used.
 - **What the model gets:** the checks that ran in full, with their evidence. It does not get the verdict, the failed or incomplete checks, or any tool.
 - **The version is part of the name** the server must use for the model, so a server that was started with another version refuses the question. The server cannot prove which files it loaded.
-- **No wrong statement may change a person's decision** (decided on 2027-01-02). A person reads the explanations of 15 building alerts before the text is used. That is not done yet.
+- **No wrong statement may change a person's decision** (decided on 2027-01-02). A person reads the explanations of at least 15 of the 16 building cases before the text is used. That is not done yet.
 
 ### How each rule is proved
 

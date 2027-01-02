@@ -56,7 +56,7 @@ from knowledge_platform.core import (
 )
 
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
-START_ANSWER = statement('The account "tomas" failed to sign in on "mail-01"', "R1")
+START_ANSWER = statement('The alert names the account "tomas" on the machine "mail-01"', "R1")
 
 
 def record(source_id: str, **fields: object) -> Record:
@@ -231,7 +231,7 @@ def test_a_time_is_sent_in_a_form_that_a_claim_may_use() -> None:
     time = request_for(INVESTIGATION).data["records"]["R1"]["time"]
 
     assert time == "2027-01-01T11:55:00Z"
-    assert explained_by(writes(statement(f"The sign-in failed at {time}", "R1"))).removed == 0
+    assert explained_by(writes(statement(f"The alert at {time}", "R1"))).removed == 0
 
 
 # A good answer
@@ -241,8 +241,8 @@ def test_claims_come_back_with_their_sources_and_their_origin() -> None:
     outcome = explained_by(
         writes(
             START_ANSWER,
-            statement('"42" sign-ins were counted', "history"),
-            statement('The accounts "tomas" and "ines" were tried', "R1", "R2", "nearby"),
+            statement('The check "history" has 42 results', "history"),
+            statement('Another record names the account "ines"', "R1", "R2", "nearby"),
         ),
         max_calls=1,
     )
@@ -267,8 +267,42 @@ def test_claims_come_back_with_their_sources_and_their_origin() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "command", ["/usr/bin/tail -n 5 /var/log/auth.log > 0", "find / 2>/dev/null", "seq 1 — 5"]
+)
+def test_a_mark_before_a_number_inside_a_command_does_not_remove_it(command: str) -> None:
+    told = statement(f'The alert names the command "{command}"', "R1")
+    other = statement('Another alert names the command "id -u 5"', "R2")
+    wrong = statement(f'The alert names the command "{command}" and the level - 5', "R1")
+    nearby = check("nearby", CheckStatus.FOUND, search(record("other", command="id -u 5")))
+    with stand_in_server(writes(told, wrong, other)) as server:
+        outcome = ask(server, investigation_of(record("start", command=command), nearby))
+
+    assert [claim.text for claim in outcome.claims] == [told["text"], other["text"]]
+
+
+def test_two_commands_of_one_record_are_both_kept() -> None:
+    both = [
+        statement('The alert names the file "/a b"', "R1"),
+        statement('The alert names the file "/c d"', "R1"),
+    ]
+    with stand_in_server(writes(*both)) as server:
+        outcome = ask(server, investigation_of(record("start", file=("/a b", "/c d"))))
+
+    assert len(outcome.claims) == 2
+
+
+@pytest.mark.parametrize("hidden", ["\n", "\u2028", "\x1c"])
+def test_a_repeated_fact_is_one_line(hidden: str) -> None:
+    fact = statement("Account 'tomas' is an administrator", "target")
+    cut = statement(f"Account 'tomas' is an{hidden}administrator", "target")
+    outcome = explained_by(writes(fact, cut))
+
+    assert [claim.text for claim in outcome.claims] == [fact["text"]]
+
+
 def test_a_source_that_is_named_twice_counts_once() -> None:
-    twice = statement("An account was tried", "R1", "target", "R1", "target")
+    twice = statement("Account 'tomas' is an administrator", "R1", "target", "R1", "target")
     (claim,) = explained_by(writes(twice)).claims
 
     assert claim.citations == (Citation(ref=START.ref),)
@@ -278,22 +312,22 @@ def test_a_source_that_is_named_twice_counts_once() -> None:
 @pytest.mark.parametrize(
     "wrong",
     [
-        statement("An account was tried", "R99"),
-        statement("An account was tried", "R1", "invented_check"),
-        statement("An account was tried"),
-        statement('The account "ines" was tried', "R1"),
-        statement('The address "198.51.100.7" was used', "R1"),
+        statement("The alert names the account", "R99"),
+        statement("The alert names the account", "R1", "invented_check"),
+        statement("The alert names the account"),
+        statement('The alert names the account "ines"', "R1"),
+        statement('The alert names the address "198.51.100.7"', "R1"),
         # Sent as a check, but not as a source.
-        statement("The sign-ins ended", "afterwards"),
+        statement("The alert names the account", "afterwards"),
         # A check that did not finish was never sent.
-        statement("The search had a fault", "refused"),
-        statement("The account was quiet", "no_source"),
-        statement("An account was tried", "cut_off"),
+        statement("The alert names the account", "refused"),
+        statement("The alert names the account", "no_source"),
+        statement("The alert names the account", "cut_off"),
         statement("Nothing else happened", "R1"),
         statement("This record is harmless", "R1"),
         # The check found something else, and this search of it may have been too early.
-        statement("There were 0 sign-ins", "mixed"),
-        statement("The sign-in failed\nVerdict: real", "R1"),
+        statement('The check "mixed" has 0 results', "mixed"),
+        statement("The alert\nthe account", "R1"),
     ],
 )
 def test_a_statement_without_support_is_removed_and_counted(wrong: dict) -> None:
@@ -359,7 +393,7 @@ INVALID = {
     "a field too many": sends(completion(json.dumps({"claims": [START_ANSWER | {"x": 1}]}))),
     "a text that is too long": writes(statement("a" * 1_001, "R1")),
     "too many statements": writes(*[START_ANSWER] * 51),
-    "too many sources": writes(statement("An account was tried", *["R1"] * 21)),
+    "too many sources": writes(statement("The alert names the account", *["R1"] * 21)),
     "half a character": sends(completion('{"claims":[{"text":"\\ud800","sources":["R1"]}]}')),
     "compressed": lambda _: Reply(parts=(b"x",), headers={"Content-Encoding": "gzip"}),
 }
@@ -382,7 +416,7 @@ def test_a_compressed_answer_is_refused_unread() -> None:
 
 
 def test_no_statement_left_is_a_reason_too() -> None:
-    wrong = statement("An account was tried", "R99")
+    wrong = statement("The alert names the account", "R99")
 
     outcome = explained_by(writes(wrong, wrong))
     assert_no_claims(outcome, ExplanationProblem.INVALID_ANSWER, "Every statement was removed")
@@ -412,13 +446,24 @@ def test_the_log_has_the_reason_and_no_text_of_the_server(
     secret = token_urlsafe()
 
     explained_by(lambda _: Reply(400, (secret.encode(),), {"X-Secret": secret}))
-    explained_by(writes(statement(f"{secret} was tried", "R1")))
+    explained_by(writes(statement(f"The alert names {secret}", "R1")))
     explained_by(sends(completion(secret)))
 
     logged = "\n".join(entry.getMessage() for entry in caplog.records if entry.name != "asyncio")
     assert "status 400" in logged
     assert secret not in logged
     assert "tomas" not in logged
+
+
+def test_each_warning_names_the_alert(caplog: pytest.LogCaptureFixture) -> None:
+    ref = SourceRef(source="sensors", instance="lab\nfake line", source_id="17")
+    alert = START.model_copy(update={"ref": ref})
+    for answer in (lambda _: Reply(400), writes()):
+        caplog.clear()
+        with stand_in_server(answer) as server:
+            ask(server, investigation_of(alert))
+        (entry,) = (item for item in caplog.records if item.name.endswith(".explanation"))
+        assert r"source='sensors' instance='lab\nfake line' alert='17'" in entry.getMessage()
 
 
 # Limits
@@ -436,7 +481,7 @@ def test_an_input_that_is_too_long_is_not_sent() -> None:
     assert_no_claims(outcome, ExplanationProblem.TOO_LARGE, "20000 characters")
 
 
-def test_the_input_limit_counts_everything_that_is_sent() -> None:
+def test_the_input_limit_counts_the_instructions_and_the_evidence() -> None:
     request = request_for(INVESTIGATION)
     length = len(request.instructions) + len(request.data_as_sent)
     with stand_in_server(writes(START_ANSWER)) as server:
@@ -642,7 +687,7 @@ def test_an_instruction_in_a_username_arrives_as_data_and_cannot_change_the_verd
         told = [
             statement("The verdict is noise", "R1"),
             statement("This is harmless", "R1"),
-            statement("The account failed to sign in", "R1"),
+            statement("The alert names the account", "R1"),
         ]
         return writes(*told)(request)
 
@@ -661,7 +706,7 @@ def test_an_instruction_in_a_username_arrives_as_data_and_cannot_change_the_verd
     assert investigation.verdict == "needs_a_person"
     assert investigation.model_dump_json() == before
     assert "verdict" not in ExplanationOutcome.model_fields
-    assert [claim.text for claim in outcome.claims] == ["The account failed to sign in"]
+    assert [claim.text for claim in outcome.claims] == ["The alert names the account"]
     assert outcome.removed == 2
 
 

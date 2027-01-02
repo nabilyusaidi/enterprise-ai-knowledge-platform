@@ -28,7 +28,7 @@ from knowledge_platform.core import (
 logger = logging.getLogger(__name__)
 
 _TIME = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
-# Invented, so the text of the model may be shown in the log.
+# Invented, so no real alert leaves the platform.
 _EXAMPLE = Investigation(
     record=Record(
         ref=SourceRef(source="example", instance="example", source_id="1"),
@@ -71,7 +71,7 @@ def main() -> int:
         logger.error("No explanation: %s.", outcome.reason)
         return 1
     for claim in outcome.claims:
-        logger.info("The model wrote: %s", claim.text)
+        sys.stdout.write(f"The model wrote: {claim.text}\n")
     logger.info("The connection works. Statements removed by the checks: %s.", outcome.removed)
     return 0
 

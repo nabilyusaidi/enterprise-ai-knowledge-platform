@@ -85,6 +85,12 @@ def test_an_unencrypted_address_of_another_computer_is_refused(url: str) -> None
         " http://127.0.0.1:8000",
         "https://",
         "https://a b",
+        "https://a..b:8000",
+        "https://.a",
+        "https://a.",
+        "https://.",
+        "https://-a.b",
+        "https://a-.b",
     ],
 )
 def test_an_address_of_another_form_is_refused(url: str) -> None:
@@ -95,11 +101,21 @@ def test_an_address_of_another_form_is_refused(url: str) -> None:
 def test_an_encrypted_address_needs_the_certificate_authority() -> None:
     with pytest.raises(ModelSettingsError, match="MODEL_CERTIFICATE_AUTHORITY: .*https"):
         load(MODEL_URL="https://models.internal:8000")
+    # Without its own authority, every public one would be trusted.
+    with pytest.raises(ModelSettingsError, match="MODEL_"):
+        load(MODEL_URL="HTTPS://models.internal:8000")
 
     settings = load(
         MODEL_URL="https://models.internal:8000", MODEL_CERTIFICATE_AUTHORITY="/ca.pem"
     )
     assert settings.certificate_authority == Path("/ca.pem")
+
+
+@pytest.mark.parametrize("host", ["Models_1.internal", "10.20.30.40", "[::1]", "a-b"])
+def test_an_ordinary_name_of_a_host_is_accepted(host: str) -> None:
+    url = f"https://{host}:8000"
+
+    assert load(MODEL_URL=url, MODEL_CERTIFICATE_AUTHORITY="/ca.pem").url == url
 
 
 @pytest.mark.parametrize("scheme", ["http", "https"])

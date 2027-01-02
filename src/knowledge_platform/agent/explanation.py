@@ -15,13 +15,10 @@ from knowledge_platform.agent.claims import (
     CheckedExplanation,
     Claim,
     Explanation,
+    has_hidden_character,
     remove_unsupported_claims,
 )
-from knowledge_platform.agent.instructions import (
-    INSTRUCTIONS,
-    INSTRUCTIONS_VERSION,
-    has_forbidden_word,
-)
+from knowledge_platform.agent.instructions import INSTRUCTIONS, INSTRUCTIONS_VERSION
 from knowledge_platform.agent.model_client import (
     TEMPERATURE,
     THINKING,
@@ -32,6 +29,7 @@ from knowledge_platform.agent.model_client import (
 )
 from knowledge_platform.agent.model_input import ModelInput, describe_investigation
 from knowledge_platform.agent.model_settings import ModelSettings
+from knowledge_platform.agent.wording import Wording
 from knowledge_platform.core import Investigation, ReadOnlyModel, RequiredText, describe_crash
 
 logger = logging.getLogger(__name__)
@@ -96,6 +94,7 @@ async def explain(investigation: Investigation, client: ModelClient | None) -> E
             problem=ExplanationProblem.NO_MODEL, reason="No model is set up, so none was used"
         )
     origin = _origin_of(client.settings)
+    alert = investigation.record.ref
     try:
         # The client's own limit counts for each read, so a slow answer could take for ever.
         async with asyncio.timeout(client.settings.time_limit_seconds):
@@ -112,7 +111,13 @@ async def explain(investigation: Investigation, client: ModelClient | None) -> E
             return ExplanationOutcome(
                 claims=checked.claims, removed=checked.removed, origin=origin
             )
-        logger.warning("No statement left removed=%s", checked.removed)
+        logger.warning(
+            "No statement left source=%.200r instance=%.200r alert=%.200r removed=%s",
+            alert.source,
+            alert.instance,
+            alert.source_id,
+            checked.removed,
+        )
         return ExplanationOutcome(
             removed=checked.removed,
             problem=ExplanationProblem.INVALID_ANSWER,
@@ -121,7 +126,14 @@ async def explain(investigation: Investigation, client: ModelClient | None) -> E
             else "The model wrote no statement",
             origin=origin,
         )
-    logger.warning("No explanation problem=%s reason=%s", problem, reason)
+    logger.warning(
+        "No explanation source=%.200r instance=%.200r alert=%.200r problem=%s reason=%s",
+        alert.source,
+        alert.instance,
+        alert.source_id,
+        problem,
+        reason,
+    )
     return ExplanationOutcome(problem=problem, reason=reason, origin=origin)
 
 
@@ -143,6 +155,7 @@ def _check(content: str, given: ModelInput, investigation: Investigation) -> Che
         )
     citations, checks = given.citations, given.checks
     known = citations.keys() | checks
+    wording = Wording(investigation)
     claims = tuple(
         Claim(
             text=item.text,
@@ -151,12 +164,22 @@ def _check(content: str, given: ModelInput, investigation: Investigation) -> Che
         )
         for item in answer.claims
         for names in (dict.fromkeys(item.sources),)
-        if known.issuperset(names) and not has_forbidden_word(item.text)
+        if names and known.issuperset(names) and not has_hidden_character(item.text)
     )
-    checked = remove_unsupported_claims(Explanation(claims=claims), investigation)
-    return CheckedExplanation(
-        claims=checked.claims, removed=len(answer.claims) - len(checked.claims)
+    # A whole fact needs no look at its values: code wrote it.
+    repeated = {claim for claim in claims if wording.repeats_a_fact(claim)}
+    shortened = {
+        claim: wording.without_commands_and_paths(claim)
+        for claim in claims
+        if claim not in repeated and wording.allows(claim)
+    }
+    supported = remove_unsupported_claims(
+        Explanation(claims=tuple(shortened.values())), investigation
+    ).claims
+    kept = tuple(
+        claim for claim in claims if claim in repeated or shortened.get(claim) in supported
     )
+    return CheckedExplanation(claims=kept, removed=len(answer.claims) - len(kept))
 
 
 def _origin_of(settings: ModelSettings) -> ExplanationOrigin:

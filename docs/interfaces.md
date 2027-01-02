@@ -591,7 +591,7 @@ checked.claims, checked.removed
 - **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (the `Claim`s of a model) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
 - **An answer of another shape is refused as a whole** (`ValidationError`): an unknown field, more than 50 claims, more than 1,000 characters in a claim, or more than 20 citations or 20 checks in a claim.
 - **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A common number word ("six", "fourth", "first", "threefold") fails the check, unless the evidence holds that word. So does a number after a dash or a minus sign, unless the evidence holds the two together with an ordinary hyphen, as in `-5`.
-- **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
+- **A claim is one line.** A line break, a tab, or another control, hidden or invisible character fails the check.
 - **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
 - **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
 - **A check that did not run in full lends no values** to a claim that also cites an alert.
@@ -610,7 +610,7 @@ outcome = await explain(investigation, client)
 | --- | --- |
 | `claims` | The claims that may be shown |
 | `removed` | How many claims code took out |
-| `problem` | Why there are no claims, or none when there are some |
+| `problem` | Why there are no claims. Empty when there are claims |
 | `reason` | The problem in words, without any text from the server |
 | `origin` | The name and exact version of the model, its settings and the version of the instructions. Empty when no model is set up. Also there when the model was asked and gave no usable answer |
 
@@ -624,8 +624,20 @@ outcome = await explain(investigation, client)
 
 - **The instructions and the evidence are two messages.** The evidence is JSON under the name `untrusted_data`, in ASCII and without `<` and `>`. Text in a record can then not imitate the marks that end a message for the model.
 - **The model names short numbers** such as `R1` for a record, and the names of checks. Code turns them back into a `Citation`. A claim with a source that was not offered is removed.
-- **A check that found nothing is sent, but is no source.** Code writes that sentence.
-- **A claim with a forbidden word or the number 0 is removed**, also inside quotes. A true claim about an account named `nobody` is therefore removed too. The list is in `agent/instructions.py`, and the instructions show it to the model.
+- **A check that found nothing is sent, but is no source.** Code will write that sentence. That is not built.
+- **A claim has one of four forms.** Every other claim is removed. `agent/wording.py` decides, after the source is known:
+
+| Form | Example | Rule |
+| --- | --- | --- |
+| One fact of a cited check | `The account "guest" is not in the asset list.` | Word for word. Only "The", or "The address" before an address, may be added |
+| One sentence of such a fact | `The account "tomas" has importance high.` | Only when no fact of the cited checks has a negation such as "not", "non" or "only". It keeps the name that the fact is about |
+| Values of one record | `The alert names the account "guest" on the machine "files-02".` | Outside quotes, only the names of the fields of that record and the words in `LINKING_WORDS` and `NOUNS`. Each value stands directly behind the name of its field: `acting account` for `acting_account`. `address` alone is enough for `source_ip` when the record has one address. For a record that a check found, it starts with "Another alert" or "Another record" |
+| The count of a check | `The check "nearby" has 12 results.` | Only when the check has one search, and never 0 |
+
+- **Words that do not count as words of the source:** every value of a record, its title, and the question of a check. Each can hold text of an attacker, or words that turn into another meaning.
+- **A whole path, command or address in quotes is not read as words**, so `"rm -rf /var/log --no-preserve-root"` stays. A command is a value of the field `command`, and a path is a value of a field whose name ends in `path` or `file`. Any other name must be one word.
+- **A value that reads as a sentence is removed**, also in a repeated fact. That means more than three words in a row or inside one name, two words such as "the" and "was", or words behind a `#` in a command. Honest values are removed too, such as `apt install curl git nginx` or a machine named `web-prod-eu-west-1`.
+- **A short name that says something stays**, such as `"approved_by_admin"`, but only behind the name of its field. Several of them in one command or path stay too, such as `echo approved_by_admin closed_as_benign`. Code cannot find every such value.
 - **A second call is made only after a fault that can pass:** no connection, or status 408, 429 or 5xx.
 
 ### Saved evidence

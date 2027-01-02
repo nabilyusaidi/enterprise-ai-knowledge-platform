@@ -20,12 +20,14 @@ def run_command(**settings: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_it_shows_what_the_model_wrote() -> None:
-    good = statement('The account "tomas" was tried on "mail-01"', "R1", "target")
+    good = statement('The account "tomas" is an administrator of mail-01', "target")
     with stand_in_server(writes(good, statement("Nothing happened", "R1"))) as server:
         done = run_command(MODEL_URL=server.url, MODEL_NAME=MODEL, MODEL_VERSION=VERSION)
 
     assert done.returncode == 0, done.stderr
-    assert 'The model wrote: The account "tomas" was tried on "mail-01"' in done.stderr
+    # The text alone, so that it can be read or kept without the log.
+    assert done.stdout == 'The model wrote: The account "tomas" is an administrator of mail-01\n'
+    assert "tomas" not in done.stderr
     assert "The connection works. Statements removed by the checks: 1." in done.stderr
 
 
@@ -45,4 +47,5 @@ def test_it_says_what_is_wrong(changes: dict[str, str], message: str) -> None:
 
     assert done.returncode == 1
     assert message in done.stderr
+    assert done.stdout == ""
     assert "Traceback" not in done.stderr
