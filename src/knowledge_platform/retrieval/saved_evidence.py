@@ -5,6 +5,7 @@ import logging
 from collections.abc import Iterable, Mapping, Set
 from datetime import timedelta
 from enum import StrEnum
+from itertools import batched
 from types import MappingProxyType
 from typing import Self
 from uuid import UUID
@@ -18,6 +19,7 @@ from knowledge_platform.core import (
     RetrievalError,
     SavedItem,
     SourceChecker,
+    SourceRef,
     SourceState,
     TemporaryRetrievalError,
     describe_crash,
@@ -32,8 +34,12 @@ from knowledge_platform.storage import (
 
 logger = logging.getLogger(__name__)
 
-# A source is asked once for a whole page, so a page is never larger than one request.
-MAX_EVIDENCE = 100
+# Different items that the source is asked about, for one page. Repeats count once.
+MAX_ASKED = 1000
+# The most different items in one question to the source.
+ITEMS_PER_QUESTION = 100
+# All ids of one page, with repeats and sources that are not asked. It limits the memory.
+MAX_EVIDENCE = 5000
 # For the database and the source together.
 TIME_LIMIT = timedelta(seconds=15)
 
@@ -43,8 +49,9 @@ class EvidenceState(StrEnum):
 
     `NOT_COMPARED`: the saved access label decides, because this source is not asked.
     `NOT_CONFIRMED`: no access, deleted, never saved, or in doubt. These are not told apart.
-    `NO_ANSWER`: the source did not answer. Trying again later can help.
-    `CHECK_FAILED`: the source refused the question, or the answer cannot be used.
+    `NO_ANSWER`: the source did not answer, or no time was left to ask it. Trying again can help.
+    `CHECK_FAILED`: the source refused the question, its answer cannot be used, or nobody can be
+        asked about this source.
     `DAMAGED`: the saved copy no longer fits its own hash, or cannot be read.
     """
 
@@ -91,23 +98,22 @@ async def read_saved_evidence(
     checker: SourceChecker,
     *,
     access_labels: Set[str],
-    sources_by_label: Set[str],
     time_limit: timedelta = TIME_LIMIT,
 ) -> tuple[CheckedEvidence, ...]:
     """Return each piece of evidence once, in the order asked for, as this person may see it.
 
-    `checker` asks the source of the evidence as the person who is looking. `sources_by_label`
-    names the sources that cannot be asked, where the saved label decides. Evidence from any other
-    source is hidden.
+    `checker` asks the source of the evidence as the person who is looking. It also names the
+    sources where the saved label decides. Evidence from any other source is hidden.
 
     Raises RetrievalError when the database cannot be read, and ValueError for more than
-    MAX_EVIDENCE ids or a source that is both asked and trusted by its label.
+    MAX_EVIDENCE ids, for more than MAX_ASKED different items to ask about, or for a checker that
+    lets its own source go by its label.
     """
     wanted = tuple(dict.fromkeys(evidence_ids))
-    by_label = frozenset(sources_by_label)
+    source, by_label = checker.source, frozenset(checker.sources_by_label)
     if len(wanted) > MAX_EVIDENCE:
         raise ValueError(f"at most {MAX_EVIDENCE} pieces of evidence can be read at once")
-    if checker.source in by_label:
+    if source in by_label:
         raise ValueError("a source that can be asked must not go by its saved label")
     if not wanted:
         return ()
@@ -117,9 +123,20 @@ async def read_saved_evidence(
     items = {
         saved.evidence_id: SavedItem(ref=saved.evidence.record.ref, source_hash=saved.source_hash)
         for saved in loaded.evidence
-        if saved.evidence.record.ref.source == checker.source
+        if saved.evidence.record.ref.source == source
     }
-    answers = await _ask(checker, tuple(dict.fromkeys(items.values())), deadline)
+    unknown = [
+        saved.evidence_id
+        for saved in loaded.evidence
+        if saved.evidence.record.ref.source not in {source, *by_label}
+    ]
+    if unknown:
+        logger.error(
+            "No way to check the source of saved evidence items=%d first evidence_id=%s",
+            len(unknown),
+            unknown[0],
+        )
+    answers = await _ask_all(checker, items.values(), deadline)
 
     def checked(saved: SavedEvidence) -> CheckedEvidence:
         evidence_id = saved.evidence_id
@@ -128,9 +145,6 @@ async def read_saved_evidence(
         elif saved.evidence.record.ref.source in by_label:
             state = EvidenceState.NOT_COMPARED
         else:
-            logger.error(
-                "No way to check the source of saved evidence evidence_id=%s", evidence_id
-            )
             state = EvidenceState.CHECK_FAILED
         return CheckedEvidence(
             evidence_id=evidence_id, state=state, saved=saved if state in _READABLE else None
@@ -164,12 +178,40 @@ async def _load(
     raise problem(f"the saved evidence could not be read: {reason}")
 
 
+async def _ask_all(
+    checker: SourceChecker, items: Iterable[SavedItem], deadline: float
+) -> Mapping[SavedItem, EvidenceState]:
+    """Ask about all items in as few questions as possible, one after the other.
+
+    An item that is not reached in time has no answer.
+    """
+    # Other saved forms of the same item go into the same question, and count once.
+    forms: dict[SourceRef, list[SavedItem]] = {}
+    for item in dict.fromkeys(items):
+        forms.setdefault(item.ref, []).append(item)
+    if len(forms) > MAX_ASKED:
+        raise ValueError(f"at most {MAX_ASKED} different items can be asked about at once")
+    waiting = [
+        tuple(item for ref in refs for item in forms[ref])
+        for refs in batched(forms, ITEMS_PER_QUESTION, strict=False)
+    ]
+    answers: dict[SavedItem, EvidenceState] = {}
+    while waiting and asyncio.get_running_loop().time() < deadline:
+        answers |= await _ask(checker, waiting.pop(0), deadline)
+    unasked = [item for question in waiting for item in question]
+    if unasked:
+        logger.warning(
+            "No time was left to check saved evidence source=%s items=%d",
+            checker.source,
+            len(unasked),
+        )
+    return answers | dict.fromkeys(unasked, EvidenceState.NO_ANSWER)
+
+
 async def _ask(
     checker: SourceChecker, items: tuple[SavedItem, ...], deadline: float
 ) -> Mapping[SavedItem, EvidenceState]:
-    """Ask once for all items. A failure of any kind counts for every one of them."""
-    if not items:
-        return {}
+    """Ask one question. A failure of any kind counts for every item in it, and for no other."""
     try:
         async with asyncio.timeout_at(deadline):
             answer = await checker.check_saved(items)

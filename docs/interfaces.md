@@ -649,7 +649,6 @@ found = await read_saved_evidence(
     evidence_ids,
     AlertSearch(indexer),  # with the login of the person who is looking
     access_labels=access_labels,
-    sources_by_label={"assets"},
 )
 ```
 
@@ -659,17 +658,27 @@ It returns one `CheckedEvidence` for each id, in the order asked, each one once.
 | --- | --- | --- |
 | `unchanged` | yes | The source confirms that this person may read the item, and it is the same |
 | `changed` | yes | The same item has changed, and this person may certainly still read it |
-| `not_compared` | yes | The source is in `sources_by_label`. The person has the saved label, and nothing was compared |
+| `not_compared` | yes | This source goes by its saved label. The person has the saved label, and nothing was compared |
 | `not_confirmed` | no | No access, deleted, never saved, or in doubt. These are not told apart |
-| `no_answer` | no | The source did not answer. Trying again later can help |
+| `no_answer` | no | The source did not answer, or no time was left to ask it. Trying again can help |
 | `check_failed` | no | The source refused the question, its answer cannot be used, or nobody can be asked about this source |
 | `damaged` | no | The saved copy does not fit its own hash, or cannot be read |
 
-- **The source is asked through `SourceChecker`**, a contract in `core` with a `source` and the method `check_saved`. It gets each `SavedItem` (`ref` and `source_hash`) and answers with a `SourceState`. It names nothing of Wazuh.
-- **One question for a whole page**, of at most 100 pieces of evidence (`MAX_EVIDENCE`). More is a `ValueError`. When the question fails, every item it was about is hidden. This also happens when the answer is too large, for example with very long alerts, and then a smaller page can help.
+- **The source is asked through `SourceChecker`**, a contract in `core` with a `source`, the `sources_by_label` and the method `check_saved`. It gets each `SavedItem` (`ref` and `source_hash`) and answers with a `SourceState`. It names nothing of Wazuh.
+- **As few questions as possible**, one after the other, and never one for each item. An item that was saved several times is asked about once.
+- **When one question fails, only its items are hidden.** The others keep their state. This also happens when the answer is too large, for example with very long alerts.
+- **Items for which no time was left** are `no_answer`, and the source is not asked about them.
+
+| Limit for one page | Value | What happens |
+| --- | --- | --- |
+| Different items to ask about (`MAX_ASKED`) | 1,000 | More is a `ValueError`. Repeats and the asset list do not count |
+| Different items in one question (`ITEMS_PER_QUESTION`) | 100 | More are asked in the next question |
+| All ids, with repeats and the asset list (`MAX_EVIDENCE`) | 5,000 | More is a `ValueError`, before anything is loaded |
+| Time for the database and all questions together | 15 seconds by default | The items that are left are `no_answer` |
+
 - **The saved label is checked first.** Without it the evidence is `not_confirmed`, and the source is not asked about it.
 - **Wazuh never gives `changed` today.** Another hash under the same id can be the changed alert, or another alert while the saved one is hidden. So an alert that changed is `not_confirmed`. To be certain, the index and the document id of the alert must be saved too. A role that hides or masks fields gives another hash as well, and the saved copy would show those fields, so that has to be ruled out first.
-- **Evidence that does not come from Wazuh keeps its saved access label for now** (decided on 2027-01-02). `sources_by_label` names these sources. A source in neither place is hidden, and the log names the id. A source that is asked and also listed there is a `ValueError`.
+- **Evidence that does not come from Wazuh keeps its saved access label for now** (decided on 2027-01-02). The checker of the pack names these sources in `sources_by_label`, so a single call cannot choose them. For the Wazuh pack this is `AlertSearch`, with the asset list only. A source that the checker does not name is hidden, and the log has the number of these and the id of the first. A checker that names its own source there is a `ValueError`.
 - **One time limit** covers the database and the source, 15 seconds by default. The database connection is given back before the source is asked.
 - **A database that cannot be read raises `RetrievalError`**, or `TemporaryRetrievalError` when trying again can help. Errors and logs hold ids, the name of the source and the kind of error, never content.
 

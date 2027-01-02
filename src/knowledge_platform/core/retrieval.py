@@ -1,6 +1,6 @@
 """The retrieval contract: ask for evidence, and get it back with its source."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated, Protocol, Self
@@ -217,8 +217,16 @@ class SourceChecker(Protocol):
         """The `source` in the `ref` of every item it can be asked about."""
         ...
 
+    @property
+    def sources_by_label(self) -> Set[str]:
+        """The sources next to this one that nobody can ask, so that the saved label decides.
+
+        Each pack names them in one place. Code that reads saved evidence cannot choose them.
+        """
+        ...
+
     async def check_saved(self, items: Iterable[SavedItem]) -> Mapping[SavedItem, SourceState]:
-        """Answer for every item, in one request.
+        """Answer for every item, in one request. They have at most 100 different `ref`s.
 
         Raises RetrievalError when the source refuses, does not answer or leaves something out.
         """

@@ -38,6 +38,7 @@ from knowledge_platform.packs.wazuh.mapping import (
     ALERT_FIELDS,
     ALERT_KIND,
     ALERTS,
+    ASSETS,
     FILE_ADDED,
     SERVICE_ADDED,
     SERVICE_PATH,
@@ -116,6 +117,11 @@ class AlertSearch:
 
     def __init__(self, indexer: Indexer) -> None:
         self._indexer = indexer
+
+    @property
+    def sources_by_label(self) -> frozenset[str]:
+        """The asset list keeps its saved label for now, as the project owner decided."""
+        return frozenset({ASSETS.source})
 
     async def search_records(self, query: RecordQuery) -> SearchResults[RecordEvidence]:
         if not _can_match(query):

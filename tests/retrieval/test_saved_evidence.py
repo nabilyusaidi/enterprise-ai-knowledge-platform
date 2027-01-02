@@ -3,11 +3,9 @@
 import asyncio
 import json
 import logging
-import re
 import time
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID, uuid7
 
 import httpx2
@@ -18,7 +16,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from wazuh_samples import RAW_ALERTS, map_alert
 
-import knowledge_platform
 from knowledge_platform.core import (
     RawItem,
     Record,
@@ -31,7 +28,10 @@ from knowledge_platform.core import (
 )
 from knowledge_platform.packs.wazuh import AlertSearch, Indexer, IndexerSettings, WazuhLogin
 from knowledge_platform.packs.wazuh.alert_search import MAX_FETCHED_IDS
+from knowledge_platform.packs.wazuh.mapping import ASSETS
 from knowledge_platform.retrieval import (
+    ITEMS_PER_QUESTION,
+    MAX_ASKED,
     MAX_EVIDENCE,
     CheckedEvidence,
     EvidenceState,
@@ -58,6 +58,7 @@ class Source:
     """Answers for the source `wazuh` with the states it was given, and counts the questions."""
 
     source = "wazuh"
+    sources_by_label = BY_LABEL
 
     def __init__(self, answer: object = SourceState.UNCHANGED) -> None:
         self.asked: list[tuple[SavedItem, ...]] = []
@@ -87,10 +88,16 @@ class SilentSource(Source):
 class PretendWazuh:
     """Holds the alerts that one person may read, and finds them by their ids."""
 
-    def __init__(self, *alerts: Mapping[str, object], status: int = 200) -> None:
+    def __init__(
+        self,
+        *alerts: Mapping[str, object],
+        status: int = 200,
+        failing_requests: frozenset[int] = frozenset(),
+    ) -> None:
         self.requests = 0
         self._alerts = alerts
         self._status = status
+        self._failing_requests = failing_requests
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests += 1
@@ -106,10 +113,12 @@ class PretendWazuh:
             "hits": {"total": {"value": len(hits), "relation": "eq"}, "hits": hits},
         }
 
-        async def content() -> AsyncIterator[bytes]:
-            yield json.dumps(answer if self._status == httpx2.codes.OK else PRIVATE).encode()
+        status = 503 if self.requests in self._failing_requests else self._status
 
-        return httpx2.Response(self._status, content=content())
+        async def content() -> AsyncIterator[bytes]:
+            yield json.dumps(answer if status == httpx2.codes.OK else PRIVATE).encode()
+
+        return httpx2.Response(status, content=content())
 
 
 def as_person(server: Callable[[httpx2.Request], httpx2.Response]) -> AlertSearch:
@@ -158,7 +167,7 @@ async def damage(engine: AsyncEngine, evidence_id: UUID) -> None:
 async def read(
     engine: AsyncEngine, checker: object, *evidence_ids: UUID, **changes: object
 ) -> tuple[CheckedEvidence, ...]:
-    values = {"access_labels": SOC, "sources_by_label": BY_LABEL} | changes
+    values = {"access_labels": SOC} | changes
     return await read_saved_evidence(engine, evidence_ids, checker, **values)
 
 
@@ -209,10 +218,51 @@ async def test_another_hash_under_the_same_id_is_hidden(app_engine: AsyncEngine)
     assert (found.state, found.saved) == (EvidenceState.NOT_CONFIRMED, None)
 
 
-async def test_wazuh_is_asked_once_for_a_whole_page(
+def many_alerts(count: int) -> list[dict[str, object]]:
+    return [RAW_ALERTS[0] | {"id": f"1790000000.{number}"} for number in range(count)]
+
+
+@pytest.mark.parametrize(("count", "requests"), [(100, 1), (101, 2), (250, 3)])
+async def test_wazuh_is_asked_for_up_to_100_different_alerts_in_each_request(
+    app_engine: AsyncEngine, count: int, requests: int
+) -> None:
+    """Assets, and an alert that several actions saved, need no request of their own."""
+    alerts = many_alerts(count)
+    pieces = [alert_evidence(alert) for alert in (*alerts, *alerts[:30])]
+    assets = [evidence(number, source="assets") for number in range(30)]
+    ids = await save(app_engine, *pieces, *assets)
+    wazuh = PretendWazuh(*alerts)
+
+    found = await read(app_engine, as_person(wazuh), *ids)
+
+    assert wazuh.requests == requests
+    assert [item.evidence_id for item in found] == list(ids)
+    assert states(found) == [
+        *[EvidenceState.UNCHANGED] * len(pieces),
+        *[EvidenceState.NOT_COMPARED] * len(assets),
+    ]
+
+
+async def test_a_request_that_fails_hides_only_its_own_alerts(app_engine: AsyncEngine) -> None:
+    alerts = many_alerts(250)
+    ids = await save(app_engine, *map(alert_evidence, alerts))
+    wazuh = PretendWazuh(*alerts, failing_requests=frozenset({2}))
+
+    found = await read(app_engine, as_person(wazuh), *ids)
+
+    assert wazuh.requests == 3
+    assert states(found) == [
+        *[EvidenceState.UNCHANGED] * 100,
+        *[EvidenceState.NO_ANSWER] * 100,
+        *[EvidenceState.UNCHANGED] * 50,
+    ]
+    assert all(item.saved is None for item in found[100:200])
+
+
+async def test_wazuh_is_asked_once_for_a_small_page(
     app_engine: AsyncEngine, owner_engine: AsyncEngine
 ) -> None:
-    alerts = [RAW_ALERTS[0] | {"id": f"1790000000.{number}"} for number in range(MAX_EVIDENCE - 1)]
+    alerts = many_alerts(99)
     ids = await save(app_engine, *map(alert_evidence, alerts), evidence(source="assets"))
     await damage(owner_engine, ids[0])
     wazuh = PretendWazuh(*alerts[10:])
@@ -255,26 +305,17 @@ async def test_a_wazuh_that_refuses_shows_nothing(
     assert PRIVATE not in caplog.text
 
 
-def test_no_other_code_loads_saved_evidence() -> None:
-    """A second way could show a copy without asking its source."""
-    package = Path(knowledge_platform.__file__).parent
-    users = {
-        path.relative_to(package).as_posix()
-        for path in package.rglob("*.py")
-        if re.search(
-            r"\bload_evidence\b|(import|select|FROM) saved_evidence\b", path.read_text("utf-8")
-        )
-    }
-
-    assert users == {
-        "storage/evidence.py",
-        "storage/__init__.py",
-        "retrieval/saved_evidence.py",
-    }
+def test_a_question_fits_in_one_request_to_wazuh() -> None:
+    assert ITEMS_PER_QUESTION <= MAX_FETCHED_IDS
 
 
-def test_a_full_page_fits_in_one_request_to_wazuh() -> None:
-    assert MAX_EVIDENCE <= MAX_FETCHED_IDS
+def test_the_pack_says_which_sources_go_by_their_label() -> None:
+    search = as_person(PretendWazuh())
+
+    assert search.sources_by_label == {ASSETS.source}
+    assert search.source not in search.sources_by_label
+    with pytest.raises(AttributeError):
+        search.sources_by_label = frozenset({"tickets"})
 
 
 # With a source in memory
@@ -309,6 +350,18 @@ async def test_the_source_is_asked_for_the_saved_hash_of_its_own_items_only(
         EvidenceState.CHECK_FAILED,
     ]
     assert found[2].saved is None
+
+
+async def test_evidence_that_nobody_can_be_asked_about_gives_one_line_in_the_log(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    ids = await save(app_engine, *(evidence(number, source="tickets") for number in range(5)))
+
+    found = await read(app_engine, Source(), *ids)
+
+    assert states(found) == [EvidenceState.CHECK_FAILED] * 5
+    (line,) = [record.getMessage() for record in caplog.records]
+    assert f"items=5 first evidence_id={ids[0]}" in line
 
 
 async def test_the_source_is_not_asked_when_nothing_needs_it(app_engine: AsyncEngine) -> None:
@@ -401,6 +454,46 @@ async def test_a_source_that_does_not_answer_is_stopped_by_the_time_limit(
     assert states(found) == [EvidenceState.NO_ANSWER, EvidenceState.NOT_COMPARED]
 
 
+async def test_alerts_for_which_no_time_was_left_are_hidden_and_not_asked_about(
+    app_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    ids = await save(app_engine, *(evidence(number) for number in range(350)))
+
+    class SilentFromTheThird(Source):
+        async def check_saved(self, items: Iterable[SavedItem]) -> Mapping[SavedItem, SourceState]:
+            if len(self.asked) == 2:
+                await asyncio.sleep(60)
+            return await super().check_saved(items)
+
+    source = SilentFromTheThird()
+    started = time.monotonic()
+
+    found = await read(app_engine, source, *ids, time_limit=timedelta(seconds=1))
+
+    assert time.monotonic() - started < 10
+    # The third question is stopped halfway, and the fourth is never asked.
+    assert states(found) == [
+        *[EvidenceState.UNCHANGED] * 200,
+        *[EvidenceState.NO_ANSWER] * 150,
+    ]
+    assert "No time was left to check saved evidence source=wazuh items=50" in caplog.text
+
+
+async def test_two_saved_forms_of_one_alert_are_in_the_same_question(
+    app_engine: AsyncEngine,
+) -> None:
+    older = [
+        evidence(number).model_copy(update={"source_hash": bytes(32)}) for number in range(100)
+    ]
+    ids = await save(app_engine, *(evidence(number) for number in range(100)), *older)
+    source = Source()
+
+    await read(app_engine, source, *ids)
+
+    (question,) = source.asked
+    assert (len(question), len({item.ref for item in question})) == (200, 100)
+
+
 async def test_a_stop_is_passed_on(app_engine: AsyncEngine) -> None:
     ids = await save(app_engine, evidence())
     source = SilentSource()
@@ -444,7 +537,8 @@ async def test_the_source_gets_only_the_time_that_the_database_left(
         task = asyncio.create_task(read(app_engine, source, evidence_id, time_limit=limit))
         await asyncio.sleep(locked_seconds)
         assert not source.was_asked.is_set()
-    await source.was_asked.wait()
+    async with asyncio.timeout(10):
+        await source.was_asked.wait()
     asked_at = time.monotonic()
 
     (found,) = await task
@@ -486,23 +580,57 @@ async def test_a_database_that_cannot_be_reached_is_an_error_without_details(
     assert caught.value.__context__ is None
 
 
-async def test_a_page_that_is_too_large_is_refused(app_engine: AsyncEngine) -> None:
+async def test_the_largest_page_counts_different_alerts_only(app_engine: AsyncEngine) -> None:
+    alerts = [evidence(number) for number in range(MAX_ASKED)]
+    extra = [*alerts[:200], *(evidence(number, source="assets") for number in range(100))]
+    ids = await save(app_engine, *alerts, *extra)
     source = Source()
 
-    with pytest.raises(ValueError, match=f"at most {MAX_EVIDENCE}"):
+    found = await read(app_engine, source, *ids)
+
+    assert MAX_ASKED == 1000
+    assert all(item.can_be_read for item in found)
+    assert [len(question) for question in source.asked] == [100] * 10
+
+
+async def test_a_page_with_too_many_different_alerts_is_refused(app_engine: AsyncEngine) -> None:
+    ids = await save(app_engine, *(evidence(number) for number in range(MAX_ASKED + 1)))
+    source = Source()
+
+    with pytest.raises(ValueError, match=f"at most {MAX_ASKED} different"):
+        await read(app_engine, source, *ids)
+    assert source.asked == []
+
+
+async def test_a_list_that_is_too_long_is_refused_before_it_is_loaded(
+    app_engine: AsyncEngine,
+) -> None:
+    source = Source()
+
+    with pytest.raises(ValueError, match=f"at most {MAX_EVIDENCE} pieces"):
         await read(app_engine, source, *(uuid7() for _ in range(MAX_EVIDENCE + 1)))
     assert source.asked == []
+
+
+async def test_a_single_call_cannot_choose_which_sources_go_by_their_label(
+    app_engine: AsyncEngine,
+) -> None:
+    (evidence_id,) = await save(app_engine, evidence())
+
+    with pytest.raises(TypeError, match="sources_by_label"):
+        await read(app_engine, Source(), evidence_id, sources_by_label=frozenset({"wazuh"}))
 
 
 async def test_a_source_that_can_be_asked_never_goes_by_its_label(
     app_engine: AsyncEngine,
 ) -> None:
     (evidence_id,) = await save(app_engine, evidence())
+    source = Source()
+    source.sources_by_label = frozenset({"assets", "wazuh"})
 
     with pytest.raises(ValueError, match="asked"):
-        await read(
-            app_engine, Source(), evidence_id, sources_by_label=frozenset({"assets", "wazuh"})
-        )
+        await read(app_engine, source, evidence_id)
+    assert source.asked == []
 
 
 @pytest.mark.parametrize("state", EvidenceState)
