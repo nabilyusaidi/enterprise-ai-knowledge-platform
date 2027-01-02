@@ -21,7 +21,13 @@ from pydantic import (
 )
 
 from knowledge_platform.core.base import ReadOnlyModel
-from knowledge_platform.core.connector import ActionCommand, ActionReceipt, LeftOut, shorten
+from knowledge_platform.core.connector import (
+    NOT_STORABLE,
+    ActionCommand,
+    ActionReceipt,
+    LeftOut,
+    storable_text,
+)
 from knowledge_platform.core.fields import FieldName
 from knowledge_platform.core.items import Integer, Number, RequiredText, Text, UtcDatetime
 from knowledge_platform.core.json_data import JsonObject, freeze, thaw
@@ -278,7 +284,7 @@ class ActionCase(ReadOnlyModel):
             person=person,
             arguments=arguments,
             receipt=receipt,
-            comment=comment,
+            comment=_storable_comment(comment) if event in _RESULTS else comment,
         )
         if event in _RESULTS:
             entry = _made_smaller(entry)
@@ -407,36 +413,26 @@ def _stored_json(value: object) -> str:
 def _made_smaller(result: ActionLogEntry) -> ActionLogEntry:
     """Return the result with every part within its limit. A second time changes nothing."""
     receipt = result.receipt and _without_large_previous(result.receipt)
-    comment = shorten(result.comment, MAX_COMMENT_LENGTH)
-    return result.model_copy(update={"receipt": receipt, "comment": comment})
+    return result.model_copy(
+        update={"receipt": receipt, "comment": _storable_comment(result.comment)}
+    )
+
+
+def _storable_comment(comment: object) -> str:
+    """The comment of a result is often the text of an error, so it can hold anything."""
+    if not isinstance(comment, str):
+        return NOT_STORABLE
+    return storable_text(comment, MAX_COMMENT_LENGTH)
 
 
 def _without_large_previous(receipt: ActionReceipt) -> ActionReceipt:
     if receipt.previous is None:
         return receipt
-    try:
-        stored = _stored_json(receipt.previous)
-    except ValueError:
-        # Python does not write a whole number of thousands of digits, so it cannot be saved.
-        stored = _stored_json(_with_long_numbers_as_hex(receipt.previous))
-    else:
-        if len(stored) <= MAX_PREVIOUS_BYTES:
-            return receipt
+    stored = _stored_json(receipt.previous)
+    if len(stored) <= MAX_PREVIOUS_BYTES:
+        return receipt
     left_out = LeftOut(size_bytes=len(stored), sha256=sha256(stored.encode()).hexdigest())
     return receipt.model_copy(update={"previous": None, "previous_left_out": left_out})
-
-
-def _with_long_numbers_as_hex(value: object) -> object:
-    if isinstance(value, Mapping):
-        return {key: _with_long_numbers_as_hex(item) for key, item in value.items()}
-    if isinstance(value, tuple):
-        return [_with_long_numbers_as_hex(item) for item in value]
-    if isinstance(value, int):
-        try:
-            str(value)
-        except ValueError:
-            return hex(value)
-    return value
 
 
 def _refuse_future(entry: ActionLogEntry, clock: Clock) -> None:

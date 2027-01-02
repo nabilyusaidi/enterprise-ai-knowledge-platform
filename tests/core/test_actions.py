@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -738,7 +739,7 @@ def test_a_receipt_with_nothing_left_out_says_nothing() -> None:
 
 
 def test_old_values_with_any_character_can_be_measured() -> None:
-    large = _receipt_with({"text": "\ud800\x00" * MAX_PREVIOUS_BYTES})
+    large = _receipt_with({"text": "\x00" * MAX_PREVIOUS_BYTES})
 
     receipt = category_case().done(large, at=NOW).log[-1].receipt
 
@@ -746,20 +747,66 @@ def test_old_values_with_any_character_can_be_measured() -> None:
     assert receipt.previous_left_out is not None
 
 
-@pytest.mark.parametrize("padding", ["", "x" * MAX_PREVIOUS_BYTES])
-def test_old_values_with_a_number_too_long_for_json_are_left_out(padding: str) -> None:
-    def large(number: int) -> ActionReceipt:
-        return _receipt_with({"rows": [{"number": number, "text": padding}], "seen": True})
-
-    corrected = _corrected(category_case().done(large(10**4300), at=NOW))
+def test_a_number_too_long_for_json_is_left_out_and_the_rest_is_kept() -> None:
+    receipt = _receipt_with({"rows": [{"number": 10**4300, "text": "old"}], "seen": True})
+    corrected = _corrected(category_case().done(receipt, at=NOW))
 
     saved = corrected.log[1].receipt
     assert saved is not None
-    assert (saved.ref, saved.previous) == (TICKET, None)
-    assert saved.previous_left_out is not None
+    assert saved.previous == {"rows": ({"text": "old"},), "seen": True}
+    assert saved.previous_left_out is None
+    assert saved.values_left_out is not None
+    assert saved.values_left_out.places == ("previous.rows[0].number",)
     with pytest.raises(ActionStateError, match="already in the log"):
-        corrected.done(large(10**4300), at=NOW)
-    assert corrected.done(large(10**4300 + 1), at=NOW).status is ActionStatus.FINISHED
+        corrected.done(receipt, at=NOW)
+
+
+def test_a_receipt_can_lose_a_value_and_then_be_too_large() -> None:
+    receipt = _receipt_with({"gone": b"x", "text": "x" * MAX_PREVIOUS_BYTES})
+
+    saved = category_case().done(receipt, at=NOW).log[-1].receipt
+
+    assert saved is not None
+    assert saved.previous is None
+    assert saved.previous_left_out is not None
+    assert saved.values_left_out is not None
+
+
+@pytest.mark.parametrize("report", ["failed", "done"])
+@pytest.mark.parametrize(
+    ("comment", "expected"),
+    [
+        ("Time\x00d out\ud800", r"Timed out \[characters left out, sha256 [0-9a-f]{16}\]"),
+        ("\ud800", r"\[characters left out, sha256 [0-9a-f]{16}\]"),
+        (
+            "Timed out\x00" * 1000,
+            r"(Timed out)+[Timed ou]* \[characters left out, shortened, sha256 [0-9a-f]{16}\]",
+        ),
+        (b"Timed out", r"\[left out\]"),
+        (None, r"\[left out\]"),
+    ],
+)
+def test_a_comment_of_a_result_that_cannot_be_stored_says_what_was_left_out(
+    report: str, comment: str, expected: str
+) -> None:
+    def add(case: ActionCase) -> ActionCase:
+        if report == "failed":
+            return case.failed(at=NOW, comment=comment)
+        return case.done(RECEIPT, at=NOW, comment=comment)
+
+    ran = add(category_case())
+
+    saved = ran.log[-1].comment
+    assert re.fullmatch(expected, saved)
+    assert len(saved) <= MAX_COMMENT_LENGTH
+    with pytest.raises(ActionStateError, match="already in the log"):
+        add(_corrected(ran if report == "done" else ran.done(RECEIPT, at=NOW)))
+
+
+@pytest.mark.parametrize("comment", ["\x00", "\ud800"])
+def test_a_decision_with_a_comment_that_cannot_be_stored_is_refused(comment: str) -> None:
+    with pytest.raises(ValidationError, match="comment"):
+        _approve(comment=comment)
 
 
 def test_the_longest_number_that_json_can_hold_is_kept() -> None:

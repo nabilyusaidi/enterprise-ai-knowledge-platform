@@ -6,11 +6,17 @@ from hashlib import sha256
 from types import MappingProxyType
 from typing import Annotated, Protocol, Self, runtime_checkable
 
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import Field, model_validator
 
 from knowledge_platform.core.base import ReadOnlyModel
 from knowledge_platform.core.items import RequiredText, SourceRef
-from knowledge_platform.core.json_data import JsonObject
+from knowledge_platform.core.json_data import (
+    MAX_PLACE_LENGTH,
+    MAX_PLACES,
+    JsonObject,
+    is_storable_text,
+    without_unstorable,
+)
 
 
 class ConnectorError(Exception):
@@ -79,17 +85,26 @@ class ActionCommand(ReadOnlyModel):
 _HASH_LENGTH = 16
 
 
-def shorten(text: str, max_length: int) -> str:
-    """Return a text that is too long as its start and a note that says so.
+def storable_text(text: str, max_length: int) -> str:
+    """Return the text of a result as a text column can hold it, with a note of what is missing.
 
-    The same text always gives the same result. The hash keeps two long texts with the same start
-    apart.
+    The end of a text that is too long is cut off. Character 0 and half of a surrogate pair are
+    removed, because PostgreSQL refuses them. The same text always gives the same result, and a
+    second time changes nothing. The hash keeps two texts apart that are the same without these
+    parts.
     """
-    if len(text) <= max_length:
+    kept = text.replace("\x00", "")
+    if not is_storable_text(kept):
+        kept = kept.encode("utf-8", "ignore").decode()
+    done = ["characters left out"] if kept != text else []
+    if not done and len(text) <= max_length:
         return text
     digest = sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:_HASH_LENGTH]
-    note = f" [shortened, sha256 {digest}]"
-    return text[: max_length - len(note)] + note
+    note = f"[{', '.join([*done, f'sha256 {digest}'])}]"
+    if len(kept) + len(note) + 1 > max_length:
+        note = f"[{', '.join([*done, 'shortened', f'sha256 {digest}'])}]"
+    start = kept[: max_length - len(note) - 1]
+    return f"{start} {note}" if start.strip() else note
 
 
 # A change of these lengths in SourceRef has the same effect as one of _HASH_LENGTH.
@@ -103,26 +118,52 @@ _MAX_REF_LENGTHS = MappingProxyType(
 )
 
 
-def _shorten_ref(value: object) -> object:
-    if not isinstance(value, Mapping):
-        return value
-    return {
-        name: shorten(part, _MAX_REF_LENGTHS[name])
-        # A blank id stays as it is, because the note would make it look like a real one.
-        if isinstance(part, str) and part.strip() and name in _MAX_REF_LENGTHS
-        else part
-        for name, part in value.items()
-    }
+# Stands for a value of a result that is not text and cannot be stored either, such as bytes.
+NOT_STORABLE = "[left out]"
+
+
+def _storable_ref(ref: Mapping[object, object]) -> tuple[Mapping[object, object], tuple[str, ...]]:
+    """Return the ref as it can be stored, and the parts in which something was left out.
+
+    A part that is blank, missing or a plain number stays as it is, and is then refused. A note in
+    its place would make it look like a real one.
+    """
+    cleaned = {name: _storable_part(name, part) for name, part in ref.items()}
+    return cleaned, tuple(
+        f"ref.{name}"
+        for name, part in ref.items()
+        if name in _MAX_REF_LENGTHS and not _is_kept(part)
+    )
+
+
+def _storable_part(name: object, part: object) -> object:
+    if name not in _MAX_REF_LENGTHS:
+        return part
+    if isinstance(part, str):
+        return storable_text(part, _MAX_REF_LENGTHS[name]) if part.strip() else part
+    return part if _is_kept(part) else NOT_STORABLE
+
+
+def _is_kept(part: object) -> bool:
+    if isinstance(part, str) and "\x00" in part:
+        return False
+    return without_unstorable(part, "").left_out == 0
 
 
 class LeftOut(ReadOnlyModel):
-    """Values that were too large to keep: their size as JSON, and the SHA-256 of that JSON.
-
-    A whole number with too many digits for JSON is counted in hexadecimal.
-    """
+    """Values that were too large to keep: their size as JSON, and the SHA-256 of that JSON."""
 
     size_bytes: int = Field(ge=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ValuesLeftOut(ReadOnlyModel):
+    """Values that cannot be stored: how many, and the places of the first ones in the receipt."""
+
+    count: int = Field(ge=1)
+    places: tuple[Annotated[str, Field(max_length=MAX_PLACE_LENGTH)], ...] = Field(
+        min_length=1, max_length=MAX_PLACES
+    )
 
 
 class ActionReceipt(ReadOnlyModel):
@@ -130,25 +171,50 @@ class ActionReceipt(ReadOnlyModel):
 
     `previous` holds the old values when the action edited an item, so a person can restore them.
     When they were too large to save, it is None and `previous_left_out` is set. A person then
-    cannot undo the action with this receipt. When both are given, the old values are kept.
+    cannot undo the action with this receipt.
 
-    An id that is too long is shortened, but only when `ref` is a dict: see
-    `ActionConnector.perform`.
+    A value that cannot be stored is left out, such as bytes, NaN or a broken character, and
+    `values_left_out` is set. Everything else stays.
+
+    An id that is too long or has such a character is made to fit, but only when `ref` is a dict:
+    see `ActionConnector.perform`.
     """
 
-    ref: Annotated[SourceRef, BeforeValidator(_shorten_ref)]
+    ref: SourceRef
     already_done: bool
     previous: JsonObject | None = Field(default=None, repr=False)
-    # Not written when empty, so a version without this field can still read the receipt.
+    # Neither is written when empty, so a version without these fields can still read the receipt.
     previous_left_out: LeftOut | None = Field(default=None, exclude_if=lambda value: value is None)
+    values_left_out: ValuesLeftOut | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="before")
     @classmethod
-    def _keep_old_values_over_the_note(cls, data: object) -> object:
-        # Not an error, because the action already ran.
-        if isinstance(data, Mapping) and data.get("previous") is not None:
-            return {name: value for name, value in data.items() if name != "previous_left_out"}
-        return data
+    def _keep_what_can_be_stored(cls, data: object) -> object:
+        # Never an error, because the action already ran.
+        if not isinstance(data, Mapping):
+            return data
+        previous, count, places = without_unstorable(data.get("previous"), "previous")
+        if previous is not None and not isinstance(previous, Mapping):
+            previous, count, places = None, 1, ("previous",)
+        cleaned = {**data, "previous": previous}
+        if isinstance(ref := data.get("ref"), Mapping):
+            cleaned["ref"], places_in_ref = _storable_ref(ref)
+            count, places = count + len(places_in_ref), places_in_ref + places
+        if count:
+            cleaned["values_left_out"] = _added_up(data.get("values_left_out"), count, places)
+        if previous is not None:
+            # When both are given, the old values are kept.
+            cleaned.pop("previous_left_out", None)
+        return cleaned
+
+
+def _added_up(earlier: object, count: int, places: tuple[str, ...]) -> ValuesLeftOut:
+    if earlier is not None:
+        before = ValuesLeftOut.model_validate(earlier)
+        count, places = before.count + count, before.places + places
+    return ValuesLeftOut(count=count, places=places[:MAX_PLACES])
 
 
 class Connector(Protocol):
@@ -180,8 +246,9 @@ class ActionConnector(Connector, Protocol):
         may have worked although its answer was lost.
 
         Give the receipt its `ref` as a dict: `ActionReceipt(ref={"source": ..., "instance": ...,
-        "source_id": ...}, ...)`. An id that is too long is then shortened. `SourceRef(...)` raises
-        an error for it, and the result of an action that already ran would be lost.
+        "source_id": ...}, ...)`. An id that is too long or has a character that cannot be stored
+        is then made to fit. `SourceRef(...)` raises an error for it, and the result of an action
+        that already ran would be lost.
         """
         ...
 

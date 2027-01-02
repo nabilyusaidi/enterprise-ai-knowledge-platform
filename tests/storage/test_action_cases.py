@@ -77,8 +77,8 @@ SET_SUBJECT = ActionSpec(
 RECEIPT = ActionReceipt(
     ref=SourceRef(source="tickets", instance="lab", source_id="42"),
     already_done=False,
-    # A source can send characters that a text column refuses.
-    previous={"subject": "old \x00 \ud800", "tags": ["a", None]},
+    # A source can send a character that a text column refuses and a JSON column does not.
+    previous={"subject": "old \x00", "name \x00": "é😀", "tags": ["a", None]},
 )
 
 
@@ -1351,3 +1351,125 @@ async def test_a_stored_case_over_the_limits_is_not_damaged(
     async with app_engine.begin() as connection:
         await save_action_case(connection, approved)
     assert await load(app_engine, case_id) == approved
+
+
+def _holding_itself() -> dict[str, object]:
+    value: dict[str, object] = {"kept": 1}
+    value["again"] = value
+    return value
+
+
+def _nested(levels: int) -> dict[str, object]:
+    value: dict[str, object] = {}
+    for _ in range(levels):
+        value = {"a": value}
+    return value
+
+
+UNSTORABLE: dict[str, dict[object, object]] = {
+    "broken character in a text": {"gone": "\ud800"},
+    "broken character in a name": {"\ud800": 1},
+    "broken character deep inside": {"rows": [{"\udfff": 1, "gone": ["\ud800"]}]},
+    "not a number": {"gone": float("nan")},
+    "infinite": {"gone": float("inf")},
+    "bytes": {"gone": b"\x00\xff"},
+    "bytes in a name": {b"gone": 1},
+    "more than 32 levels": _nested(40),
+    "too many digits": {"gone": 10**4300},
+    "holds itself": _holding_itself(),
+    "set": {"gone": {1}},
+}
+
+
+@pytest.mark.parametrize("values", UNSTORABLE.values(), ids=UNSTORABLE)
+async def test_an_action_that_ran_is_saved_without_the_value_that_cannot_be_stored(
+    app_engine: AsyncEngine, values: dict[str, object]
+) -> None:
+    proposed = new_case(spec=SET_SUBJECT)
+    await store(app_engine, proposed)
+    receipt = ActionReceipt(
+        ref={"source": "tickets", "instance": "lab", "source_id": "4\x002\ud800"},
+        already_done=False,
+        previous={"subject": "old", "values": values},
+    )
+
+    for _ in range(2):
+        # Worked out again each time, as by a worker that did not hear the first save succeed.
+        ran = proposed.done(receipt, at=NOW, comment="Done \x00\ud800")
+        async with app_engine.begin() as connection:
+            await save_action_case(connection, ran)
+    found = await load(app_engine)
+
+    assert found == ran
+    assert found is not None
+    assert found.status is ActionStatus.WAITING_FOR_REVIEW
+    saved = found.log[-1].receipt
+    assert saved is not None
+    assert saved.previous is not None
+    assert saved.previous["subject"] == "old"
+    assert saved.values_left_out is not None
+    assert saved.values_left_out.places[0] == "ref.source_id"
+    assert saved.values_left_out.places[1].startswith("previous.values")
+    assert "characters left out" in found.log[-1].comment
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, found.approve(person="maria", at=LATER))
+    async with app_engine.connect() as connection:
+        written = await connection.scalar(
+            text("SELECT receipt ->> 'values_left_out' FROM action_log WHERE step = 2")
+        )
+    assert "ref.source_id" in written
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["\x00", {"\x00": "\x00"}, 10**4300 - 1, -(2**63) - 1, 1.7976931348623157e308, 5e-324, -0.0],
+    ids=[
+        "character 0",
+        "character 0 in a name",
+        "4300 digits",
+        "over 64 bits",
+        "large",
+        "small",
+        "-0",
+    ],
+)
+async def test_an_unusual_old_value_that_can_be_stored_is_kept(
+    app_engine: AsyncEngine, value: object
+) -> None:
+    receipt = RECEIPT.model_copy(update={"previous": {"value": value}})
+    case = new_case(spec=SET_SUBJECT).done(receipt, at=NOW)
+    await store(app_engine, case)
+
+    found = await load(app_engine)
+
+    assert found is not None
+    saved = found.log[-1].receipt
+    assert saved is not None
+    assert saved.values_left_out is None
+    assert repr(saved.previous) == repr(receipt.previous)
+
+
+async def test_a_stored_receipt_with_a_broken_character_still_loads_and_goes_on(
+    owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Older versions stored a broken character in a text of the old values."""
+    await store(app_engine, new_case(spec=SET_SUBJECT).done(RECEIPT, at=NOW))
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("UPDATE action_log SET receipt = CAST(:value AS json) WHERE step = 2"),
+            {
+                "value": r'{"ref": {"source": "tickets", "instance": "lab", "source_id": "42"},'
+                r' "already_done": false, "previous": {"kept": 1, "subject": "old \ud800"}}'
+            },
+        )
+
+    found = await load(app_engine)
+    assert found is not None
+    approved = found.approve(person="maria", at=LATER)
+    async with app_engine.begin() as connection:
+        await save_action_case(connection, approved)
+
+    saved = found.log[-1].receipt
+    assert saved is not None
+    assert saved.previous == {"kept": 1}
+    assert await load(app_engine) == approved

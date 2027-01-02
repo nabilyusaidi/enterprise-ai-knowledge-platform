@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -18,6 +19,7 @@ from knowledge_platform.core import (
     SourceRef,
     TemporaryConnectorError,
 )
+from knowledge_platform.core.json_data import MAX_DEPTH, MAX_PLACE_LENGTH, MAX_PLACES
 
 
 def ref(source_id: str, instance: str = "lab") -> SourceRef:
@@ -221,11 +223,6 @@ def test_payload_refuses_a_number_that_json_does_not_have(number: float) -> None
         RawItem(ref=ref("1"), payload={"user": {"scores": [1.5, number]}})
 
 
-def test_a_receipt_refuses_a_number_that_json_does_not_have() -> None:
-    with pytest.raises(ValidationError, match="NaN or an infinite number"):
-        ActionReceipt(ref=ref("1"), already_done=False, previous={"score": float("nan")})
-
-
 def test_a_receipt_shortens_an_id_that_is_too_long() -> None:
     def receipt(source_id: str) -> ActionReceipt:
         return ActionReceipt.model_validate(
@@ -293,3 +290,172 @@ def test_a_receipt_still_needs_a_real_id(wrong: object) -> None:
                 "already_done": False,
             }
         )
+
+
+def _receipt(previous: object, source_id: object = "1") -> ActionReceipt:
+    return ActionReceipt.model_validate(
+        {
+            "ref": {"source": "tickets", "instance": "lab", "source_id": source_id},
+            "already_done": False,
+            "previous": previous,
+        }
+    )
+
+
+def _nested(levels: int) -> dict[str, object]:
+    value: dict[str, object] = {}
+    for _ in range(levels):
+        value = {"a": value}
+    return value
+
+
+def _holding_itself() -> dict[str, object]:
+    # Twice, because following both at every level would take more than four billion steps.
+    value: dict[str, object] = {}
+    value.update({"first": value, "second": [value]})
+    return value
+
+
+UNSTORABLE = {
+    "broken character": "secret \ud800",
+    "not a number": float("nan"),
+    "infinite": float("-inf"),
+    "bytes": b"\x00\xff",
+    "too many digits": 10**4300,
+    "too many digits below zero": -(10**4300),
+    "set": {1, 2},
+    "time": datetime(2027, 1, 2, tzinfo=UTC),
+    "object": object(),
+}
+
+
+@pytest.mark.parametrize("value", UNSTORABLE.values(), ids=UNSTORABLE)
+def test_only_the_value_that_cannot_be_stored_is_left_out(value: object) -> None:
+    receipt = _receipt({"kept": 1, "gone": value, "rows": [{"kept": "a"}, {"gone": value}, value]})
+
+    assert receipt.model_dump(mode="json")["previous"] == {
+        "kept": 1,
+        "rows": [{"kept": "a"}, {}, None],
+    }
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.count == 3
+    assert receipt.values_left_out.places == (
+        "previous.gone",
+        "previous.rows[1].gone",
+        "previous.rows[2]",
+    )
+    assert ActionReceipt.model_validate_json(receipt.model_dump_json()) == receipt
+    assert receipt.model_copy(update={"already_done": False}) == receipt
+
+
+@pytest.mark.parametrize(
+    ("name", "place"),
+    [
+        ("\ud800", r"previous.rows[0].\ud800"),
+        (7, "previous.rows[0].<int>"),
+        (b"secret", "previous.rows[0].<bytes>"),
+        (None, "previous.rows[0].<NoneType>"),
+    ],
+)
+def test_a_name_that_cannot_be_stored_is_left_out_with_its_value(name: object, place: str) -> None:
+    receipt = _receipt({"rows": [{name: "old", "kept": 1}]})
+
+    assert receipt.model_dump(mode="json")["previous"] == {"rows": [{"kept": 1}]}
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.places == (place,)
+
+
+def test_old_values_keep_32_levels_and_lose_only_what_is_deeper() -> None:
+    fits, deep = _receipt(_nested(MAX_DEPTH) | {"b": 1}), _receipt(_nested(5000) | {"b": 1})
+
+    assert fits.values_left_out is None
+    assert deep.previous == fits.previous
+    assert deep.values_left_out is not None
+    assert deep.values_left_out.count == 1
+
+
+def test_a_structure_that_holds_itself_is_cut_where_it_starts_again() -> None:
+    receipt = _receipt({"kept": 1, "loop": _holding_itself()})
+
+    assert receipt.model_dump(mode="json")["previous"] == {"kept": 1, "loop": {"second": [None]}}
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.places == (
+        "previous.loop.first",
+        "previous.loop.second[0]",
+    )
+
+
+def test_a_value_used_twice_is_not_taken_for_one_that_holds_itself() -> None:
+    shared = {"a": 1}
+
+    assert _receipt({"one": shared, "two": [shared, shared]}).values_left_out is None
+
+
+def test_a_small_structure_that_grows_beyond_measure_is_left_out() -> None:
+    value: object = "x"
+    for _ in range(MAX_DEPTH - 1):
+        value = [value, value]
+
+    receipt = _receipt({"kept": 1, "rows": value})
+
+    assert receipt.previous is None
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.places == ("previous",)
+
+
+@pytest.mark.parametrize("previous", [b"old", float("nan"), ["a"], "text", 7])
+def test_old_values_that_are_no_object_are_left_out(previous: object) -> None:
+    receipt = _receipt(previous)
+
+    assert receipt.previous is None
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.places == ("previous",)
+
+
+def test_the_list_of_places_stays_small() -> None:
+    receipt = _receipt({f"{number}{'é' * 5000}": {1} for number in range(5000)})
+
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.count == 5000
+    assert len(receipt.values_left_out.places) == MAX_PLACES
+    assert {len(place) for place in receipt.values_left_out.places} == {MAX_PLACE_LENGTH}
+
+
+def test_an_id_with_a_character_that_cannot_be_stored_says_so() -> None:
+    first, second = _receipt(None, "4\x002\ud800"), _receipt(None, "42\x00")
+
+    for receipt in (first, second):
+        assert re.fullmatch(
+            r"42 \[characters left out, sha256 [0-9a-f]{16}\]", receipt.ref.source_id
+        )
+        assert receipt.values_left_out is not None
+        assert receipt.values_left_out.places == ("ref.source_id",)
+        assert ActionReceipt.model_validate_json(receipt.model_dump_json()) == receipt
+    # Two items never get the same id.
+    assert first.ref != second.ref
+
+
+def test_an_id_that_is_too_long_and_cannot_be_stored_says_both() -> None:
+    source_id = _receipt(None, "7\x00" * 9000).ref.source_id
+
+    assert len(source_id) == 512
+    assert re.fullmatch(r"7+ \[characters left out, shortened, sha256 [0-9a-f]{16}\]", source_id)
+
+
+@pytest.mark.parametrize("source_id", [b"42", float("nan"), {42}])
+def test_an_id_that_cannot_be_stored_at_all_is_replaced_by_a_note(source_id: object) -> None:
+    receipt = _receipt({"kept": 1}, source_id)
+
+    assert receipt.ref.source_id == "[left out]"
+    assert receipt.previous == {"kept": 1}
+    assert receipt.values_left_out is not None
+    assert receipt.values_left_out.places == ("ref.source_id",)
+
+
+def test_a_command_and_a_payload_still_refuse_what_a_receipt_leaves_out() -> None:
+    for value in UNSTORABLE.values():
+        if value != UNSTORABLE["broken character"] and not isinstance(value, int):
+            with pytest.raises(ValidationError):
+                command_with({"a": value})
+            with pytest.raises(ValidationError):
+                RawItem.model_validate({"ref": ref("1"), "payload": {"a": value}})
