@@ -66,13 +66,9 @@ def sends(body: object, **more: object) -> Answer:
     return lambda _request: Reply(parts=(json.dumps(body).encode(),), **more)
 
 
-def statement(text: str, *sources: str) -> dict:
-    return {"text": text, "sources": sources}
-
-
-def writes(*statements: dict) -> Answer:
-    """A model that writes these statements, whatever it is asked."""
-    return sends(completion(json.dumps({"claims": statements})))
+def chooses(*numbers: object) -> Answer:
+    """A model that answers with these numbers, whatever it is asked."""
+    return sends(completion(json.dumps({"sentences": numbers})))
 
 
 class StandIn:

@@ -54,10 +54,6 @@ _CAPITAL_POSSESSIVE = re.compile(r"(?<!\S)([A-Z][A-Za-z]*)(?=['’]s(?!\w))")
 _OPENING, _CLOSING = "([{", ".,;:!?)]}\"'`”’"
 # Control and format characters, and the line and paragraph separators of Unicode.
 _REFUSED_CHARACTERS = frozenset({"Cc", "Cf", "Zl", "Zp"})
-# A person sees none of these either. Unicode counts them as letters, marks or symbols.
-_INVISIBLE = re.compile(
-    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]"
-)
 _OPENING_QUOTES = "\"'`“‘"
 # English letters, with single hyphens or apostrophes between them. Anything else is a value, so a
 # number in another script or a letter that only looks like an English one is checked too.
@@ -136,14 +132,6 @@ def remove_unsupported_claims(
     return CheckedExplanation(claims=claims, removed=len(explanation.claims) - len(claims))
 
 
-def has_hidden_character(text: str) -> bool:
-    """A line break could start a line that looks like the verdict of the report. An invisible
-    character would make a name look right and compare as another one."""
-    return bool(_INVISIBLE.search(text)) or any(
-        category(item) in _REFUSED_CHARACTERS for item in text
-    )
-
-
 class _Support:
     """What one investigation can prove."""
 
@@ -199,7 +187,9 @@ class _Support:
         return self._has_only(claim.text, values)
 
     def _has_only(self, text: str, values: frozenset[str]) -> bool:
-        if has_hidden_character(text):
+        # A line break could start a line that looks like the verdict of the report. A hidden
+        # character would make a name look right and compare as another one.
+        if any(category(item) in _REFUSED_CHARACTERS for item in text):
             return False
         if _DASHED_NUMBER.search(text):
             return False

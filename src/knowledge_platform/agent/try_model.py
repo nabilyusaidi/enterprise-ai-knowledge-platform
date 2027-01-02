@@ -1,4 +1,4 @@
-"""Asks the model server of the settings to explain one invented sign-in:
+"""Asks the model server of the settings to choose sentences about one invented sign-in:
 python -m knowledge_platform.agent.try_model
 """
 
@@ -44,7 +44,16 @@ _EXAMPLE = Investigation(
             name="target",
             question="Which account was tried?",
             status=CheckStatus.FOUND,
-            facts=("Account 'tomas' is an administrator of mail-01",),
+            facts=(
+                "mail-01 is in the asset list",
+                "Account 'tomas' is an administrator of mail-01",
+            ),
+        ),
+        CheckResult(
+            name="later",
+            question="Did the address sign in later?",
+            status=CheckStatus.FAILED,
+            problem="Invented, to show the sentence that code adds",
         ),
     ),
     verdict="example",
@@ -71,8 +80,10 @@ def main() -> int:
         logger.error("No explanation: %s.", outcome.reason)
         return 1
     for claim in outcome.claims:
-        sys.stdout.write(f"The model wrote: {claim.text}\n")
-    logger.info("The connection works. Statements removed by the checks: %s.", outcome.removed)
+        sys.stdout.write(f"Chosen by the model: {claim.text}\n")
+    for claim in outcome.added:
+        sys.stdout.write(f"Added by code: {claim.text}\n")
+    logger.info("The connection works. Numbers that were left out: %s.", outcome.removed)
     return 0
 
 

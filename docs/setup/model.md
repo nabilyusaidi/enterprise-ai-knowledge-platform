@@ -1,6 +1,6 @@
 # Run the language model
 
-The model explains the result of finished checks in a few short statements. Rules in code suggest the verdict, and the model cannot change it. Without a model, the checks and the verdict are still made.
+Code writes sentences about the results of finished checks, and the model chooses the most important ones, at most 5. It writes no text that a person sees. Rules in code suggest the verdict, and the model cannot change it. Without a model, the checks, the verdict and the sentences about failed checks are still made.
 
 This guide starts [vLLM](https://github.com/vllm-project/vllm) with `Qwen/Qwen3-8B-AWQ` on one computer with Docker and an NVIDIA RTX 3060 (12 GB).
 
@@ -87,7 +87,7 @@ From the main folder of the repository, in the terminal with the settings of ste
 uv run python -m knowledge_platform.agent.try_model
 ```
 
-It sends one invented sign-in, so no real alert. It prints what the model wrote, and the log ends with "The connection works". If not, it says why there is no explanation. "Every statement was removed" or "The model wrote no statement" means that the server did answer, but nothing in the answer could be used.
+It sends one invented sign-in, so no real alert. It prints the sentences that the model chose and the one that code always adds, and the log ends with "The connection works". If not, it says why there is no explanation. "Every number was left out" or "The model chose no sentence" means that the server did answer, but nothing in the answer could be used.
 
 ## Settings
 
@@ -105,7 +105,7 @@ Without `MODEL_URL`, no model is used, and that is not an error. Nothing but the
 | `MODEL_MAX_CALLS` | Most calls for one explanation. Default `2`, from 1 to 3. Only a fault that can pass is tried again |
 | `MODEL_TIME_LIMIT_SECONDS` | Time for one explanation, with all its calls. Default `60`, from 5 to 300 |
 
-The defaults are start values. The questions for all 16 building cases have 9,000 to 26,000 characters. A person has to read the explanations of at least 15 of them (#115). How long an answer takes on this GPU is not known.
+The defaults are start values. The questions for all 16 building cases have 8,000 to 26,000 characters. A person has to read the explanations of at least 15 of them (#115). How long an answer takes on this GPU is not known.
 
 ## The platform in a container, or a model on another computer
 

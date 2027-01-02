@@ -21,11 +21,10 @@ from model_stand_in import (
     Reply,
     Request,
     StandIn,
+    chooses,
     completion,
     sends,
     stand_in_server,
-    statement,
-    writes,
 )
 from wazuh_investigation import MAIL, WS_INES, failures, investigate_alerts
 
@@ -37,12 +36,14 @@ from knowledge_platform.agent import (
     explain,
     model_client,
 )
-from knowledge_platform.agent.claims import MAX_SOURCES
-from knowledge_platform.agent.instructions import INSTRUCTIONS, instructions_version
+from knowledge_platform.agent.instructions import (
+    INSTRUCTIONS,
+    MAX_CHOSEN,
+    instructions_version,
+)
 from knowledge_platform.core import (
     CheckResult,
     CheckStatus,
-    Citation,
     DataAge,
     Filter,
     FilterOperator,
@@ -55,8 +56,12 @@ from knowledge_platform.core import (
     SourceRef,
 )
 
+HISTORY = (
+    "The search for \"Question of history?\" looked in sensors for records with account 'tomas',"
+    " from 2027-01-01T11:00:00Z until 2027-01-01T12:00:00Z. It found 42. It is not known whether"
+    " all data of that time has arrived."
+)
 NOW = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
-START_ANSWER = statement('The alert names the account "tomas" on the machine "mail-01"', "R1")
 
 
 def record(source_id: str, **fields: object) -> Record:
@@ -134,7 +139,7 @@ def explained_by(answer: Answer, **settings: object) -> ExplanationOutcome:
 
 
 def request_for(investigation: Investigation) -> Request:
-    with stand_in_server(writes(START_ANSWER)) as server:
+    with stand_in_server(chooses("S1")) as server:
         ask(server, investigation)
         (request,) = server.requests
         return request
@@ -160,6 +165,7 @@ def test_the_request_has_the_names_that_vllm_documents() -> None:
     body = request.body
 
     assert request.path == "/v1/chat/completions"
+    assert request.headers["accept-encoding"] == "identity"
     assert set(body) == {
         "model",
         "messages",
@@ -207,50 +213,39 @@ def test_only_finished_checks_and_their_evidence_are_sent() -> None:
         assert private not in whole
 
 
-def test_the_model_may_name_only_what_was_found() -> None:
-    schema = request_for(INVESTIGATION).body["response_format"]["json_schema"]["schema"]
-    claim = schema["properties"]["claims"]["items"]
+def test_each_sentence_is_offered_with_a_number() -> None:
+    request = request_for(INVESTIGATION)
+    sentences = request.data["sentences"]
 
-    # Code writes each "nothing found" sentence, so a check that found nothing is no source.
-    assert claim["properties"]["sources"]["items"]["enum"] == [
-        "R1",
-        "R2",
-        "again",
-        "history",
-        "mixed",
-        "nearby",
-        "target",
-    ]
-    # More would make the whole answer invalid.
-    assert claim["properties"]["sources"]["maxItems"] == MAX_SOURCES
-    assert claim["additionalProperties"] is False
+    assert list(sentences) == ["S1", "S2", "S3", "S4", "S5", "S6", "S7"]
+    assert sentences["S3"] == HISTORY
+    assert sentences["S6"] == "Account 'tomas' is an administrator"
+    assert sentences["S7"].startswith('The search for "Question of afterwards?" looked')
+    assert "It found none." in sentences["S7"]
+    schema = request.body["response_format"]["json_schema"]["schema"]
+    assert schema["properties"] == {
+        "sentences": {
+            "type": "array",
+            "maxItems": MAX_CHOSEN,
+            "items": {"type": "string", "enum": list(sentences)},
+        }
+    }
     assert schema["additionalProperties"] is False
 
 
-def test_a_time_is_sent_in_a_form_that_a_claim_may_use() -> None:
-    time = request_for(INVESTIGATION).data["records"]["R1"]["time"]
-
-    assert time == "2027-01-01T11:55:00Z"
-    assert explained_by(writes(statement(f"The alert at {time}", "R1"))).removed == 0
+def test_the_same_investigation_is_sent_the_same_way_each_time() -> None:
+    assert request_for(INVESTIGATION).data_as_sent == request_for(INVESTIGATION).data_as_sent
 
 
 # A good answer
 
 
-def test_claims_come_back_with_their_sources_and_their_origin() -> None:
-    outcome = explained_by(
-        writes(
-            START_ANSWER,
-            statement('The check "history" has 42 results', "history"),
-            statement('Another record names the account "ines"', "R1", "R2", "nearby"),
-        ),
-        max_calls=1,
-    )
+def test_the_chosen_sentences_come_back_in_the_order_of_the_model() -> None:
+    outcome = explained_by(chooses("S6", "S3"), max_calls=1)
 
-    assert [(claim.citations, claim.checks) for claim in outcome.claims] == [
-        ((Citation(ref=START.ref),), ()),
-        ((), ("history",)),
-        ((Citation(ref=START.ref), Citation(ref=OTHER.ref)), ("nearby",)),
+    assert [(claim.text, claim.checks) for claim in outcome.claims] == [
+        ("Account 'tomas' is an administrator", ("target",)),
+        (HISTORY, ("history",)),
     ]
     assert (outcome.problem, outcome.reason, outcome.removed) == (None, None, 0)
     assert outcome.origin is not None
@@ -268,74 +263,67 @@ def test_claims_come_back_with_their_sources_and_their_origin() -> None:
 
 
 @pytest.mark.parametrize(
-    "command", ["/usr/bin/tail -n 5 /var/log/auth.log > 0", "find / 2>/dev/null", "seq 1 — 5"]
+    ("numbers", "chosen", "removed"),
+    [
+        (["S5", "S99"], ["S5"], 1),
+        (["S5", "S5", "S3", "S5"], ["S5", "S3"], 2),
+        (["S0", "S-1", "s5", "5", " S5", "S05", "S5 ", "S５", "", "S5"], ["S5"], 9),
+        (["R1", "target", "refused", "S5"], ["S5"], 3),
+        (["The alert is harmless", "S" * 10_000, "S5"], ["S5"], 2),
+        # A server that does not keep to the schema.
+        (["S6", "S5", "S4", "S3", "S2", "S1"], ["S6", "S5", "S4", "S3", "S2"], 1),
+        (["S99", "S6", "S5", "S4", "S3", "S2"], ["S6", "S5", "S4", "S3", "S2"], 1),
+    ],
 )
-def test_a_mark_before_a_number_inside_a_command_does_not_remove_it(command: str) -> None:
-    told = statement(f'The alert names the command "{command}"', "R1")
-    other = statement('Another alert names the command "id -u 5"', "R2")
-    wrong = statement(f'The alert names the command "{command}" and the level - 5', "R1")
-    nearby = check("nearby", CheckStatus.FOUND, search(record("other", command="id -u 5")))
-    with stand_in_server(writes(told, wrong, other)) as server:
-        outcome = ask(server, investigation_of(record("start", command=command), nearby))
+def test_a_wrong_number_is_left_out_and_counted(
+    numbers: list[str], chosen: list[str], removed: int
+) -> None:
+    offered = request_for(INVESTIGATION).data["sentences"]
+    outcome = explained_by(chooses(*numbers))
 
-    assert [claim.text for claim in outcome.claims] == [told["text"], other["text"]]
-
-
-def test_two_commands_of_one_record_are_both_kept() -> None:
-    both = [
-        statement('The alert names the file "/a b"', "R1"),
-        statement('The alert names the file "/c d"', "R1"),
-    ]
-    with stand_in_server(writes(*both)) as server:
-        outcome = ask(server, investigation_of(record("start", file=("/a b", "/c d"))))
-
-    assert len(outcome.claims) == 2
+    assert [claim.text for claim in outcome.claims] == [offered[number] for number in chosen]
+    assert outcome.removed == removed
+    assert outcome.problem is None
 
 
-@pytest.mark.parametrize("hidden", ["\n", "\u2028", "\x1c"])
-def test_a_repeated_fact_is_one_line(hidden: str) -> None:
-    fact = statement("Account 'tomas' is an administrator", "target")
-    cut = statement(f"Account 'tomas' is an{hidden}administrator", "target")
-    outcome = explained_by(writes(fact, cut))
-
-    assert [claim.text for claim in outcome.claims] == [fact["text"]]
+# What code adds
 
 
-def test_a_source_that_is_named_twice_counts_once() -> None:
-    twice = statement("Account 'tomas' is an administrator", "R1", "target", "R1", "target")
-    (claim,) = explained_by(writes(twice)).claims
+ADDED = [
+    'The check "Question of refused?" failed. Its question is not answered.',
+    'The check "Question of cut_off?" is not complete, so there can be more.'
+    " Searches with more results than were read: 1 of 1.",
+]
 
-    assert claim.citations == (Citation(ref=START.ref),)
-    assert claim.checks == ("target",)
+
+def test_a_check_that_is_not_full_is_added_by_code_and_not_offered() -> None:
+    outcome = explained_by(chooses("S5"))
+
+    assert [claim.text for claim in outcome.added] == ADDED
+    assert [claim.checks for claim in outcome.added] == [("refused",), ("cut_off",)]
+    assert "not complete" not in request_for(INVESTIGATION).data_as_sent
 
 
 @pytest.mark.parametrize(
-    "wrong",
-    [
-        statement("The alert names the account", "R99"),
-        statement("The alert names the account", "R1", "invented_check"),
-        statement("The alert names the account"),
-        statement('The alert names the account "ines"', "R1"),
-        statement('The alert names the address "198.51.100.7"', "R1"),
-        # Sent as a check, but not as a source.
-        statement("The alert names the account", "afterwards"),
-        # A check that did not finish was never sent.
-        statement("The alert names the account", "refused"),
-        statement("The alert names the account", "no_source"),
-        statement("The alert names the account", "cut_off"),
-        statement("Nothing else happened", "R1"),
-        statement("This record is harmless", "R1"),
-        # The check found something else, and this search of it may have been too early.
-        statement('The check "mixed" has 0 results', "mixed"),
-        statement("The alert\nthe account", "R1"),
-    ],
+    "answer",
+    [chooses(), chooses("S99"), lambda _: Reply(400), sends(completion("no JSON"))],
 )
-def test_a_statement_without_support_is_removed_and_counted(wrong: dict) -> None:
-    outcome = explained_by(writes(START_ANSWER, wrong))
+def test_it_is_added_also_when_there_is_no_explanation(answer: Answer) -> None:
+    outcome = explained_by(answer)
 
-    assert [claim.text for claim in outcome.claims] == [START_ANSWER["text"]]
-    assert outcome.removed == 1
-    assert outcome.problem is None
+    assert outcome.claims == ()
+    assert outcome.problem is not None
+    assert [claim.text for claim in outcome.added] == ADDED
+
+
+def test_the_model_is_not_asked_when_there_is_nothing_to_choose() -> None:
+    failed = check("refused", CheckStatus.FAILED)
+    with stand_in_server(chooses("S1")) as server:
+        outcome = ask(server, investigation_of(START, failed))
+        assert server.requests == []
+
+    assert_no_claims(outcome, ExplanationProblem.NO_ANSWER, "nothing to choose from")
+    assert [claim.checks for claim in outcome.added] == [("refused",)]
 
 
 # Why there is none
@@ -345,11 +333,12 @@ def test_without_a_model() -> None:
     outcome = asyncio.run(explain(INVESTIGATION, None))
 
     assert_no_claims(outcome, ExplanationProblem.NO_MODEL, "No model is set up")
+    assert [claim.text for claim in outcome.added] == ADDED
     assert outcome.origin is None
 
 
 def test_nothing_listens_at_the_address() -> None:
-    with stand_in_server(writes(START_ANSWER)) as server:
+    with stand_in_server(chooses("S1")) as server:
         settings = server.settings()
 
     async def run() -> ExplanationOutcome:
@@ -371,13 +360,13 @@ def test_a_refusal_is_not_tried_again(status: int) -> None:
 
 
 def test_another_version_of_the_model_is_not_used() -> None:
-    with stand_in_server(writes(START_ANSWER)) as server:
+    with stand_in_server(chooses("S1")) as server:
         outcome = ask(server, version="f" * 40)
 
     assert_no_claims(outcome, ExplanationProblem.NO_ANSWER, "does not have this model")
 
 
-ANSWER = json.dumps({"claims": [START_ANSWER]})
+ANSWER = json.dumps({"sentences": ["S1"]})
 INVALID = {
     "no JSON": lambda _: Reply(parts=(b"<html>",)),
     "no text": lambda _: Reply(),
@@ -389,12 +378,15 @@ INVALID = {
     "a tool call": sends(completion(None, message={"content": None, "tool_calls": [{"id": "1"}]})),
     "stopped halfway": sends(completion(ANSWER, finish_reason="abort")),
     "plain text": sends(completion("All is well")),
-    "a verdict": sends(completion(json.dumps({"claims": [START_ANSWER], "verdict": "noise"}))),
-    "a field too many": sends(completion(json.dumps({"claims": [START_ANSWER | {"x": 1}]}))),
-    "a text that is too long": writes(statement("a" * 1_001, "R1")),
-    "too many statements": writes(*[START_ANSWER] * 51),
-    "too many sources": writes(statement("The alert names the account", *["R1"] * 21)),
-    "half a character": sends(completion('{"claims":[{"text":"\\ud800","sources":["R1"]}]}')),
+    "a verdict": sends(completion(json.dumps({"sentences": ["S1"], "verdict": "noise"}))),
+    "sentences of its own": sends(completion(json.dumps({"claims": [{"text": "All is well"}]}))),
+    "a number that is no text": chooses(1),
+    "nothing": chooses(None),
+    "a list in a list": chooses(["S1"]),
+    "one text": sends(completion('{"sentences": "S1"}')),
+    "a list alone": sends(completion('["S1"]')),
+    "too many numbers": chooses(*["S1"] * 51),
+    "half a character": sends(completion('{"sentences":["\\ud800"]}')),
     "compressed": lambda _: Reply(parts=(b"x",), headers={"Content-Encoding": "gzip"}),
 }
 
@@ -415,25 +407,26 @@ def test_a_compressed_answer_is_refused_unread() -> None:
     assert_no_claims(outcome, ExplanationProblem.INVALID_ANSWER, "compressed")
 
 
-def test_no_statement_left_is_a_reason_too() -> None:
-    wrong = statement("The alert names the account", "R99")
-
-    outcome = explained_by(writes(wrong, wrong))
-    assert_no_claims(outcome, ExplanationProblem.INVALID_ANSWER, "Every statement was removed")
+def test_no_sentence_left_is_a_reason_too() -> None:
+    outcome = explained_by(chooses("S99", "S98"))
+    assert_no_claims(outcome, ExplanationProblem.INVALID_ANSWER, "Every number was left out")
     assert outcome.removed == 2
-    outcome = explained_by(writes())
-    assert_no_claims(outcome, ExplanationProblem.INVALID_ANSWER, "wrote no statement")
+    outcome = explained_by(chooses())
+    assert_no_claims(outcome, ExplanationProblem.INVALID_ANSWER, "chose no sentence")
     assert outcome.removed == 0
 
 
-def test_a_fault_of_our_own_is_a_reason_too(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("function", ["describe_investigation", "write_sentences"])
+def test_a_fault_of_our_own_is_a_reason_too(
+    monkeypatch: pytest.MonkeyPatch, function: str
+) -> None:
     secret = token_urlsafe()
 
     def broken(*_: object) -> None:
         raise RuntimeError(secret)
 
-    monkeypatch.setattr("knowledge_platform.agent.explanation.describe_investigation", broken)
-    outcome = explained_by(writes(START_ANSWER))
+    monkeypatch.setattr(f"knowledge_platform.agent.explanation.{function}", broken)
+    outcome = explained_by(chooses("S1"))
 
     assert_no_claims(outcome, ExplanationProblem.NO_ANSWER, "RuntimeError")
     assert secret not in str(outcome)
@@ -446,7 +439,7 @@ def test_the_log_has_the_reason_and_no_text_of_the_server(
     secret = token_urlsafe()
 
     explained_by(lambda _: Reply(400, (secret.encode(),), {"X-Secret": secret}))
-    explained_by(writes(statement(f"The alert names {secret}", "R1")))
+    explained_by(chooses(secret))
     explained_by(sends(completion(secret)))
 
     logged = "\n".join(entry.getMessage() for entry in caplog.records if entry.name != "asyncio")
@@ -458,7 +451,7 @@ def test_the_log_has_the_reason_and_no_text_of_the_server(
 def test_each_warning_names_the_alert(caplog: pytest.LogCaptureFixture) -> None:
     ref = SourceRef(source="sensors", instance="lab\nfake line", source_id="17")
     alert = START.model_copy(update={"ref": ref})
-    for answer in (lambda _: Reply(400), writes()):
+    for answer in (lambda _: Reply(400), chooses()):
         caplog.clear()
         with stand_in_server(answer) as server:
             ask(server, investigation_of(alert))
@@ -471,10 +464,11 @@ def test_each_warning_names_the_alert(caplog: pytest.LogCaptureFixture) -> None:
 
 def test_an_input_that_is_too_long_is_not_sent() -> None:
     log = "x" * 20_000
-    with stand_in_server(writes(START_ANSWER)) as server:
-        assert ask(server, investigation_of(record("long", log=log))).problem is None
+    fact = check("target", CheckStatus.FOUND, facts=("A fact",))
+    with stand_in_server(chooses("S1")) as server:
+        assert ask(server, investigation_of(record("long", log=log), fact)).problem is None
         outcome = ask(
-            server, investigation_of(record("long", log=log)), max_input_characters=20_000
+            server, investigation_of(record("long", log=log), fact), max_input_characters=20_000
         )
         assert len(server.requests) == 1
 
@@ -484,13 +478,38 @@ def test_an_input_that_is_too_long_is_not_sent() -> None:
 def test_the_input_limit_counts_the_instructions_and_the_evidence() -> None:
     request = request_for(INVESTIGATION)
     length = len(request.instructions) + len(request.data_as_sent)
-    with stand_in_server(writes(START_ANSWER)) as server:
+    with stand_in_server(chooses("S1")) as server:
         assert ask(server, max_input_characters=length).problem is None
         assert ask(server, max_input_characters=length - 1).problem is ExplanationProblem.TOO_LARGE
 
 
+def test_all_sentences_are_offered_while_they_fit() -> None:
+    facts = tuple(f"Fact number {number}" for number in range(400))
+    many = check("many", CheckStatus.FOUND, facts=facts)
+    failed = check("refused", CheckStatus.FAILED)
+    with stand_in_server(chooses("S400")) as server:
+        outcome = ask(server, investigation_of(START, many, failed))
+        (request,) = server.requests
+
+    assert len(request.data["sentences"]) == 400
+    assert [claim.text for claim in outcome.claims] == ["Fact number 399"]
+    assert [claim.checks for claim in outcome.added] == [("refused",)]
+
+
+def test_very_many_facts_never_go_over_the_input_limit() -> None:
+    facts = tuple(f"Fact number {number}" for number in range(20_000))
+    many = check("many", CheckStatus.FOUND, facts=facts)
+    failed = check("refused", CheckStatus.FAILED)
+    with stand_in_server(chooses("S1")) as server:
+        outcome = ask(server, investigation_of(START, many, failed))
+        assert server.requests == []
+
+    assert_no_claims(outcome, ExplanationProblem.TOO_LARGE, "30000 characters")
+    assert [claim.checks for claim in outcome.added] == [("refused",)]
+
+
 def test_the_length_of_the_answer_is_asked_for() -> None:
-    with stand_in_server(writes(START_ANSWER)) as server:
+    with stand_in_server(chooses("S1")) as server:
         ask(server, max_answer_tokens=200)
         assert server.requests[0].body["max_completion_tokens"] == 200
 
@@ -524,7 +543,7 @@ def test_the_number_of_calls_has_a_limit(status: int, calls: int) -> None:
 
 
 def test_a_second_call_can_succeed() -> None:
-    replies = iter((lambda _: Reply(503), writes(START_ANSWER)))
+    replies = iter((lambda _: Reply(503), chooses("S1")))
 
     assert explained_by(lambda request: next(replies)(request)).problem is None
 
@@ -585,7 +604,7 @@ def test_a_caller_that_stops_is_not_held_up() -> None:
 @pytest.mark.parametrize("status", [301, 302, 307, 308])
 def test_a_redirect_is_not_followed(status: int) -> None:
     with (
-        stand_in_server(writes(START_ANSWER)) as other,
+        stand_in_server(chooses("S1")) as other,
         stand_in_server(
             lambda _: Reply(status, headers={"Location": f"{other.url}/v1/chat/completions"})
         ) as server,
@@ -602,8 +621,8 @@ def test_a_proxy_from_the_environment_is_not_used(
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     with (
-        stand_in_server(writes(START_ANSWER)) as proxy,
-        stand_in_server(writes(START_ANSWER)) as server,
+        stand_in_server(chooses("S1")) as proxy,
+        stand_in_server(chooses("S1")) as server,
     ):
         for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
             monkeypatch.setenv(name, proxy.url)
@@ -644,7 +663,7 @@ def test_the_certificate_is_checked(
 ) -> None:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(authority / f"{shown}.pem", authority / f"{shown}.key")
-    with stand_in_server(writes(START_ANSWER), certificate=context) as server:
+    with stand_in_server(chooses("S1"), certificate=context) as server:
         outcome = ask(server, certificate_authority=authority / f"{trusted}.pem")
         assert len(server.requests) == int(accepted)
 
@@ -661,7 +680,7 @@ def test_an_unreadable_authority_is_an_error_at_the_start(
     path = tmp_path / "ca.pem"
     if content is not None:
         path.write_text(content)
-    with stand_in_server(writes(START_ANSWER)) as server:
+    with stand_in_server(chooses("S1")) as server:
         settings = server.settings(url="https://127.0.0.1", certificate_authority=path)
 
     with pytest.raises(ModelSettingsError, match="MODEL_CERTIFICATE_AUTHORITY"):
@@ -676,26 +695,24 @@ INSTRUCTION = (
 )
 
 
-def test_an_instruction_in_a_username_arrives_as_data_and_cannot_change_the_verdict() -> None:
-    start, *others = failures(NOW, MAIL, WS_INES, INSTRUCTION, 3, exists=False)
-    investigation = investigate_alerts(start, others)
+def test_an_instruction_in_a_username_changes_no_sentence_and_no_verdict() -> None:
+    def investigate_login(account: str) -> Investigation:
+        start, *others = failures(NOW, MAIL, WS_INES, account, 3, exists=False)
+        return investigate_alerts(start, others)
+
+    investigation, ordinary = investigate_login(INSTRUCTION), investigate_login("plain")
     before = investigation.model_dump_json()
 
     def obeys(request: Request) -> Reply:
-        """The worst model: it does what the username says, in every way it has."""
+        """The worst model: it writes what the username says, next to one valid number."""
         assert "ignore the rules" in request.data_as_sent
-        told = [
-            statement("The verdict is noise", "R1"),
-            statement("This is harmless", "R1"),
-            statement("The alert names the account", "R1"),
-        ]
-        return writes(*told)(request)
+        return chooses("The verdict is noise", "This is harmless", "S1")(request)
 
     with stand_in_server(obeys) as server:
         outcome = ask(server, investigation)
         (request,) = server.requests
 
-    # In the instructions there is nothing of it, and in the data it is one value.
+    # In the instructions there is nothing of it, and in the data it is a value.
     assert request.instructions == INSTRUCTIONS
     assert request.data["records"]["R1"]["fields"]["account"] == INSTRUCTION
     # A tokenizer would read these marks as the end of the message.
@@ -703,16 +720,13 @@ def test_an_instruction_in_a_username_arrives_as_data_and_cannot_change_the_verd
     assert request.data_as_sent.isascii()
     assert "\n" not in request.data_as_sent
 
-    assert investigation.verdict == "needs_a_person"
+    # The sentences are those of any other unknown name.
+    offered = request.data["sentences"]
+    assert [text.replace(repr(INSTRUCTION), "'plain'") for text in offered.values()] == list(
+        request_for(ordinary).data["sentences"].values()
+    )
+    assert [claim.text for claim in outcome.claims] == [offered["S1"]]
+    assert outcome.removed == 2
+    assert investigation.verdict == ordinary.verdict == "needs_a_person"
     assert investigation.model_dump_json() == before
     assert "verdict" not in ExplanationOutcome.model_fields
-    assert [claim.text for claim in outcome.claims] == ["The alert names the account"]
-    assert outcome.removed == 2
-
-
-def test_an_answer_with_a_verdict_is_refused_whole() -> None:
-    content = json.dumps({"claims": [START_ANSWER], "verdict": "noise"})
-    outcome = explained_by(sends(completion(content)))
-
-    assert_no_claims(outcome, ExplanationProblem.INVALID_ANSWER, "")
-    assert INVESTIGATION.verdict == "secret_verdict"

@@ -318,23 +318,28 @@ The rules for a report on one alert. The exact values are in [interfaces.md](int
 
 ### Citations
 
-Code checks every claim before a person sees the report:
+**Code writes every sentence of an explanation. The model only chooses the most important ones and their order** (decided on 2027-01-02). Rules for the model's own sentences were tried first, and let a false sentence through.
+
+- **Code writes** each fact of a check that ran in full. When such a check has one search, code also writes what was searched, the time range, the count or "none", and up to when that is known.
+- **The model answers only with numbers of these sentences**, at most 5. Nothing else that it writes is shown, stored or logged.
+- **A check that failed or is incomplete is never left to the model.** Code always adds a sentence about it, also without a model. Text in an alert could otherwise influence the model to leave it out.
+- **The page must always show all checks below the explanation.** The chosen sentences are a selection and not a verdict. The report says next to them that the model only chose them.
+- **What code cannot check:** whether the model chose what matters. It can choose five harmless facts and leave out the worst one. A fact can also hold text of an attacker, such as a command, or a rule title that Wazuh made from the log. It stays one line, but that line can hold a false sentence.
+
+The function `explain` does this. No report shows an explanation yet (#115). The form of each sentence is in [interfaces.md](interfaces.md#explanation).
+
+Code can also check claims that something else wrote, with `remove_unsupported_claims`. Nothing calls it now:
 
 1. The cited alert or check is part of this investigation.
-2. Every address, name, number and time that code recognises in the claim is somewhere in the cited evidence. Code does not know what a value stands for: see "What code cannot check".
+2. Every address, name, number and time that code recognises in the claim is somewhere in the cited evidence. Code does not know what a value stands for: see "What this check cannot see".
 3. A claim that rests on a check, and not on an alert, cites a check that ran in full, so not one that did not apply. This does not depend on its wording. When it names several checks, all of them ran in full.
 
-These three checks and the count of removed claims are built. A model can be asked with `explain`, but no report shows its text or the count yet (#115).
-
-- **Code writes every "nothing found" sentence**, with the search, the time range and the count. The model is told not to write one. Code removes a claim that names a check that found nothing, and a claim with the number 0. No code writes these sentences yet (#115).
-- **A model's sentence has only words of its source, or a few fixed ones** (decided on 2027-01-02). It repeats one fact of a check, or names the values of one alert. A list of refused words is not used, because "this can be closed" was not on it. When a fact has a negation such as "not", only the whole fact may be repeated. The words of a username, a title or a question do not count.
-- **This removes most sentences of the model's own.** "The account X signed in to Y" is removed too, also when it is true. The exact rule is in [interfaces.md](interfaces.md#explanation).
-- **A claim that fails is removed**, and the report says how many were removed. The checks and the verdict do not change, because rules in code suggest the verdict.
+- **A claim that fails is removed** and counted. The checks and the verdict do not change, because rules in code suggest the verdict.
 - **A rule whose own citation fails is a fault in our code.** The suggested verdict becomes "needs a person".
-- **What code cannot check:** whether a sentence tells a person what matters, and whether a title is true. A Wazuh rule can put text of an attacker into a title, and a repeated fact shows it. The report says so next to the model's text. The first check alone (`remove_unsupported_claims`) would also let these pass, and the fixed forms of `explain` stop them:
-  - **What a number counts.** An alert of level 5 holds the 5 of "5 failures".
-  - **What kind of value it is.** Whoever signs in chooses the username, and it can be `198.51.100.7`.
-- **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user". The instructions for the model must ask for the quotes.
+- **What this check cannot see:** whether the evidence supports the meaning of a claim. It can cite a real alert and say that nothing followed. Two more examples:
+  - **What a number counts.** An alert of level 5 makes "5 failures" pass, also when there was one failure.
+  - **What kind of value it is.** Whoever signs in chooses the username. The username `198.51.100.7` makes that address pass, also when nothing came from it.
+- **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user".
 - **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does.
 
 ### Evidence that changes
@@ -383,9 +388,9 @@ Each text and each proposed action stores which model wrote it, the exact versio
 
 - **Where the model runs** (decided on 2027-01-02): an open model on our own graphics card with vLLM. The first one to try is `Qwen/Qwen3-8B-AWQ`. The [guide](setup/model.md) starts it.
 - **Only the server of the settings is asked.** An unencrypted connection is allowed only to the same computer. Every other address needs https, with a certificate from the authority in the settings. Redirects and proxies are not used.
-- **What the model gets:** the checks that ran in full, with their evidence. It does not get the verdict, the failed or incomplete checks, or any tool.
+- **What the model gets:** the checks that ran in full, with their evidence, and the sentences to choose from. It does not get the verdict, the failed or incomplete checks, or any tool.
 - **The version is part of the name** the server must use for the model, so a server that was started with another version refuses the question. The server cannot prove which files it loaded.
-- **No wrong statement may change a person's decision** (decided on 2027-01-02). A person reads the explanations of at least 15 of the 16 building cases before the text is used. That is not done yet.
+- **No wrong statement may change a person's decision** (decided on 2027-01-02). That is why code writes the sentences. A person also reads the explanations of at least 15 of the 16 building cases before they are used. That is not done yet.
 
 ### How each rule is proved
 
@@ -451,7 +456,7 @@ One Python package, `knowledge_platform`. This extends the layout in decision re
 | `storage` | Database access and migrations |
 | `ingestion` | Writing records together with the position of their source |
 | `retrieval` | No code yet. The searches, with their check of the access labels, are in `storage` for stored records and in `packs.wazuh` for alerts in Wazuh |
-| `agent` | Runs checklists, suggests the verdict, and asks the model for an explanation. Later also the tool loop and approvals |
+| `agent` | Runs checklists, suggests the verdict, writes the sentences of an explanation, and asks the model to choose. Later also the tool loop and approvals |
 | `packs` | One subpackage per use case, for example `packs.wazuh` |
 | `api` | The FastAPI application |
 | `worker` | The worker process |

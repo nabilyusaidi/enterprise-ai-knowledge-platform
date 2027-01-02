@@ -544,7 +544,7 @@ runbooks.find("2902")  # (): no runbook lists this rule
 
 ## Reports
 
-What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks, the check of claims and the question to the model are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome`, `Claim` and `ExplanationOutcome`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
+What a saved report must hold. The reasons are in [architecture.md](architecture.md#reports-a-person-can-trust). Data age, the results of checks, the check of claims and the explanation are built, with the types `DataAge`, `AgeLimits`, `CheckResult`, `SearchOutcome`, `Claim` and `ExplanationOutcome`. Storing evidence is built too, see [Saved evidence](#saved-evidence). The rest is not: the names of its types are chosen when they are built. One rule above changes with it: a person without access to the evidence still sees that an action exists, with its verdict and reason (#117).
 
 ### Data age
 
@@ -588,10 +588,11 @@ checked = remove_unsupported_claims(explanation, investigation)
 checked.claims, checked.removed
 ```
 
+- **Nothing calls it now.** [`explain`](#explanation) uses only the type `Claim`, because code writes its sentences.
 - **`remove_unsupported_claims` is part of `knowledge_platform.agent`.** It takes an `Explanation` (the `Claim`s of a model) and an `Investigation`, and returns a `CheckedExplanation`: the claims that stay, and how many were removed. Neither type has a place for a verdict, and the investigation does not change.
 - **An answer of another shape is refused as a whole** (`ValidationError`): an unknown field, more than 50 claims, more than 1,000 characters in a claim, or more than 20 citations or 20 checks in a claim.
 - **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A common number word ("six", "fourth", "first", "threefold") fails the check, unless the evidence holds that word. So does a number after a dash or a minus sign, unless the evidence holds the two together with an ordinary hyphen, as in `-5`.
-- **A claim is one line.** A line break, a tab, or another control, hidden or invisible character fails the check.
+- **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
 - **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
 - **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
 - **A check that did not run in full lends no values** to a claim that also cites an alert.
@@ -604,40 +605,45 @@ client = ModelClient(settings) if settings else None
 outcome = await explain(investigation, client)
 ```
 
-`explain` is part of `knowledge_platform.agent`, and no report uses it yet. It never raises for a model that is missing, silent, slow or wrong. One `ModelClient` serves many calls and is closed at the end. A wrong setting raises `ModelSettingsError` at the start. The settings and their limits are in the [guide](setup/model.md#settings).
+Code writes sentences about the checks, and the model chooses the most important ones. `explain` is part of `knowledge_platform.agent`, and no report uses it yet. It never raises for a model that is missing, silent, slow or wrong. One `ModelClient` serves many calls and is closed at the end. A wrong setting raises `ModelSettingsError` at the start. The settings and their limits are in the [guide](setup/model.md#settings).
 
 | `ExplanationOutcome` | Meaning |
 | --- | --- |
-| `claims` | The claims that may be shown |
-| `removed` | How many claims code took out |
-| `problem` | Why there are no claims. Empty when there are claims |
+| `claims` | The sentences that the model chose, the most important first. At most 5 (`MAX_CHOSEN`) |
+| `added` | The sentences that code added, about each check that failed or is incomplete. Also there when there is a problem |
+| `removed` | How many numbers of the model were left out: unknown, repeated, or more than 5 |
+| `problem` | Why there are no `claims`. Empty when there are some |
 | `reason` | The problem in words, without any text from the server |
 | `origin` | The name and exact version of the model, its settings and the version of the instructions. Empty when no model is set up. Also there when the model was asked and gave no usable answer |
+
+**What a page must do with it:**
+
+- **Always show all checks below the explanation.** `claims` is a selection and not a verdict. Also say that the model only chose the sentences.
+- **Show `added` apart from `claims`**, also when there is a `problem`.
+- **Show every sentence as plain text**, without Markdown, HTML or automatic links, because a fact can hold text of an attacker.
+
+| Result of a check | Sentence | Who decides that it is shown |
+| --- | --- | --- |
+| Ran in full, with facts | Each fact, as it is. With a line break or a hidden character, the whole fact is in quotes and that character is written out, such as `\n`. A fact over 1,000 characters is not cut: the sentence says that it is too long to show | The model |
+| Ran in full, with one search | `The search for "…" looked in wazuh for records other than the investigated one with kind 'alert', machine 'files-02', from … until …. It found none.` It has the number when something was found | The model |
+| Ran in full, with several searches | None about the searches, because a number would not say which search it is from | |
+| Incomplete, or some searches failed | `The check "…" is not complete, so there can be more.` And what is missing, with numbers | Code always adds it |
+| Failed | `The check "…" failed. Its question is not answered.` | Code always adds it |
+| Did not apply | None | |
+
+- **A sentence about a search names its filters.** Without them, "none" would say more than the search covers. Filters over 400 characters are not cut: the sentence gives their number and says that they are too long to show. When newer data may be missing, it says from when.
+- **Each sentence is a `Claim`** that names its check. The same investigation gives the same sentences and numbers each time.
+- **The model answers with numbers** such as `S3`. The schema of the answer allows only the numbers that were offered. Code checks this again, because a server can ignore the schema.
 
 | `problem` | When |
 | --- | --- |
 | `no_model` | No address is set |
-| `no_answer` | The server cannot be reached, its certificate is wrong, or it refused the question. Also a fault in our own code |
+| `no_answer` | The server cannot be reached, its certificate is wrong, or it refused the question. Also when there was nothing to choose from, and for a fault in our own code |
 | `too_slow` | The time limit for all calls together was reached |
 | `too_large` | The question or the answer is over its limit. Nothing is cut |
-| `invalid_answer` | The answer has another form or comes from another model, or no claim is left |
+| `invalid_answer` | The answer has another form or comes from another model, or no number is left |
 
 - **The instructions and the evidence are two messages.** The evidence is JSON under the name `untrusted_data`, in ASCII and without `<` and `>`. Text in a record can then not imitate the marks that end a message for the model.
-- **The model names short numbers** such as `R1` for a record, and the names of checks. Code turns them back into a `Citation`. A claim with a source that was not offered is removed.
-- **A check that found nothing is sent, but is no source.** Code will write that sentence. That is not built.
-- **A claim has one of four forms.** Every other claim is removed. `agent/wording.py` decides, after the source is known:
-
-| Form | Example | Rule |
-| --- | --- | --- |
-| One fact of a cited check | `The account "guest" is not in the asset list.` | Word for word. Only "The", or "The address" before an address, may be added |
-| One sentence of such a fact | `The account "tomas" has importance high.` | Only when no fact of the cited checks has a negation such as "not", "non" or "only". It keeps the name that the fact is about |
-| Values of one record | `The alert names the account "guest" on the machine "files-02".` | Outside quotes, only the names of the fields of that record and the words in `LINKING_WORDS` and `NOUNS`. Each value stands directly behind the name of its field: `acting account` for `acting_account`. `address` alone is enough for `source_ip` when the record has one address. For a record that a check found, it starts with "Another alert" or "Another record" |
-| The count of a check | `The check "nearby" has 12 results.` | Only when the check has one search, and never 0 |
-
-- **Words that do not count as words of the source:** every value of a record, its title, and the question of a check. Each can hold text of an attacker, or words that turn into another meaning.
-- **A whole path, command or address in quotes is not read as words**, so `"rm -rf /var/log --no-preserve-root"` stays. A command is a value of the field `command`, and a path is a value of a field whose name ends in `path` or `file`. Any other name must be one word.
-- **A value that reads as a sentence is removed**, also in a repeated fact. That means more than three words in a row or inside one name, two words such as "the" and "was", or words behind a `#` in a command. Honest values are removed too, such as `apt install curl git nginx` or a machine named `web-prod-eu-west-1`.
-- **A short name that says something stays**, such as `"approved_by_admin"`, but only behind the name of its field. Several of them in one command or path stay too, such as `echo approved_by_admin closed_as_benign`. Code cannot find every such value.
 - **A second call is made only after a fault that can pass:** no connection, or status 408, 429 or 5xx.
 
 ### Saved evidence

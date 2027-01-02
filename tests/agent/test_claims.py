@@ -243,24 +243,6 @@ def test_a_claim_with_a_value_outside_its_evidence_is_removed(text: str) -> None
     assert not is_kept(text, cite("start"))
 
 
-# A person sees none of these, and some of them count as letters or marks.
-INVISIBLE = (
-    *(0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), 0x2800, 0x3164),
-    *(*range(0xFE00, 0xFE10), 0xFFA0, *range(0xE0000, 0xE1000)),
-)
-
-
-@pytest.mark.parametrize("place", ["to{}mas", "{}", "tomas{}"])
-def test_an_invisible_character_is_refused_also_when_the_alert_holds_it(place: str) -> None:
-    for code in INVISIBLE:
-        name = place.format(chr(code))
-        odd = INVESTIGATION.model_copy(update={"record": sign_in("start", account=name)})
-        answer = Explanation.model_validate(
-            {"claims": [claim(f'It was "{name}".', cite("start"))]}
-        )
-        assert remove_unsupported_claims(answer, odd).removed == 1, hex(code)
-
-
 CONTROLS = tuple(
     chr(code) for code in range(maxunicode + 1) if category(chr(code)) in {"Cc", "Zl", "Zp"}
 )
