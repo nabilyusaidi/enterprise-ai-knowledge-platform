@@ -2,6 +2,7 @@
 
 - **Status:** Replaced by [0009](0009-ask-wazuh-directly.md)
 - **Date:** 2026-12-29
+- **Note of 2027-01-02:** the server, its guide and the tables for documents and embeddings are removed (#125). The text below is kept as it was, without the link to the guide
 
 ## Context
 
@@ -70,7 +71,7 @@ Fifteen questions can show that a model does not fit. They cannot separate two g
 ## Consequences
 
 - The model loads once, on the GPU, for both processes. When the server is down, nothing can be embedded: the worker has to try again later, and a search by meaning reports an error.
-- The first start compiles code for the GPU and takes minutes. The [guide](../setup/embeddings.md) covers this.
+- The first start compiles code for the GPU and takes minutes. The guide covers this.
 - Embeddings of two models cannot be compared. A new model or revision means embedding every document again. A new prefix changes only the questions, but the search results must be measured again.
 - Our code depends on the format of the OpenAI API, not on TEI, so another server can take its place.
 - Look at vLLM again if a chat model is to run on our own hardware. That choice comes with the AI agent work.

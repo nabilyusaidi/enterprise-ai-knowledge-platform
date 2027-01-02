@@ -39,6 +39,9 @@ def _word_set(words: str) -> frozenset[str]:
 _QUOTED = re.compile(
     r"""`([^`]*)(?:`|$)|["“”]([^"“”]*)(?:["“”]|$)|‘([^’]*)(?:’|$)|(?<!\w)'([^']+)'(?!\w)"""
 )
+# A text as Python quotes it, which is how a fact shows a text of another alert. Without an end it
+# runs to the end of the fact.
+_LITERAL = re.compile(r"""(?<!\w)(?:'((?:[^'\\]|\\.?)*+)'?|"((?:[^"\\]|\\.?)*+)"?)""", re.DOTALL)
 # A straight single quote can also be an apostrophe, so it is a quote only before a word.
 _LEFTOVER_QUOTE = re.compile(r"(?<!\w)'")
 # Directly before a number these could be a minus sign, or dots for digits that were left out.
@@ -138,7 +141,8 @@ class _Support:
     def __init__(self, investigation: Investigation) -> None:
         own = investigation.record
         records = (own, *(item for result in investigation.results for item in result.records))
-        # Facts are read from the investigated record, so only its texts can be in them.
+        # Facts can hold texts of the investigated record as they are. Those of other records are
+        # always quoted in them.
         texts = {own.title, *_texts(own.fields.values())}
         phrases = tuple(
             sorted(
@@ -146,6 +150,9 @@ class _Support:
                 key=len,
                 reverse=True,
             )
+        )
+        shown = frozenset(
+            repr(text)[1:-1] for record in records for text in _texts(record.fields.values())
         )
         self._by_citation: dict[Citation, frozenset[str]] = {
             item.citation: _values_of_record(item.record)
@@ -155,7 +162,7 @@ class _Support:
         } | {Citation(ref=own.ref): _values_of_record(own)}
         self._checks = frozenset(result.name for result in investigation.results)
         self._by_full_check = {
-            result.name: _values_of_check(result, phrases)
+            result.name: _values_of_check(result, phrases, shown)
             for result in investigation.results
             if result.status is not CheckStatus.DID_NOT_APPLY and not result.incomplete
         }
@@ -237,7 +244,9 @@ def _values_of_record(record: Record) -> frozenset[str]:
     )
 
 
-def _values_of_check(result: CheckResult, phrases: tuple[str, ...]) -> frozenset[str]:
+def _values_of_check(
+    result: CheckResult, phrases: tuple[str, ...], shown: frozenset[str]
+) -> frozenset[str]:
     """What a full check found. Numbers in its question or filters are left out: they are not
     results, and a wrong count could match them."""
     found = (_values_of_record(record) for record in result.records)
@@ -259,9 +268,33 @@ def _values_of_check(result: CheckResult, phrases: tuple[str, ...]) -> frozenset
         result.known_until,
         *(time for query in queries for time in (query.occurred_from, query.occurred_before)),
     )
-    facts = (word for fact in result.facts for word in _words_of_source(_without(fact, phrases)))
+    facts = (value for fact in result.facts for value in _values_of_fact(fact, phrases, shown))
     quoted = (phrase for phrase in phrases if any(phrase in fact for fact in result.facts))
     return frozenset({result.name, *counts, *filters, *ranges, *facts, *quoted}).union(*found)
+
+
+def _values_of_fact(fact: str, phrases: tuple[str, ...], shown: frozenset[str]) -> frozenset[str]:
+    """The words of our sentence, and each quoted text that is one word or a whole value of an
+    alert. `shown` holds those values as Python quotes them.
+
+    A text of the record can hold a quote mark or stand inside a quoted text. So only what is left
+    both with and without these texts counts.
+    """
+    without_phrases = _without(fact, phrases)
+    words = frozenset(_words_of_source(_without(_LITERAL.sub(" ", fact), phrases)))
+    quoted = _quoted_values(fact, shown) & _quoted_values(without_phrases, shown)
+    return words & frozenset(_words_of_source(_LITERAL.sub(" ", without_phrases))) | quoted
+
+
+def _quoted_values(fact: str, shown: frozenset[str]) -> frozenset[str]:
+    texts = (found[1] or found[2] or "" for found in _LITERAL.finditer(fact))
+    return frozenset(text for text in texts if text in shown or _is_whole_word(text, shown))
+
+
+def _is_whole_word(text: str, shown: frozenset[str]) -> bool:
+    """False for the start of a longer value, because a fact can hold a text that was cut off."""
+    is_word = _words_of_source(text) == (text,)
+    return is_word and not any(value.startswith(text) for value in shown)
 
 
 def _without(fact: str, phrases: tuple[str, ...]) -> str:

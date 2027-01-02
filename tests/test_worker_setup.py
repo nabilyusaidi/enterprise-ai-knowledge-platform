@@ -66,7 +66,7 @@ FIXED = {
     "PACK_WAZUH__ALERTS_FOLDER",
     "PACK_WAZUH__ASSETS_FILE",
 }
-NOT_FOR_THE_WORKER = {"DATABASE_ADMIN_PASSWORD", "DATABASE_OWNER_PASSWORD", "EMBEDDINGS_PORT"}
+NOT_FOR_THE_WORKER = {"DATABASE_ADMIN_PASSWORD", "DATABASE_OWNER_PASSWORD"}
 
 
 def test_every_setting_in_the_example_reaches_the_container_or_is_fixed_on_purpose() -> None:
@@ -96,8 +96,8 @@ def test_the_guide_and_the_check_name_the_numbers_of_the_samples() -> None:
     assets = len(read_assets())
 
     assert f"110 alerts and {assets} assets" in guide
-    assert f"The answer is 110, {assets} and 0." in guide
-    assert f'EXPECTED="110 alerts, {assets} assets, 0 documents"' in check
+    assert f"The answer is 110 and {assets}." in guide
+    assert f'EXPECTED="110 alerts, {assets} assets"' in check
 
 
 def run_check(tmp_path: Path, *arguments: str, rows: str = "0") -> tuple[int, str, str]:

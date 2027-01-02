@@ -38,7 +38,7 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 - Written reports, and a language model that explains the result.
 - Earlier investigations in the checklist. It does not use them yet.
 
-Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). The code for it and for the embeddings is gone. Their tables and the embedding server are removed next, and the same record plans to remove the stored copy of the alerts.
+Search over document text was dropped in decision record [0009](docs/decisions/0009-ask-wazuh-directly.md). Its code, its tables and the embedding server are gone. What an older install has to do is in the [upgrade note](docs/setup/worker.md#from-a-version-that-read-runbooks). The same record plans to remove the stored copy of the alerts.
 
 ## Tech stack
 
@@ -69,7 +69,6 @@ The platform:
 - [Build and run the image](docs/setup/image.md), which starts the API in a container
 - [Run the worker](docs/setup/worker.md), which reads the sources into the database
 - [Load the samples](docs/setup/samples.md), to see it work with the saved alerts and asset list
-- [Run the embedding server](docs/setup/embeddings.md), which needs an NVIDIA GPU. The platform does not use it now
 - [Back up and restore the database](docs/setup/backups.md)
 
 The Wazuh lab:
