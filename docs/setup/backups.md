@@ -24,7 +24,7 @@ These settings are environment variables. The script does not read them from `.e
 
 For example: `BACKUP_KEEP=30 deploy/platform/backup.sh`. To keep one backup for ever, copy it to another folder or give it another name.
 
-**Copy the backups to another disk.** The default folder is on the same machine as the database, so a lost disk takes both. It is also inside the folder of the repository, so `git clean -xfd` or removing that folder deletes the backups. A backup holds all stored alerts and documents and is not encrypted, so keep the copy as private as the database.
+**Copy the backups to another disk.** The default folder is on the same machine as the database, so a lost disk takes both. It is also inside the folder of the repository, so `git clean -xfd` or removing that folder deletes the backups. A backup holds all stored alerts and is not encrypted, so keep the copy as private as the database.
 
 A backup holds the tables, the rows and the rights of each account. It holds no passwords of the accounts and no `.env` file.
 
@@ -51,6 +51,8 @@ On the **same server**, for example after a failed migration:
 After a migration that failed or did harm, go back to the version of the code from before it now. The newer code would run the same migration again.
 
 Then, in both cases, [run the migrations](database.md#start) of the code you use, and start the API and the worker.
+
+A backup from a version that stored runbooks can be restored too. The restore brings its documents back, and the migrations of the present code then delete them: see the [upgrade note](worker.md#from-a-version-that-read-runbooks).
 
 A restore puts back everything or nothing, also when you stop it with Ctrl+C, so after an error you can solve the cause and run it again. Closing the terminal can leave it running in the database. If in doubt, run `docker compose restart database`. Each step may take two hours. Change that with `RESTORE_TIME_LIMIT_SECONDS`.
 

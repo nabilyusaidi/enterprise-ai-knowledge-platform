@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError
 from knowledge_platform.core import (
     ActionCase,
     ActionEvent,
+    ActionLimitError,
     ActionReceipt,
     ActionSpec,
     ActionStateError,
@@ -18,10 +20,13 @@ from knowledge_platform.core import (
     Record,
     RecordEvidence,
     SourceRef,
+    UnexpectedResultError,
+    action_limits,
 )
-from knowledge_platform.core.actions import (
+from knowledge_platform.core.action_limits import (
     MAX_ACCESS_LABELS,
     MAX_ARGUMENTS_BYTES,
+    MAX_CASE_BYTES,
     MAX_CASE_ID_BYTES,
     MAX_CITATIONS,
     MAX_COMMENT_LENGTH,
@@ -30,6 +35,7 @@ from knowledge_platform.core.actions import (
     MAX_PREVIOUS_BYTES,
     MAX_REASON_LENGTH,
     MAX_SOURCE_BYTES,
+    MAX_STEPS,
 )
 
 type Clock = Callable[[], datetime]
@@ -78,6 +84,11 @@ SET_CATEGORY = ActionSpec(
     easy_to_undo=True,
 )
 
+
+# The keys of the first command of `ticket_case` and of `category_case`, and of a corrected one.
+TICKET_KEY = "case-1:1"
+KEY = "case-2:1"
+SECOND_KEY = "case-2:2"
 
 PROPOSAL = {
     "case_id": "case-1",
@@ -132,15 +143,15 @@ def test_approve_before_waits_for_a_person() -> None:
     with pytest.raises(ActionStateError):
         case.command()
     with pytest.raises(ActionStateError):
-        case.done(RECEIPT, at=NOW)
+        case.done(RECEIPT, key=TICKET_KEY, at=NOW)
 
 
 def test_approved_action_runs_and_finishes() -> None:
     approved = ticket_case().approve(person="user-7", at=NOW)
 
     assert approved.status is ActionStatus.READY
-    assert approved.command().arguments["subject"] == "SSH attack"
-    assert approved.done(RECEIPT, at=NOW).status is ActionStatus.FINISHED
+    assert approved.start(at=NOW).command().arguments["subject"] == "SSH attack"
+    assert approved.done(RECEIPT, key=TICKET_KEY, at=NOW).status is ActionStatus.FINISHED
 
 
 def test_rejected_action_never_runs() -> None:
@@ -159,43 +170,49 @@ def test_correction_before_running_replaces_the_arguments() -> None:
     )
 
     assert corrected.status is ActionStatus.READY
-    assert corrected.command().arguments["subject"] == "SSH attack on web-1"
+    assert corrected.start(at=NOW).command().arguments["subject"] == "SSH attack on web-1"
 
 
 def test_review_after_runs_first_and_then_waits_for_a_person() -> None:
     case = category_case()
 
     assert case.status is ActionStatus.READY
-    ran = case.done(RECEIPT, at=NOW)
+    ran = case.done(RECEIPT, key=KEY, at=NOW)
     assert ran.status is ActionStatus.WAITING_FOR_REVIEW
     assert ran.approve(person="user-7", at=NOW).status is ActionStatus.FINISHED
 
 
 def test_review_after_correction_runs_again_as_a_new_command() -> None:
-    ran = category_case().done(RECEIPT, at=NOW)
+    ran = category_case().done(RECEIPT, key=KEY, at=NOW)
 
     corrected = ran.correct(
         SET_CATEGORY, person="user-7", at=NOW, arguments={"category": "hardware"}
     )
 
     assert corrected.status is ActionStatus.READY
-    assert corrected.command().arguments == {"category": "hardware"}
-    assert corrected.command().key != category_case().command().key
-    assert corrected.done(RECEIPT, at=NOW + timedelta(seconds=1)).status is ActionStatus.FINISHED
+    started = corrected.start(at=NOW)
+    assert started.command().arguments == {"category": "hardware"}
+    assert started.command().key == SECOND_KEY
+    assert category_case().start(at=NOW).command().key == KEY
+    assert (
+        corrected.done(RECEIPT, key=SECOND_KEY, at=NOW + timedelta(seconds=1)).status
+        is ActionStatus.FINISHED
+    )
 
 
 def test_an_action_that_already_ran_is_corrected_not_rejected() -> None:
     with pytest.raises(ActionStateError):
-        category_case().done(RECEIPT, at=NOW).reject(person="user-7", at=NOW)
+        category_case().done(RECEIPT, key=KEY, at=NOW).reject(person="user-7", at=NOW)
 
 
 def test_failed_action_keeps_its_key_for_the_retry() -> None:
     approved = ticket_case().approve(person="user-7", at=NOW)
 
-    failed = approved.failed(at=NOW, comment="Timed out")
+    started = approved.start(at=NOW)
+    failed = started.failed(key=TICKET_KEY, at=NOW, comment="Timed out")
 
     assert failed.status is ActionStatus.READY
-    assert failed.command() == approved.command()
+    assert failed.start(at=NOW).command() == started.command()
 
 
 def test_log_keeps_every_step_with_who_when_and_what_changed() -> None:
@@ -204,7 +221,7 @@ def test_log_keeps_every_step_with_who_when_and_what_changed() -> None:
     case = (
         ticket_case()
         .correct(CREATE_TICKET, person="user-7", at=later, arguments={"subject": "New"})
-        .done(RECEIPT, at=later)
+        .done(RECEIPT, key="case-1:2", at=later)
     )
 
     assert [(entry.event, entry.person, entry.at) for entry in case.log] == [
@@ -294,6 +311,7 @@ def test_approved_arguments_cannot_be_changed() -> None:
         evidence=(EVIDENCE,),
         at=NOW,
     ).approve(person="user-7", at=NOW)
+    case = case.start(at=NOW)
 
     with pytest.raises(AttributeError):
         case.command().arguments["tags"].append("b")  # type: ignore[union-attr]
@@ -307,12 +325,16 @@ def test_case_shows_the_target_the_evidence_and_who_may_see_it() -> None:
     assert (case.source, case.instance) == ("tickets", "lab")
     assert case.citations == (EVIDENCE.citation,)
     assert case.access_labels == {"soc"}
-    command = case.approve(person="user-7", at=NOW).command()
+    command = case.approve(person="user-7", at=NOW).start(at=NOW).command()
     assert (command.source, command.instance) == ("tickets", "lab")
 
 
 def test_an_action_that_keeps_failing_can_be_stopped() -> None:
-    failing = ticket_case().approve(person="user-7", at=NOW).failed(at=NOW, comment="Refused")
+    failing = (
+        ticket_case()
+        .approve(person="user-7", at=NOW)
+        .failed(key=TICKET_KEY, at=NOW, comment="Refused")
+    )
 
     assert failing.reject(person="user-7", at=NOW).status is ActionStatus.REJECTED
 
@@ -330,8 +352,8 @@ DECISIONS: list[Callable[[ActionCase, datetime], ActionCase]] = [
     ),
 ]
 RESULTS: list[Callable[[ActionCase, datetime], ActionCase]] = [
-    lambda case, at: case.done(RECEIPT, at=at),
-    lambda case, at: case.failed(at=at, comment="Timed out"),
+    lambda case, at: case.done(RECEIPT, key=TICKET_KEY, at=at),
+    lambda case, at: case.failed(key=TICKET_KEY, at=at, comment="Timed out"),
 ]
 
 
@@ -355,13 +377,16 @@ def test_an_early_result_keeps_the_order_and_the_reported_time(
 
 
 @pytest.mark.parametrize("report", RESULTS)
-def test_a_result_that_is_too_early_is_refused(
+def test_a_result_that_is_too_early_is_kept_as_unexpected(
     report: Callable[[ActionCase, datetime], ActionCase],
 ) -> None:
     approved = ticket_case().approve(person="user-7", at=NOW)
 
-    with pytest.raises(ActionStateError, match="more than 5 minutes earlier"):
+    with pytest.raises(UnexpectedResultError, match="came in late") as caught:
         report(approved, NOW - LIMIT - MICROSECOND)
+
+    last = caught.value.case.log[-1]
+    assert (last.at, last.reported_at) == (NOW, NOW - LIMIT - MICROSECOND)
 
 
 @pytest.mark.parametrize("report", RESULTS)
@@ -375,11 +400,13 @@ def test_a_result_in_order_has_no_second_time(
 
 def test_early_results_do_not_add_up_past_the_limit() -> None:
     failed = (
-        ticket_case().approve(person="user-7", at=NOW).failed(at=NOW - LIMIT, comment="Timed out")
+        ticket_case()
+        .approve(person="user-7", at=NOW)
+        .failed(key=TICKET_KEY, at=NOW - LIMIT, comment="Timed out")
     )
 
-    with pytest.raises(ActionStateError, match="more than 5 minutes earlier"):
-        failed.done(RECEIPT, at=NOW - LIMIT - MICROSECOND)
+    with pytest.raises(UnexpectedResultError, match="came in late"):
+        failed.done(RECEIPT, key=TICKET_KEY, at=NOW - LIMIT - MICROSECOND)
 
 
 def _corrected(ran: ActionCase) -> ActionCase:
@@ -393,35 +420,36 @@ def _corrected(ran: ActionCase) -> ActionCase:
 
 @pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
 def test_a_result_delivered_again_does_not_close_a_corrected_case(early: timedelta) -> None:
-    corrected = _corrected(category_case().done(RECEIPT, at=NOW - early))
+    corrected = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW - early))
 
     with pytest.raises(ActionStateError, match="already in the log"):
-        corrected.done(RECEIPT, at=NOW - early, comment="Sent again")
+        corrected.done(RECEIPT, key=KEY, at=NOW - early, comment="Sent again")
 
     assert corrected.status is ActionStatus.READY
 
 
 @pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
 def test_a_failure_delivered_again_is_not_logged_for_a_corrected_case(early: timedelta) -> None:
-    failed = category_case().failed(at=NOW - early, comment="Timed out")
-    corrected = _corrected(failed.done(RECEIPT, at=NOW))
+    failed = category_case().failed(key=KEY, at=NOW - early, comment="Timed out")
+    corrected = _corrected(failed.done(RECEIPT, key=KEY, at=NOW + MICROSECOND))
 
     with pytest.raises(ActionStateError, match="already in the log"):
-        corrected.failed(at=NOW - early, comment="Timed out")
+        corrected.failed(key=KEY, at=NOW - early, comment="Timed out")
 
 
 def test_a_failure_with_the_time_and_comment_of_the_approval_is_logged() -> None:
     approved = ticket_case().approve(person="user-7", at=NOW, comment="Second try")
 
-    assert approved.failed(at=NOW, comment="Second try").log[-1].event is ActionEvent.FAILED
+    assert (
+        approved.failed(key=TICKET_KEY, at=NOW, comment="Second try").log[-1].event
+        is ActionEvent.FAILED
+    )
 
 
-def test_another_result_at_the_same_time_is_logged() -> None:
-    failed = category_case().failed(at=NOW, comment="Timed out").failed(at=NOW, comment="Refused")
-    corrected = _corrected(failed.done(RECEIPT, at=NOW))
-    other = RECEIPT.model_copy(update={"previous": {"category": "network"}})
+def test_the_result_of_another_command_may_be_equal_to_an_earlier_one() -> None:
+    corrected = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW))
 
-    assert corrected.done(other, at=NOW).status is ActionStatus.FINISHED
+    assert corrected.done(RECEIPT, key=SECOND_KEY, at=NOW).status is ActionStatus.FINISHED
 
 
 STEPS: list[Callable[[datetime, Clock], ActionCase]] = [
@@ -431,8 +459,8 @@ STEPS: list[Callable[[datetime, Clock], ActionCase]] = [
     lambda at, clock: ticket_case().correct(
         CREATE_TICKET, person="user-7", at=at, arguments={"subject": "New"}, clock=clock
     ),
-    lambda at, clock: category_case().done(RECEIPT, at=at, clock=clock),
-    lambda at, clock: category_case().failed(at=at, comment="Timed out", clock=clock),
+    lambda at, clock: category_case().done(RECEIPT, key=KEY, at=at, clock=clock),
+    lambda at, clock: category_case().failed(key=KEY, at=at, comment="Timed out", clock=clock),
 ]
 
 
@@ -447,7 +475,7 @@ def test_a_step_may_be_a_little_ahead_of_the_clock(
 def test_a_step_too_far_ahead_of_the_clock_is_refused(
     take_step: Callable[[datetime, Clock], ActionCase],
 ) -> None:
-    with pytest.raises(ActionStateError, match="ahead of the clock"):
+    with pytest.raises(ActionStateError, match="ahead of the clock|a time that cannot be right"):
         take_step(NOW + LIMIT + MICROSECOND, lambda: NOW)
 
 
@@ -456,7 +484,7 @@ def test_a_step_too_far_ahead_of_the_clock_is_refused(
     [
         (ticket_case(), lambda _, at: CREATE_TICKET.propose(**PROPOSAL, at=at)),
         *((ticket_case(), decide) for decide in DECISIONS),
-        *((category_case(), report) for report in RESULTS),
+        *((ticket_case().approve(person="user-7", at=NOW), report) for report in RESULTS),
     ],
 )
 def test_the_clock_of_the_machine_is_used_when_none_is_given(
@@ -465,7 +493,7 @@ def test_the_clock_of_the_machine_is_used_when_none_is_given(
     now = datetime.now(UTC)
 
     assert take_step(case, now).log[-1].at == now
-    with pytest.raises(ActionStateError, match="ahead of the clock"):
+    with pytest.raises(ActionStateError, match="ahead of the clock|a time that cannot be right"):
         take_step(case, now + timedelta(days=36500))
 
 
@@ -480,7 +508,7 @@ def _stored_with_last_step(**changes: object) -> str:
     stored = (
         ticket_case()
         .approve(person="user-7", at=NOW)
-        .failed(at=NOW, comment="Timed out")
+        .failed(key=TICKET_KEY, at=NOW, comment="Timed out")
         .model_dump(mode="json")
     )
     *before, last = stored["log"]
@@ -714,11 +742,11 @@ LONG_COMMENT = "Timed out. " * 1000
 def test_old_values_up_to_the_limit_are_kept() -> None:
     receipt = _receipt_with(_previous(MAX_PREVIOUS_BYTES))
 
-    assert category_case().done(receipt, at=NOW).log[-1].receipt == receipt
+    assert category_case().done(receipt, key=KEY, at=NOW).log[-1].receipt == receipt
 
 
 def test_old_values_that_are_too_large_are_left_out_and_the_receipt_says_so() -> None:
-    ran = category_case().done(LARGE, at=NOW)
+    ran = category_case().done(LARGE, key=KEY, at=NOW)
 
     saved = ran.log[-1].receipt
     assert ran.status is ActionStatus.WAITING_FOR_REVIEW
@@ -731,50 +759,100 @@ def test_old_values_that_are_too_large_are_left_out_and_the_receipt_says_so() ->
 
 
 def test_a_receipt_with_nothing_left_out_says_nothing() -> None:
-    saved = category_case().done(RECEIPT, at=NOW).log[-1].receipt
+    saved = category_case().done(RECEIPT, key=KEY, at=NOW).log[-1].receipt
 
     assert saved is not None
     assert saved.previous_left_out is None
 
 
 def test_old_values_with_any_character_can_be_measured() -> None:
-    large = _receipt_with({"text": "\ud800\x00" * MAX_PREVIOUS_BYTES})
+    large = _receipt_with({"text": "\x00" * MAX_PREVIOUS_BYTES})
 
-    receipt = category_case().done(large, at=NOW).log[-1].receipt
+    receipt = category_case().done(large, key=KEY, at=NOW).log[-1].receipt
 
     assert receipt is not None
     assert receipt.previous_left_out is not None
 
 
-@pytest.mark.parametrize("padding", ["", "x" * MAX_PREVIOUS_BYTES])
-def test_old_values_with_a_number_too_long_for_json_are_left_out(padding: str) -> None:
-    def large(number: int) -> ActionReceipt:
-        return _receipt_with({"rows": [{"number": number, "text": padding}], "seen": True})
-
-    corrected = _corrected(category_case().done(large(10**4300), at=NOW))
+def test_a_number_too_long_for_json_is_left_out_and_the_rest_is_kept() -> None:
+    receipt = _receipt_with({"rows": [{"number": 10**4300, "text": "old"}], "seen": True})
+    corrected = _corrected(category_case().done(receipt, key=KEY, at=NOW))
 
     saved = corrected.log[1].receipt
     assert saved is not None
-    assert (saved.ref, saved.previous) == (TICKET, None)
-    assert saved.previous_left_out is not None
+    assert saved.previous == {"rows": ({"text": "old"},), "seen": True}
+    assert saved.previous_left_out is None
+    assert saved.values_left_out is not None
+    assert saved.values_left_out.places == ("previous.rows[0].number",)
     with pytest.raises(ActionStateError, match="already in the log"):
-        corrected.done(large(10**4300), at=NOW)
-    assert corrected.done(large(10**4300 + 1), at=NOW).status is ActionStatus.FINISHED
+        corrected.done(receipt, key=KEY, at=NOW)
+
+
+def test_a_receipt_can_lose_a_value_and_then_be_too_large() -> None:
+    receipt = _receipt_with({"gone": b"x", "text": "x" * MAX_PREVIOUS_BYTES})
+
+    saved = category_case().done(receipt, key=KEY, at=NOW).log[-1].receipt
+
+    assert saved is not None
+    assert saved.previous is None
+    assert saved.previous_left_out is not None
+    assert saved.values_left_out is not None
+
+
+@pytest.mark.parametrize("report", ["failed", "done"])
+@pytest.mark.parametrize(
+    ("comment", "expected"),
+    [
+        ("Time\x00d out\ud800", r"Timed out \[characters left out, sha256 [0-9a-f]{16}\]"),
+        ("\ud800", r"\[characters left out, sha256 [0-9a-f]{16}\]"),
+        (
+            "Timed out\x00" * 1000,
+            r"(Timed out)+[Timed ou]* \[characters left out, shortened, sha256 [0-9a-f]{16}\]",
+        ),
+        (b"Timed out", r"\[left out\]"),
+        (None, r"\[left out\]"),
+    ],
+)
+def test_a_comment_of_a_result_that_cannot_be_stored_says_what_was_left_out(
+    report: str, comment: str, expected: str
+) -> None:
+    def add(case: ActionCase) -> ActionCase:
+        if report == "failed":
+            return case.failed(key=KEY, at=NOW, comment=comment)
+        return case.done(RECEIPT, key=KEY, at=NOW, comment=comment)
+
+    ran = add(category_case())
+
+    saved = ran.log[-1].comment
+    assert re.fullmatch(expected, saved)
+    assert len(saved) <= MAX_COMMENT_LENGTH
+    with pytest.raises(ActionStateError, match="already in the log"):
+        add(
+            _corrected(
+                ran if report == "done" else ran.done(RECEIPT, key=KEY, at=NOW + MICROSECOND)
+            )
+        )
+
+
+@pytest.mark.parametrize("comment", ["\x00", "\ud800"])
+def test_a_decision_with_a_comment_that_cannot_be_stored_is_refused(comment: str) -> None:
+    with pytest.raises(ValidationError, match="comment"):
+        _approve(comment=comment)
 
 
 def test_the_longest_number_that_json_can_hold_is_kept() -> None:
     receipt = _receipt_with({"number": 10**4300 - 1})
 
-    assert category_case().done(receipt, at=NOW).log[-1].receipt == receipt
+    assert category_case().done(receipt, key=KEY, at=NOW).log[-1].receipt == receipt
 
 
 @pytest.mark.parametrize("report", ["failed", "done"])
 def test_the_long_comment_of_a_result_is_shortened_and_says_so(report: str) -> None:
     case = category_case()
     ran = (
-        case.failed(at=NOW, comment=LONG_COMMENT)
+        case.failed(key=KEY, at=NOW, comment=LONG_COMMENT)
         if report == "failed"
-        else case.done(RECEIPT, at=NOW, comment=LONG_COMMENT)
+        else case.done(RECEIPT, key=KEY, at=NOW, comment=LONG_COMMENT)
     )
 
     comment = ran.log[-1].comment
@@ -786,38 +864,43 @@ def test_the_long_comment_of_a_result_is_shortened_and_says_so(report: str) -> N
 def test_the_comment_of_a_failure_up_to_the_limit_is_kept() -> None:
     comment = "x" * MAX_COMMENT_LENGTH
 
-    assert category_case().failed(at=NOW, comment=comment).log[-1].comment == comment
+    assert category_case().failed(key=KEY, at=NOW, comment=comment).log[-1].comment == comment
 
 
 @pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
 def test_a_result_made_smaller_is_recognised_when_delivered_again(early: timedelta) -> None:
-    ran = category_case().failed(at=NOW - early, comment=LONG_COMMENT)
-    corrected = _corrected(ran.done(LARGE, at=NOW - early))
+    sent = NOW - early
+    ran = category_case().failed(key=KEY, at=sent, comment=LONG_COMMENT)
+    corrected = _corrected(ran.done(LARGE, key=KEY, at=sent + MICROSECOND))
     saved = corrected.log[2].receipt
     assert saved is not None
 
     for again in (LARGE, saved):
         with pytest.raises(ActionStateError, match="already in the log"):
-            corrected.done(again, at=NOW - early)
+            corrected.done(again, key=KEY, at=sent + MICROSECOND)
     for comment in (LONG_COMMENT, corrected.log[1].comment):
         with pytest.raises(ActionStateError, match="already in the log"):
-            corrected.failed(at=NOW - early, comment=comment)
+            corrected.failed(key=KEY, at=sent, comment=comment)
 
 
 def test_different_results_stay_different_when_made_smaller() -> None:
-    failed = category_case().failed(at=NOW, comment=LONG_COMMENT)
-    both = failed.failed(at=NOW, comment=LONG_COMMENT + "Refused")
-    corrected = _corrected(both.done(LARGE, at=NOW))
+    failed = category_case().failed(key=KEY, at=NOW, comment=LONG_COMMENT)
+    with pytest.raises(UnexpectedResultError):
+        failed.failed(key=KEY, at=NOW, comment=LONG_COMMENT + "Refused")
+    corrected = _corrected(failed.done(LARGE, key=KEY, at=NOW + MICROSECOND))
 
     other = _receipt_with(_previous(MAX_PREVIOUS_BYTES + 1, "y"))
 
-    assert corrected.done(other, at=NOW).status is ActionStatus.FINISHED
+    with pytest.raises(UnexpectedResultError):
+        corrected.done(other, key=KEY, at=NOW + MICROSECOND)
 
 
 def _case_from_before_the_limits() -> ActionCase:
     """A case in which every part is over its limit, as an older version stored it."""
     stored = _corrected(
-        category_case().failed(at=NOW, comment="x").done(RECEIPT, at=NOW)
+        category_case()
+        .failed(key=KEY, at=NOW, comment="x")
+        .done(RECEIPT, key=KEY, at=NOW + MICROSECOND)
     ).model_dump(mode="json")
     proposed, failed, done, corrected = stored["log"]
     large = {"category": "x" * (MAX_ARGUMENTS_BYTES + 1)}
@@ -844,13 +927,385 @@ def test_a_stored_case_over_every_limit_loads_and_takes_a_new_step() -> None:
 
     assert receipt is not None
     assert receipt.previous == LARGE.previous
-    assert case.done(RECEIPT, at=NOW + LIMIT).status is ActionStatus.FINISHED
+    assert (
+        case.done(RECEIPT, key=f"{case.case_id}:2", at=NOW + LIMIT).status is ActionStatus.FINISHED
+    )
 
 
 def test_a_full_result_from_before_the_limits_is_recognised() -> None:
     case = _case_from_before_the_limits()
 
     with pytest.raises(ActionStateError, match="already in the log"):
-        case.done(LARGE, at=NOW)
+        case.done(LARGE, key=f"{case.case_id}:1", at=NOW + MICROSECOND)
     with pytest.raises(ActionStateError, match="already in the log"):
-        case.failed(at=NOW, comment=LONG_COMMENT)
+        case.failed(key=f"{case.case_id}:1", at=NOW, comment=LONG_COMMENT)
+
+
+def _unexpected(report: Callable[[], ActionCase], problem: str) -> ActionCase:
+    """The case to save after a result that does not fit."""
+    with pytest.raises(UnexpectedResultError, match=problem) as caught:
+        report()
+    return caught.value.case
+
+
+OTHER = _receipt_with({"category": "printer"})
+
+
+@pytest.mark.parametrize("key", [KEY, "case-9:1", "", "\ud800", b"case-2:2", None])
+def test_a_result_that_names_another_command_is_kept_for_a_person_to_check(key: str) -> None:
+    corrected = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW))
+
+    def report(case: ActionCase) -> ActionCase:
+        return case.done(OTHER, key=key, at=NOW + LIMIT, comment="Done", clock=lambda: NOW + LIMIT)
+
+    checked = _unexpected(lambda: report(corrected), "does not name the current command")
+
+    assert corrected.status is ActionStatus.READY
+    assert checked.status is ActionStatus.WAITING_FOR_REVIEW
+    last = checked.log[-1]
+    assert (last.event, last.receipt) == (ActionEvent.UNEXPECTED, OTHER)
+    assert re.match(
+        r'A person must check this result. It says "done" for the command "', last.comment
+    )
+    assert last.comment.endswith("Done")
+    assert ActionCase.model_validate_json(checked.model_dump_json()) == checked
+    with pytest.raises(ActionStateError, match="already in the log"):
+        report(checked)
+
+
+def test_a_failure_that_names_another_command_is_kept_too() -> None:
+    corrected = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW))
+
+    checked = _unexpected(
+        lambda: corrected.failed(key=KEY, at=NOW + MICROSECOND, comment=LONG_COMMENT),
+        "does not name the current command",
+    )
+
+    assert checked.status is ActionStatus.READY
+    assert checked.log[-1].receipt is None
+    assert len(checked.log[-1].comment) == MAX_COMMENT_LENGTH
+    assert f'"failed" for the command "{KEY}"' in checked.log[-1].comment
+
+
+@pytest.mark.parametrize("early", [timedelta(0), timedelta(seconds=1)])
+def test_a_new_try_with_the_time_of_an_earlier_one_is_kept_for_a_person(early: timedelta) -> None:
+    failed = category_case().failed(key=KEY, at=NOW - early, comment="Timed out")
+
+    checked = _unexpected(
+        lambda: failed.done(RECEIPT, key=KEY, at=NOW - early), "the time of an earlier try"
+    )
+
+    assert checked.status is ActionStatus.WAITING_FOR_REVIEW
+    assert checked.log[-1].receipt == RECEIPT
+
+
+def test_an_action_that_ran_although_it_was_rejected_meanwhile_is_kept() -> None:
+    started = ticket_case().approve(person="user-7", at=NOW).start(at=NOW)
+    rejected = started.reject(person="user-7", at=NOW)
+
+    checked = _unexpected(
+        lambda: rejected.done(RECEIPT, key=TICKET_KEY, at=NOW), "the case is rejected"
+    )
+
+    assert checked.status is ActionStatus.WAITING_FOR_REVIEW
+    assert checked.log[-1].receipt == RECEIPT
+    assert checked.approve(person="user-7", at=NOW).status is ActionStatus.FINISHED
+
+
+def test_the_result_of_a_running_try_is_kept_after_an_unexpected_one() -> None:
+    running = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW)).start(at=NOW + LIMIT)
+    checked = _unexpected(lambda: running.done(OTHER, key=KEY, at=NOW + LIMIT), "current command")
+
+    both = _unexpected(
+        lambda: checked.done(RECEIPT, key=SECOND_KEY, at=NOW + LIMIT),
+        "the case is waiting_for_review",
+    )
+
+    assert [entry.receipt for entry in both.log[-2:]] == [OTHER, RECEIPT]
+
+
+def test_a_second_result_of_an_action_that_is_logged_as_done_changes_nothing() -> None:
+    ran = category_case().done(RECEIPT, key=KEY, at=NOW)
+
+    with pytest.raises(ActionStateError, match="already in the log") as caught:
+        ran.done(RECEIPT, key=KEY, at=NOW + MICROSECOND)
+
+    assert not isinstance(caught.value, UnexpectedResultError)
+
+
+def test_a_case_that_waits_for_approval_still_does_after_an_unexpected_result() -> None:
+    checked = _unexpected(
+        lambda: ticket_case().done(RECEIPT, key="case-9:1", at=NOW), "current command"
+    )
+
+    assert checked.status is ActionStatus.WAITING_FOR_APPROVAL
+    assert checked.approve(person="user-7", at=NOW).status is ActionStatus.READY
+
+
+def test_after_an_unexpected_result_a_person_can_let_the_same_arguments_run() -> None:
+    corrected = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW))
+    checked = _unexpected(
+        lambda: corrected.done(OTHER, key=KEY, at=NOW + MICROSECOND), "current command"
+    )
+
+    again = _corrected(checked).start(at=NOW + LIMIT)
+
+    assert again.command().key == "case-2:3"
+    assert again.command().arguments == {"category": "hardware"}
+
+
+def test_the_text_of_an_error_about_an_unexpected_result_has_no_stored_text() -> None:
+    with pytest.raises(UnexpectedResultError) as caught:
+        category_case().done(_receipt_with({"a": HIDDEN}), key=HIDDEN, at=NOW, comment=HIDDEN)
+
+    assert HIDDEN.strip() not in str(caught.value) + repr(caught.value)
+    assert caught.value.__cause__ is caught.value.__context__ is None
+
+
+def test_a_command_needs_a_try_that_has_started() -> None:
+    case = category_case()
+
+    with pytest.raises(ActionStateError, match="must be started"):
+        case.command()
+    started = case.start(at=NOW)
+    assert started.status is ActionStatus.READY
+    assert started.command().arguments == {"category": "network"}
+    with pytest.raises(ActionStateError, match="must be started"):
+        started.failed(key=KEY, at=NOW, comment="Timed out").command()
+
+
+def test_two_tries_that_start_at_the_same_time_are_different_steps() -> None:
+    case = category_case()
+
+    assert case.start(at=NOW) != case.start(at=NOW)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [ticket_case(), ticket_case().reject(person="user-7", at=NOW)],
+    ids=["waiting", "rejected"],
+)
+def test_only_an_action_that_is_ready_can_start(case: ActionCase) -> None:
+    with pytest.raises(ActionStateError, match="cannot run"):
+        case.start(at=NOW)
+
+
+def _tried(case: ActionCase, steps: int) -> ActionCase:
+    """The case with failed tries up to this number of steps."""
+    key = f"{case.case_id}:1"
+    while len(case.log) < steps:
+        case = case.start(at=NOW).failed(
+            key=key, at=NOW - MICROSECOND * len(case.log), comment="Timed out"
+        )
+    return case
+
+
+def test_the_last_try_leaves_room_for_every_step_that_can_follow() -> None:
+    approved = ticket_case().approve(person="user-7", at=NOW)
+    started = _tried(approved, MAX_STEPS - 4).start(at=NOW)
+
+    checked = _unexpected(
+        lambda: started.reject(person="user-7", at=NOW).done(RECEIPT, key=TICKET_KEY, at=NOW),
+        "rejected",
+    )
+
+    assert len(checked.approve(person="user-7", at=NOW).log) == MAX_STEPS
+
+
+def test_a_try_without_room_for_its_result_is_refused_before_it_runs() -> None:
+    full = _tried(category_case(), MAX_STEPS - 3)
+
+    with pytest.raises(ActionLimitError, match="at most 100 steps and 4000000 bytes"):
+        full.start(at=NOW)
+    with pytest.raises(ActionStateError, match="must be started"):
+        full.command()
+    assert full.reject(person="user-7", at=NOW).status is ActionStatus.REJECTED
+
+
+def test_a_correction_that_could_never_run_is_refused() -> None:
+    def ran(steps: int) -> ActionCase:
+        tried = _tried(category_case(), steps - 2)
+        return tried.start(at=NOW).done(RECEIPT, key=KEY, at=NOW)
+
+    assert _corrected(ran(MAX_STEPS - 5)).start(at=NOW + LIMIT).command().key == SECOND_KEY
+    with pytest.raises(ActionLimitError):
+        _corrected(ran(MAX_STEPS - 3))
+    assert ran(MAX_STEPS - 3).approve(person="user-7", at=NOW).status is ActionStatus.FINISHED
+
+
+# Each part as large as it can be. An emoji takes 12 bytes in JSON and 4 in a text column.
+LARGEST = ActionReceipt.model_validate(
+    {
+        "ref": dict.fromkeys(("source", "instance", "source_id"), "😀" * 9000),
+        "already_done": False,
+        "previous": _previous(MAX_PREVIOUS_BYTES),
+        "values_left_out": {"count": 10**9, "places": ["😀" * 100] * 10},
+    }
+)
+
+
+def _largest_result(case: ActionCase, version: int) -> ActionCase:
+    return case.done(
+        LARGEST, key=f"{case.case_id}:{version}", at=NOW + LIMIT, comment="😀" * MAX_COMMENT_LENGTH
+    )
+
+
+def test_the_room_for_a_result_and_a_decision_is_large_enough_for_any() -> None:
+    ran = _largest_result(category_case(), 1)
+    closed = ran.approve(
+        person="é" * (MAX_PERSON_BYTES // 2), at=NOW + LIMIT, comment="😀" * MAX_COMMENT_LENGTH
+    )
+
+    receipt = ran.log[-1].receipt
+    assert receipt is not None
+    assert receipt.previous is not None
+    for entry, room in (
+        (ran.log[-1], action_limits._MAX_SMALL_RESULT_BYTES + MAX_PREVIOUS_BYTES),
+        (closed.log[-1], action_limits._MAX_CLOSING_BYTES),
+    ):
+        assert room * 0.95 < action_limits._stored_bytes_of_step(entry) <= room
+
+
+def test_the_largest_proposal_has_room_for_a_try() -> None:
+    evidence = RecordEvidence(
+        record=EVIDENCE.record.model_copy(
+            update={
+                "ref": SourceRef(source="😀" * 63, instance="😀" * 63, source_id="😀" * 512),
+            }
+        )
+    )
+    case = _propose(
+        case_id="x" * MAX_CASE_ID_BYTES,
+        reason="😀" * MAX_REASON_LENGTH,
+        arguments=_subject(MAX_ARGUMENTS_BYTES),
+        evidence=(evidence,) * MAX_CITATIONS,
+    )
+
+    assert case.approve(person="user-7", at=NOW).start(at=NOW).command()
+
+
+def _with_a_large_result_to_check(case: ActionCase) -> ActionCase:
+    return _unexpected(
+        lambda: case.start(at=NOW + LIMIT).done(
+            LARGEST,
+            key=f"case-9:{len(case.log)}",
+            at=NOW + LIMIT,
+            comment="😀" * MAX_COMMENT_LENGTH,
+        ),
+        "current command",
+    )
+
+
+def _corrected_with_large_parts(case: ActionCase) -> ActionCase:
+    return case.correct(
+        SET_CATEGORY,
+        person="x" * MAX_PERSON_BYTES,
+        at=NOW + LIMIT,
+        arguments={"category": "x" * (MAX_ARGUMENTS_BYTES - 50)},
+        comment="😀" * MAX_COMMENT_LENGTH,
+    )
+
+
+def test_a_case_of_large_results_stays_within_the_size_and_can_be_closed() -> None:
+    case, results = _with_a_large_result_to_check(category_case()), 1
+    while results < MAX_STEPS and _has_room(_corrected_with_large_parts, case):
+        # Whatever can be approved or corrected can also run.
+        case = _with_a_large_result_to_check(_corrected_with_large_parts(case))
+        results += 1
+
+    closed = case.approve(person="user-7", at=NOW + LIMIT, comment="😀" * MAX_COMMENT_LENGTH)
+    assert results > 4
+    assert closed.status is ActionStatus.FINISHED
+    assert action_limits.stored_bytes(closed) <= MAX_CASE_BYTES
+
+
+def _started(case: ActionCase) -> ActionCase:
+    return case.start(at=NOW)
+
+
+def _has_room(take_step: Callable[[ActionCase], ActionCase], case: ActionCase) -> bool:
+    try:
+        take_step(case)
+    except ActionLimitError:
+        return False
+    return True
+
+
+def test_the_size_limit_is_checked_to_the_byte(monkeypatch: pytest.MonkeyPatch) -> None:
+    case = category_case()
+    needed = (
+        action_limits.stored_bytes(case)
+        + 4 * action_limits._row_bytes(case)
+        + action_limits._MAX_SMALL_RESULT_BYTES
+        + MAX_PREVIOUS_BYTES
+        + 2 * action_limits._MAX_CLOSING_BYTES
+        + action_limits._START_COMMENT_BYTES
+    )
+
+    monkeypatch.setattr(action_limits, "MAX_CASE_BYTES", needed)
+    assert case.start(at=NOW).command()
+    monkeypatch.setattr(action_limits, "MAX_CASE_BYTES", needed - 1)
+    with pytest.raises(ActionLimitError):
+        case.start(at=NOW)
+
+
+def _with_steps(case: ActionCase, count: int) -> ActionCase:
+    """The case with failures that an older version logged without a limit."""
+    failure = {"event": "failed", "at": NOW, "comment": "Timed out"}
+    stored = case.model_dump()
+    return ActionCase.model_validate(stored | {"log": (*stored["log"], *[failure] * count)})
+
+
+def test_a_case_from_before_the_limit_of_steps_takes_a_result_but_no_new_try() -> None:
+    case = _with_steps(category_case(), 200)
+
+    with pytest.raises(ActionLimitError):
+        case.start(at=NOW)
+    ran = case.done(RECEIPT, key=KEY, at=NOW + MICROSECOND)
+    assert ran.status is ActionStatus.WAITING_FOR_REVIEW
+    assert ran.approve(person="user-7", at=NOW + LIMIT).status is ActionStatus.FINISHED
+    assert case.failed(key=KEY, at=NOW + MICROSECOND, comment="No").status is ActionStatus.READY
+    assert case.reject(person="user-7", at=NOW).status is ActionStatus.REJECTED
+
+
+def test_a_proposal_from_before_the_size_limit_can_be_rejected_but_not_approved() -> None:
+    stored = ticket_case().model_dump()
+    (proposed,) = stored["log"]
+    large = proposed | {"arguments": {"subject": "x" * MAX_CASE_BYTES}}
+    case = ActionCase.model_validate(stored | {"log": (large,)})
+
+    with pytest.raises(ActionLimitError):
+        case.approve(person="user-7", at=NOW)
+    assert case.reject(person="user-7", at=NOW).status is ActionStatus.REJECTED
+
+
+def test_a_failure_of_a_running_try_is_kept_after_an_unexpected_result() -> None:
+    running = _corrected(category_case().done(RECEIPT, key=KEY, at=NOW)).start(at=NOW + LIMIT)
+    checked = _unexpected(lambda: running.done(OTHER, key=KEY, at=NOW + LIMIT), "current command")
+
+    both = _unexpected(
+        lambda: checked.failed(key=SECOND_KEY, at=NOW + LIMIT, comment="Refused"),
+        "the case is waiting_for_review",
+    )
+
+    assert both.log[-1].comment.endswith("Refused")
+
+
+def test_an_unexpected_result_sent_again_with_another_comment_does_not_reopen_the_case() -> None:
+    rejected = ticket_case().approve(person="user-7", at=NOW).reject(person="user-7", at=NOW)
+    checked = _unexpected(
+        lambda: rejected.done(RECEIPT, key=TICKET_KEY, at=NOW, comment="First"), "rejected"
+    )
+    closed = checked.approve(person="user-7", at=NOW)
+
+    with pytest.raises(ActionStateError, match="already in the log"):
+        closed.done(RECEIPT, key=TICKET_KEY, at=NOW, comment="Second")
+
+
+def test_an_action_that_ran_without_approval_is_kept_for_a_person_to_check() -> None:
+    checked = _unexpected(
+        lambda: ticket_case().done(RECEIPT, key=TICKET_KEY, at=NOW), "waiting_for_approval"
+    )
+
+    assert checked.status is ActionStatus.WAITING_FOR_APPROVAL
+    assert checked.log[-1].receipt == RECEIPT

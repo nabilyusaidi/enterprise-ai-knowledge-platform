@@ -15,7 +15,7 @@ No page of the platform shows the text yet. Until that is built (#115), only the
 
 - Install an NVIDIA driver of version 595 or newer. `nvidia-smi` shows the version. The image uses CUDA 13.2. CUDA 13 as a whole needs 580, but the settings of this image ask for a driver with CUDA 13.2, and its exceptions for older drivers do not name GeForce cards such as the RTX 3060. With an older driver, the container probably stops with "unsatisfied condition: cuda>=13.2". On Windows with WSL, install the driver in Windows only.
 - Docker must be able to use the GPU. `docker info` lists `nvidia` under "Runtimes".
-- Stop other programs that use the GPU, such as the [embedding server](embeddings.md).
+- Stop other programs that use the GPU. `nvidia-smi` lists them.
 - Leave room on the disk for the image and the model. Their sizes were not measured.
 
 ## Start
@@ -105,7 +105,7 @@ Without `MODEL_URL`, no model is used, and that is not an error. Nothing but the
 | `MODEL_MAX_CALLS` | Most calls for one explanation. Default `2`, from 1 to 3. Only a fault that can pass is tried again |
 | `MODEL_TIME_LIMIT_SECONDS` | Time for one explanation, with all its calls. Default `60`, from 5 to 300 |
 
-The defaults are start values. The questions for all 16 building cases have 8,000 to 26,000 characters. A person has to read the explanations of at least 15 of them (#115). How long an answer takes on this GPU is not known.
+The defaults are start values. The questions for all 16 building cases have 10,000 to 27,500 characters, so the limit is close. A person has to read the explanations of at least 15 of them (#115). How long an answer takes on this GPU is not known.
 
 ## The platform in a container, or a model on another computer
 

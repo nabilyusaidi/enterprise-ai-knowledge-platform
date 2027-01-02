@@ -54,6 +54,7 @@ def test_accepts_valid_messages(message: str, tmp_path: Path) -> None:
         "feat: add keyword search",
         "feature(retrieval): add keyword search",
         "feat(search): add keyword search",
+        "feat(embedding): add a model",
         "feat(retrieval):add keyword search",
         "feat(retrieval): ",
         "feat(retrieval):  add keyword search",
