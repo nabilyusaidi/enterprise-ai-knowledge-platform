@@ -26,7 +26,6 @@ from knowledge_platform.packs.wazuh.checks import (
 )
 from knowledge_platform.packs.wazuh.mapping import ACTIVITIES
 from knowledge_platform.packs.wazuh.surroundings import (
-    Hours,
     PlannedKind,
     PlannedWork,
     Surroundings,
@@ -112,9 +111,7 @@ class Scene:
             and source is not None
             and self.is_usual_source(name, source)
             and account.uses(record.fields["machine"])
-            and is_within(
-                account.hours, record.occurred_at.astimezone(self.surroundings.time_zone)
-            )
+            and account.hours.include(record.occurred_at.astimezone(self.surroundings.time_zone))
         )
 
     def is_outside(self, address: str) -> bool:
@@ -149,12 +146,6 @@ class Scene:
             (work for work in self.surroundings.planned if self._explains(work, record)), None
         )
 
-    def is_in_hours(self, work: PlannedWork, moment: datetime) -> bool:
-        local = moment.astimezone(self.surroundings.time_zone)
-        return (not work.weekdays or local.weekday() in work.weekdays) and is_within(
-            work.hours, local
-        )
-
     def trusted_commands(self, record: Record) -> list[TrustedCommand]:
         """What trusted administrators did on the machine in the minutes before the alert."""
         commands = between(
@@ -179,7 +170,7 @@ class Scene:
         fields = record.fields
         if work.machines and fields["machine"] not in work.machines:
             return False
-        if not self.is_in_hours(work, record.occurred_at):
+        if not self.surroundings.is_in_hours(work, record.occurred_at):
             return False
         activity = fields.get("activity")
         if work.kind is PlannedKind.SOFTWARE_UPDATE:
@@ -196,11 +187,6 @@ class Scene:
         return fields["account"] == work.account and (
             activity == SIGN_IN or activity in FAILURE_ACTIVITIES
         )
-
-
-def is_within(hours: Hours, local: datetime) -> bool:
-    """Both ends count as whole minutes: 23:59:30 is within 00:00 to 23:59."""
-    return hours.start <= local.time().replace(second=0, microsecond=0) <= hours.end
 
 
 def between(records: Sequence[Record], start: datetime, end: datetime) -> Sequence[Record]:

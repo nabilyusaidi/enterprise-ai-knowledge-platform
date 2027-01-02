@@ -64,6 +64,8 @@ USUAL_ORDER = [
     "takeover_signs",
     "on_source",
     "on_source_attempts",
+    "who_acted",
+    "was_planned",
 ]
 
 
