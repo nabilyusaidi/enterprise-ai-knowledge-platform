@@ -536,7 +536,7 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 
 | `CheckPlan` part | Example |
 | --- | --- |
-| `facts`: read from the record itself, without a search | "The address is inside our network" |
+| `facts`: read from the record itself or from `earlier`, without a search | "The address is inside our network" |
 | `searches`: a `RecordQuery` or a `RecordCount` | Alerts from the same address in the last 30 days |
 
 - **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The result says the check did not apply. It is never left out without a word.
@@ -663,7 +663,8 @@ checked.claims, checked.removed
 - **A value is everything in quotes, and every word that is more than English letters**, such as an address or a number. A common number word ("six", "fourth", "first", "threefold") fails the check, unless the evidence holds that word. So does a number after a dash or a minus sign, unless the evidence holds the two together with an ordinary hyphen, as in `-5`.
 - **A claim is one line.** A line break, a tab, or another control or hidden character fails the check.
 - **Capitals count**, with one exception: "Tomas's" fits the one-word value `tomas` of a cited alert, unless an alert in the investigation has the value `Tomas`.
-- **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
+- **A whole value of a cited alert counts.** For a cited check that ran in full, these count: its name, the number of results, the values of what it found, the words of its facts, the text filters, the time range and the time it is known up to. Numbers in the question or the filters of a check do not count, also not a rule number, because a wrong count could match them.
+- **A text in quotes in a fact counts only as a whole**, never by its words, and only when it is one word or the whole value of an alert. So a check must quote every text of another record as Python's `repr` does.
 - **A check that did not run in full lends no values** to a claim that also cites an alert.
 
 ### Saved evidence

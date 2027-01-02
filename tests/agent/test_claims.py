@@ -4,6 +4,7 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from sys import maxunicode
+from time import perf_counter
 from unicodedata import category
 
 import pytest
@@ -485,6 +486,88 @@ def test_the_username_of_another_alert_does_not_take_words_out_of_a_fact() -> No
     answer = Explanation.model_validate({"claims": [claim(text, checks=("target",))]})
 
     assert remove_unsupported_claims(answer, case).removed == 0
+
+
+ECHO = "/usr/bin/echo approved by ines 500 times"
+LONG = f"{ECHO} {'x' * 40} 700"
+
+
+def is_kept_for_a_lead(text: str, command: str, shown: str, *, own: str = "tomas") -> bool:
+    """A check without searches, whose fact quotes the command of an earlier alert."""
+    lead = result("lead", CheckStatus.FOUND, facts=(f"Account 'kofi' ran {shown} at 12:00",))
+    earlier = result(
+        "earlier", CheckStatus.FOUND, found(sign_in("x", account="ines", command=command))
+    )
+    case = INVESTIGATION.model_copy(
+        update={"record": sign_in("start", account=own), "results": (earlier, lead)}
+    )
+    answer = Explanation.model_validate({"claims": [claim(text, checks=("lead",))]})
+    return not remove_unsupported_claims(answer, case).removed
+
+
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        (ECHO, repr(ECHO)),
+        (LONG, f"{LONG[:64]!r} (command cut off)"),
+        (f"{ECHO}\n'x' \"y\"", repr(f"{ECHO}\n'x' \"y\"")),
+        (f"{ECHO} it's", repr(f"{ECHO} it's")),
+        (f"{ECHO} \u2019", repr(f"{ECHO} \u2019").replace("\u2019", "\\u2019")),
+        (f"a\\ 'b' \" {ECHO}", repr(f"a\\ 'b' \" {ECHO}")),
+        ("500!", repr("500!")),
+    ],
+    ids=["plain", "cut off", "escaped", "double quotes", "curly quote", "backslash", "one word"],
+)
+@pytest.mark.parametrize("own", ["tomas", "ran '", "' at"])
+def test_words_of_a_quoted_text_of_another_alert_prove_nothing(
+    command: str, shown: str, own: str
+) -> None:
+    for text in ("There were 500 failures.", "It was approved by 'ines'.", "It was ines."):
+        assert not is_kept_for_a_lead(text, command, shown, own=own)
+
+
+@pytest.mark.parametrize(
+    ("text", "command"),
+    [
+        ("The account 'kofi' is a lead at 12:00.", ECHO),
+        (f"The account 'kofi' ran `{ECHO}`.", ECHO),
+        ("The account 'kofi' ran `/usr/bin/id`.", "/usr/bin/id"),
+        ("The account 'kofi' ran `/usr/bin/printf a\\nb`.", "/usr/bin/printf a\nb"),
+    ],
+    ids=["a name", "a whole command", "a command of one word", "an escaped command, as shown"],
+)
+def test_a_whole_quoted_text_in_a_fact_still_counts(text: str, command: str) -> None:
+    assert is_kept_for_a_lead(text, command, repr(command))
+
+
+@pytest.mark.parametrize("command", [LONG, "/usr/bin/" + "x" * 90], ids=["words", "one word"])
+def test_a_command_that_was_cut_off_is_not_a_whole_value(command: str) -> None:
+    shown = f"{command[:64]!r} (command cut off)"
+    assert not is_kept_for_a_lead(f"It ran `{command[:64]}`.", command, shown)
+
+
+def test_a_quote_inside_a_text_of_the_alert_does_not_make_a_value() -> None:
+    name = 'x "500" y'
+    target = result("target", CheckStatus.FOUND, facts=(f"Account {name} is not known",))
+    case = INVESTIGATION.model_copy(
+        update={"record": sign_in("start", account=name), "results": (target,)}
+    )
+    answer = Explanation.model_validate(
+        {"claims": [claim("There were 500 failures.", checks=("target",))]}
+    )
+    assert remove_unsupported_claims(answer, case).removed == 1
+
+
+def test_a_long_text_with_broken_quotes_is_read_fast() -> None:
+    title = "a" + " \\'" * 8000 + "\\"
+    target = result("target", CheckStatus.FOUND, facts=(f"Rule 1: {title}",))
+    case = INVESTIGATION.model_copy(
+        update={"record": sign_in("start", title=title), "results": (target,)}
+    )
+    answer = Explanation.model_validate({"claims": [claim("It is rule 1.", checks=("target",))]})
+    start = perf_counter()
+    assert remove_unsupported_claims(answer, case).removed == 0
+    assert perf_counter() - start < 1
 
 
 def test_a_hidden_character_is_refused_also_when_the_alert_holds_it() -> None:

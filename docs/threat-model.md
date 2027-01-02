@@ -5,7 +5,7 @@
 
 What an attacker could try, what stops it today, and what is missing. It covers the design of decision record [0009](decisions/0009-ask-wazuh-directly.md): the platform asks Wazuh directly, with each person's own login.
 
-**Today** there is a database, a worker, an embedding server that nothing uses, the live search of #124 and an API with a health check, a sign-in and a sign-out. Code can run the checks on an alert and suggest a verdict (#113), but no route uses it yet. Every other request needs a session. There is no language model or approval screen.
+**Today** there is a database, a worker, the live search of #124 and an API with a health check, a sign-in and a sign-out. Code can run the checks on an alert and suggest a verdict (#113), but no route uses it yet. Every other request needs a session. There is no language model or approval screen.
 
 The repository is public, so a weakness that someone outside could use against a running system is written here only after it is fixed or accepted.
 
@@ -78,15 +78,6 @@ They want alerts and evidence, a person's Wazuh login, a false verdict or approv
 | D6 | D | A slow or very large search blocks the platform | `stops_a_slow_query`, `a_search_that_is_too_large_is_refused` | Test |
 | D7 | D | A very large alert fills the database as evidence | A size limit is missing | #91 |
 | D8 | I | A person who lost access reads an alert in a saved action or report | `a_person_needs_every_label` uses old labels. Wazuh must be asked again, in one function for all evidence | #117, #114 |
-
-### Embedding server
-
-The platform has no code that calls it any more. #125 removes the server too.
-
-| # | Kind | Threat | Today and missing | Result |
-| --- | --- | --- | --- | --- |
-| E1 | I | Document text leaves the machine | `the_server_is_optional_private_limited_and_keeps_its_files`. The platform sends it nothing. The server itself can reach the internet | Test, #125 |
-| E2 | T | Another image or model is loaded | `the_image_and_the_model_have_a_fixed_version` | Test |
 
 ### Language model
 
@@ -193,12 +184,12 @@ STRIDE is the "Kind" column. The [OWASP Top 10 for LLM Applications 2026](https:
 | LLM01 Prompt injection | P1 to P7 |
 | LLM02 Sensitive information disclosure | S1, M3, P4 |
 | LLM03 Excessive agency | M1, P3 |
-| LLM04 Supply chain | E2, M5, C1, C2 |
+| LLM04 Supply chain | M5, C1, C2 |
 | LLM05 Data and model poisoning | S6, P6, P7. We train no model |
 | LLM06 Unbounded consumption | M4, A6 |
 | LLM07 Misinformation | M2, P2 |
 | LLM08 Hidden context exposure | A8. Our instructions hold no secret |
-| LLM09 Vector and embedding weaknesses | E1 and E2, until #125 |
+| LLM09 Vector and embedding weaknesses | Nothing to cover: the platform makes and stores no embeddings |
 | LLM10 Improper output handling | P4, P5, D3 |
 
 ## New issues

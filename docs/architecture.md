@@ -1,8 +1,8 @@
 # Architecture
 
 - **Status:** Accepted
-- **Last updated:** 2027-01-01
-- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts, the document search and the embeddings. This document describes the present code, and is updated with each step. The code for the document search and the embeddings is gone. Their tables are still in the database, and nothing uses them (#125)
+- **Last updated:** 2027-01-02
+- **About to change:** record [0009](decisions/0009-ask-wazuh-directly.md) removes the copy of the alerts. This document describes the present code, and is updated with each step. The document search and the embeddings, which the same record removes, are gone with their tables and their server (#125)
 
 This document describes how the platform is built: its layers, how data moves through them, where each layer stops, and which parts are shared between use cases. Choices still open are marked as proposed or listed under [Open items](#open-items).
 
@@ -113,7 +113,8 @@ Ingestion stores each item once. A fingerprint of its content (a hash) detects a
 
 **What an older version left in the database** does not stop the worker:
 
-- **Documents, chunks and embeddings** stay in their tables until a later migration removes the tables (#125). An embedding that was still to be made is a mark in the row of its document, not a job, so nothing tries to make it.
+- **Documents, chunks and embeddings** are deleted with their tables by migration 0012. The runbook files are not touched.
+- **The position of the runbooks**, saved by the older worker, stays in its table. Nothing reads it.
 - **A waiting job that reads the runbooks** is tried once, fails with `UnknownSource` in the log, and is removed after 30 days like other failed jobs.
 - **A waiting job of a kind that this version does not know** is never started, and it holds up no other job. It stays in the table.
 
@@ -148,9 +149,9 @@ The Wazuh checklist, in its usual order:
 | 5 | `did_it_work` | Did the same source sign in afterwards? | Sign-ins of the source on all machines, from the alert until now | Yes |
 | 6 | `what_next` | What happened on the machine soon after? | Sign-ins, failures, commands, new accounts, files and software in the next 60 minutes | Yes |
 | 7 | Seen before | What did people decide on earlier alerts of this rule on this machine? | Shown as evidence only, and never changes the suggested verdict (decided on 2027-01-02). Proposed: approved decisions with the same `rule_id` and `machine`, by exact match. See [Earlier decisions](#earlier-decisions-check-7) | No |
-| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning. Shown as the conclusion, after the checks and the verdict, with a link to each file when its base address is set | Yes, in the result. No page shows it yet |
+| 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number). Shown as the conclusion, after the checks and the verdict, with a link to each file when its base address is set | Yes, in the result. No page shows it yet |
 
-Ten more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last five look for reasons against "noise":
+Twelve more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, five look for reasons against "noise" (`serious_alerts` to `on_source_attempts`), and the last two only inform a person:
 
 | Check | Question | How it is answered |
 | --- | --- | --- |
@@ -164,6 +165,8 @@ Ten more checks run after check 6. Some alerts do not name who acted, the first 
 | `takeover_signs` | Was a password or crontab changed, did someone become root with `su`, or did the rootkit check find something? | On the machine, 60 minutes before and after. One search for alerts of rules 5555, 2832, 5303, 510 and 5305, and one for opened sessions (5501) of the account `root` |
 | `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
 | `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
+| `who_acted` | Who made the change? | Only for a new account, a new service, an added, changed or deleted file, and changed software. Read from the alert and from what the earlier checks found. See [Who made a change](#who-made-a-change-and-was-it-planned) |
+| `was_planned` | Was the change planned? | For the same alerts: the planned work in `surroundings.toml` |
 
 - **For an alert about signing in, `did_it_work` runs first**, because whether the attacker got in is the most urgent question. The order is then `did_it_work`, `source_ip`, `rule`, `usual`, `target`, `what_next`, and the rest as above. An alert is about signing in when its `activity` is `login_failed`, `repeated_login_failures` or `login_succeeded`. Every other alert keeps the usual order.
 - **The pack chooses the order for each alert, and the engine follows it.** The order changes no search: `did_it_work` uses nothing from the other checks, and the checks that use its result come later in both orders.
@@ -189,6 +192,23 @@ The result is a suggested verdict with the alerts that prove it, or what was mis
 Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which are read when the checklist is built with their folder, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
+
+### Who made a change, and was it planned
+
+The checks `who_acted` and `was_planned` give facts to a person. They apply to alerts with the `activity` `account_created`, `service_added`, `file_added`, `file_changed`, `file_deleted` or `software_changed`. For every other alert they did not apply.
+
+| Check | Fields it uses |
+| --- | --- |
+| `who_acted` | `activity`, `acting_account` and `machine` of the alert. Of earlier commands: `activity`, `machine`, `acting_account`, `command`. Of earlier sign-ins: `activity`, `machine`, `account`, `source_ip` |
+| `was_planned` | `activity`, `machine` and `log` of the alert, and its time |
+
+- **A person is named only when the alert itself names one**, in `acting_account`. The alerts about a change in `samples/wazuh/alerts/` and in the building cases do not, and file alerts never do.
+- **Otherwise the result says that it is not known.** It then shows administrator commands and sign-ins on that machine as possible leads, not as proof. The time range is that of `just_before`: 60 minutes for commands and 2 hours for sign-ins. For each account, and for each address it signed in from, the newest one is shown, up to three of each kind, and every account comes once before one comes again. The others that were found are counted. A search returns the newest 100, so with more than that an older person can be missing.
+- **Planned work comes from `surroundings.toml`.** Of these changes, that file has a kind only for software updates. For a new account, a new service or a file, the result always says that planned work could not be checked. It says the same for software when no update is listed for that machine.
+- **The result never says that a change was not planned.** A time that does not fit is shown as that, because the list can be incomplete. An update that fits does not show that the change is harmless.
+- **No verdict depends on them.** The rules look at every alert that a check finds, and what was missing for a verdict names every failed check. So these two checks send no request to Wazuh, and a crash becomes a fact in their result. Its status is then still "found". The pattern `automatic_update` was there before and reads the planned work itself.
+- **The price of that:** `who_acted` cannot see whether `just_before` failed. Its text always says that there can be more leads if that check failed or is incomplete.
+- **The claim check does not know that a lead is no proof.** A claim such as "the change was made by 'tomas'" can pass when it cites `who_acted`, because the name is a whole value in the facts. This is the limit under [What code cannot check](#citations). The single words of a command or a longer name in the facts prove nothing: after `echo approved by ines 500 times`, the claim "There were 500 failures" is removed. No model is connected yet.
 
 ### How the verdict is suggested
 
@@ -333,7 +353,7 @@ These three checks and the count of removed claims are built. No model is connec
   - **What a number counts.** An alert of level 5 makes "5 failures" pass, also when there was one failure.
   - **What kind of value it is.** Whoever signs in chooses the username. The username `198.51.100.7` makes that address pass, also when nothing came from it.
 - **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user". The instructions for the model must ask for the quotes.
-- **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does.
+- **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does. This is also true for a text that a check quotes in its facts, and a longer text that was cut off there is not a whole value.
 
 ### Evidence that changes
 
@@ -419,8 +439,6 @@ The code runs as two processes from one codebase (decision record [0002](decisio
 | --- | --- | --- |
 | API | Layers 5, 6 and 7 for requests a person is waiting for: questions, approvals | Must answer in seconds |
 | Worker | Layers 2 and 3: pulling records from sources. Also investigation jobs (layer 6) and approved actions (layer 2), both proposed | Work that takes minutes, such as the first read of a source |
-
-The embedding model runs in a server of its own, on the GPU ([0008](decisions/0008-embedding-model.md)). Neither process can call it, and #125 removes it.
 
 Both share PostgreSQL (layer 4), which also holds the job table. The API hands work to the worker by adding a job; no message broker is used. Job claiming must be safe when more than one worker runs.
 

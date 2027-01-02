@@ -1,6 +1,6 @@
 """What the rules know about the network besides the alerts: machines, accounts, planned work."""
 
-from datetime import time
+from datetime import datetime, time
 from enum import StrEnum
 from ipaddress import IPv4Network, IPv6Network, ip_address
 from typing import Annotated, Self
@@ -26,6 +26,10 @@ class Hours(ReadOnlyModel):
         if self.start >= self.end:
             raise ValueError("the end must be later than the start")
         return self
+
+    def include(self, local: datetime) -> bool:
+        """Both ends count as whole minutes: 23:59:30 is within 00:00 to 23:59."""
+        return self.start <= local.time().replace(second=0, microsecond=0) <= self.end
 
 
 class _Asset(ReadOnlyModel):
@@ -94,6 +98,12 @@ class Surroundings(ReadOnlyModel):
     machines: tuple[Machine, ...]
     accounts: tuple[Account, ...]
     planned: tuple[PlannedWork, ...] = ()
+
+    def is_in_hours(self, work: PlannedWork, moment: datetime) -> bool:
+        local = moment.astimezone(self.time_zone)
+        return (not work.weekdays or local.weekday() in work.weekdays) and work.hours.include(
+            local
+        )
 
     def is_inside(self, address: str) -> bool:
         return any(ip_address(address) in network for network in self.networks)
