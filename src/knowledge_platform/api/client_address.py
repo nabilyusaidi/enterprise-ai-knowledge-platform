@@ -52,10 +52,12 @@ class TrustNamedProxies:
             return False
         client = _read_or_keep(scope["client"][0])
         header = ",".join(Headers(scope=scope).getlist("x-forwarded-for"))
-        forwarded = [_read_or_keep(_without_port(part.strip())) for part in header.split(",")]
+        forwarded = [part.strip() for part in header.split(",")]
         # Somebody behind a named proxy can write its address too. The proxy adds the sender last,
         # and that is never the proxy itself.
-        return client in (forwarded[-1:] if client in self._proxies else forwarded)
+        compared = forwarded[-1:] if client in self._proxies else forwarded
+        # uvicorn leaves out a port, but takes over a damaged address as it is.
+        return any(client in (_read_or_keep(_without_port(part)), part) for part in compared)
 
 
 def client_address(connection: HTTPConnection) -> str:

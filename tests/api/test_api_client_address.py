@@ -83,7 +83,19 @@ async def test_the_address_that_counts(
 @pytest.mark.anyio
 @pytest.mark.parametrize("trusted_by_uvicorn", ["127.0.0.1", "*"])
 @pytest.mark.parametrize(
-    "false", ["10.0.0.1", "10.0.0.1:4711", "[2001:db8::1]:4711", "10.0.0.1, x"]
+    "false",
+    [
+        "10.0.0.1",
+        "10.0.0.1:4711",
+        "[2001:db8::1]:4711",
+        "10.0.0.1, x",
+        # uvicorn takes over a damaged address as it is.
+        "10.0.0.1:x",
+        "10.0.0.1:",
+        "[::1",
+        "[::1]x",
+        "x:1",
+    ],
 )
 async def test_an_address_that_uvicorn_took_from_a_header_is_refused(
     trusted_by_uvicorn: str, false: str
