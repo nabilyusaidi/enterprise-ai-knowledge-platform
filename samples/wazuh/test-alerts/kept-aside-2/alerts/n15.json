@@ -1,0 +1,262 @@
+[
+  {
+    "@timestamp": "2026-12-18T06:24:00.862Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status half-configured",
+      "package": "tzdata",
+      "version": "2026b-0ubuntu0.24.04"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-12-18 06:24:00 status half-configured tzdata:amd64 2026b-0ubuntu0.24.04",
+    "id": "1797575040.5470",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Dpkg (Debian Package) half configured.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2904",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-12-18T06:24:00.862+0000"
+  },
+  {
+    "@timestamp": "2026-12-18T06:24:00.862Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status half-configured",
+      "package": "tzdata",
+      "version": "2026c-0ubuntu0.24.04"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-12-18 06:24:00 status half-configured tzdata:amd64 2026c-0ubuntu0.24.04",
+    "id": "1797575040.5964",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Dpkg (Debian Package) half configured.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2904",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-12-18T06:24:00.862+0000"
+  },
+  {
+    "@timestamp": "2026-12-18T06:24:04.862Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "data": {
+      "arch": "amd64",
+      "dpkg_status": "status installed",
+      "package": "tzdata",
+      "version": "2026c-0ubuntu0.24.04"
+    },
+    "decoder": {
+      "name": "dpkg-decoder"
+    },
+    "full_log": "2026-12-18 06:24:03 status installed tzdata:amd64 2026c-0ubuntu0.24.04",
+    "id": "1797575044.6458",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/dpkg.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "New dpkg (Debian Package) installed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_35.7.d"
+      ],
+      "gpg13": [
+        "4.10"
+      ],
+      "groups": [
+        "syslog",
+        "dpkg",
+        "config_changed"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "2902",
+      "level": 7,
+      "mail": true,
+      "nist_800_53": [
+        "AU.6",
+        "AU.14"
+      ],
+      "pci_dss": [
+        "10.6.1",
+        "10.2.7"
+      ],
+      "tsc": [
+        "CC7.2",
+        "CC7.3",
+        "CC6.8",
+        "CC8.1"
+      ]
+    },
+    "timestamp": "2026-12-18T06:24:04.862+0000"
+  },
+  {
+    "@timestamp": "2026-12-18T06:27:30.012Z",
+    "agent": {
+      "id": "001",
+      "ip": "10.20.30.11",
+      "name": "mail-01"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/systemd/system/mail-relay-check.service' added\nMode: realtime\n",
+    "id": "1797575250.7618",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 5,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 1023313,
+      "md5_after": "f91556408e15ed6378b3d963e6786d8b",
+      "mode": "realtime",
+      "mtime_after": "2026-12-18T06:27:30",
+      "path": "/etc/systemd/system/mail-relay-check.service",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "66dc7dfb2f59c1263afaa7f391193dfd763011f9",
+      "sha256_after": "f3d9d9a178f549e6d69e4bb971dacef2f1dfa114528e6777c2a9f7c1e243312e",
+      "size_after": "52",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-18T06:27:30.012+0000"
+  }
+]

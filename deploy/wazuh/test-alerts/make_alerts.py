@@ -1,8 +1,11 @@
 """Makes the test alerts from the hand-written cases, with a temporary Wazuh server.
 
-Usage: uv run python deploy/wazuh/test-alerts/make_alerts.py            makes and saves all cases
-       uv run python deploy/wazuh/test-alerts/make_alerts.py --check    only reads the cases
-       uv run python deploy/wazuh/test-alerts/make_alerts.py --case b01 shows one case
+Usage: uv run python deploy/wazuh/test-alerts/make_alerts.py
+
+    (nothing)         makes and saves all cases
+    --part building   makes and saves only the cases of one part
+    --check           only reads the cases
+    --case b01        shows one case
 
 Each machine of a case gets its own container, without a network, which is removed afterwards.
 The lab is not used. Nothing is saved unless every case succeeds.
@@ -453,11 +456,14 @@ def _play_one(case_id: str, plan: Plan, servers: Servers) -> Mapping[str, object
 
 
 def save(cases: list[Case], made: Mapping[str, CaseAlerts], folder: Path) -> None:
-    """Replaces the alerts of both parts. Everything is written before anything is replaced."""
+    """Replaces the alerts of each part that has a case here, and leaves the other parts alone.
+
+    Everything is written before anything is replaced.
+    """
     run = uuid.uuid4().hex[:8]
     ready = []
     try:
-        for part in PARTS:
+        for part in dict.fromkeys(case.part for case in cases):
             members = [case for case in cases if case.part == part]
             alerts, index, evidence = (
                 folder / part / f"{name}.{run}.new" for name in ("alerts", "index", "evidence")
@@ -545,11 +551,12 @@ def describe(made: CaseAlerts) -> str:
 
 def run(arguments: argparse.Namespace, folder: Path, servers: Servers) -> int:
     machines = read_machines(folder / "assets.csv")
-    cases = read_cases(folder)
+    cases = [case for case in read_cases(folder) if arguments.part in (None, case.part)]
     if arguments.case:
         cases = [case for case in cases if case.id == arguments.case]
         if not cases:
-            raise ValueError(f"there is no case {arguments.case}")
+            place = f" in {arguments.part}" if arguments.part else ""
+            raise ValueError(f"there is no case {arguments.case}{place}")
     if arguments.check:
         read_plans(cases)
         sys.stdout.write(f"{len(cases)} cases are correct\n")
@@ -580,6 +587,7 @@ def _interrupt(_signal: int, _frame: object) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Make the test alerts from the written cases.")
     parser.add_argument("--case", help="show the alerts of one case, without saving")
+    parser.add_argument("--part", choices=PARTS, help="only the cases of this part")
     parser.add_argument("--check", action="store_true", help="only read the cases")
     parser.add_argument("--folder", type=Path, default=CASES_FOLDER, help="where the cases are")
     arguments = parser.parse_args()

@@ -1,0 +1,719 @@
+[
+  {
+    "@timestamp": "2026-12-08T15:10:00.912Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "svc-deploy",
+      "srcip": "10.20.30.13",
+      "srcport": "58496"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-12-08T15:10:00.000000+00:00 web-01 sshd[6163]: Accepted publickey for svc-deploy from 10.20.30.13 port 58496 ssh2: ED25519 SHA256:973afef6c31d45e1adc14349ad6c73b61ab907be2ec",
+    "id": "1796742600.5463",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-08T15:10:00.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T15:10:00.912+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T15:10:00.913Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "svc-deploy",
+      "srcuser": "svc-deploy",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-08T15:10:00.002000+00:00 web-01 sshd[6163]: pam_unix(sshd:session): session opened for user svc-deploy(uid=1006) by svc-deploy(uid=0)",
+    "id": "1796742600.5992",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-08T15:10:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T15:10:00.913+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T15:10:26.912Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "svc-deploy"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-08T15:10:25.002000+00:00 web-01 sshd[6163]: pam_unix(sshd:session): session closed for user svc-deploy",
+    "id": "1796742626.6451",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-08T15:10:25.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T15:10:26.912+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T16:05:01.913Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "svc-deploy",
+      "srcip": "192.0.2.140",
+      "srcport": "43151"
+    },
+    "decoder": {
+      "name": "sshd",
+      "parent": "sshd"
+    },
+    "full_log": "2026-12-08T16:05:00.000000+00:00 web-01 sshd[19363]: Accepted password for svc-deploy from 192.0.2.140 port 43151 ssh2",
+    "id": "1796745901.6849",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-08T16:05:00.000000+00:00"
+    },
+    "rule": {
+      "description": "sshd: authentication success.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.1",
+        "7.2"
+      ],
+      "groups": [
+        "syslog",
+        "sshd",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5715",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078",
+          "T1021"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access",
+          "Lateral Movement"
+        ],
+        "technique": [
+          "Valid Accounts",
+          "Remote Services"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T16:05:01.913+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T16:05:01.913Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "svc-deploy",
+      "srcuser": "svc-deploy",
+      "uid": "0"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-08T16:05:00.002000+00:00 web-01 sshd[19363]: pam_unix(sshd:session): session opened for user svc-deploy(uid=1006) by svc-deploy(uid=0)",
+    "id": "1796745901.7318",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-08T16:05:00.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T16:05:01.913+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T16:06:12.407Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/systemd/system/web-cache-sync.service' added\nMode: realtime\n",
+    "id": "1796745972.7778",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 4,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 1015901,
+      "md5_after": "78c9778797111da6b7fb64fb3679969f",
+      "mode": "realtime",
+      "mtime_after": "2026-12-08T16:06:12",
+      "path": "/etc/systemd/system/web-cache-sync.service",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "b0afa6f399aefadefb0e07c5a7246ea57b8b8eca",
+      "sha256_after": "bb31ec56615a9e68094c2705c4c8bb67d88d75f0b9b73f4643abf44ad693e4a4",
+      "size_after": "41",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-08T16:06:12.407+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T16:06:13.913Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "command": "/usr/bin/tee /etc/systemd/system/web-cache-sync.service",
+      "dstuser": "root",
+      "pwd": "/home/svc-deploy",
+      "srcuser": "svc-deploy"
+    },
+    "decoder": {
+      "ftscomment": "First time user executed the sudo command",
+      "name": "sudo",
+      "parent": "sudo"
+    },
+    "full_log": "2026-12-08T16:06:12.000000+00:00 web-01 sudo: svc-deploy : PWD=/home/svc-deploy ; USER=root ; COMMAND=/usr/bin/tee /etc/systemd/system/web-cache-sync.service",
+    "id": "1796745973.8476",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-12-08T16:06:12.000000+00:00"
+    },
+    "rule": {
+      "description": "First time user executed sudo.",
+      "firedtimes": 2,
+      "groups": [
+        "syslog",
+        "sudo"
+      ],
+      "id": "5403",
+      "level": 4,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1548.003"
+        ],
+        "tactic": [
+          "Privilege Escalation",
+          "Defense Evasion"
+        ],
+        "technique": [
+          "Sudo and Sudo Caching"
+        ]
+      }
+    },
+    "timestamp": "2026-12-08T16:06:13.913+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T16:06:13.913Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "root",
+      "srcuser": "svc-deploy",
+      "uid": "1006"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-08T16:06:12.000500+00:00 web-01 sudo: pam_unix(sudo:session): session opened for user root(uid=0) by svc-deploy(uid=1006)",
+    "id": "1796745973.8878",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-12-08T16:06:12.000500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session opened.",
+      "firedtimes": 3,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog",
+        "authentication_success"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5501",
+      "level": 3,
+      "mail": false,
+      "mitre": {
+        "id": [
+          "T1078"
+        ],
+        "tactic": [
+          "Defense Evasion",
+          "Persistence",
+          "Privilege Escalation",
+          "Initial Access"
+        ],
+        "technique": [
+          "Valid Accounts"
+        ]
+      },
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T16:06:13.913+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T16:06:13.913Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "root"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-08T16:06:12.003500+00:00 web-01 sudo: pam_unix(sudo:session): session closed for user root",
+    "id": "1796745973.9322",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sudo",
+      "timestamp": "2026-12-08T16:06:12.003500+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 2,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T16:06:13.913+0000"
+  },
+  {
+    "@timestamp": "2026-12-08T16:09:21.913Z",
+    "agent": {
+      "id": "011",
+      "ip": "10.20.30.14",
+      "name": "web-01"
+    },
+    "data": {
+      "dstuser": "svc-deploy"
+    },
+    "decoder": {
+      "name": "pam",
+      "parent": "pam"
+    },
+    "full_log": "2026-12-08T16:09:20.002000+00:00 web-01 sshd[19363]: pam_unix(sshd:session): session closed for user svc-deploy",
+    "id": "1796746161.12421",
+    "input": {
+      "type": "log"
+    },
+    "location": "/var/log/auth.log",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "predecoder": {
+      "program_name": "sshd",
+      "timestamp": "2026-12-08T16:09:20.002000+00:00"
+    },
+    "rule": {
+      "description": "PAM: Login session closed.",
+      "firedtimes": 3,
+      "gdpr": [
+        "IV_32.2"
+      ],
+      "gpg13": [
+        "7.8",
+        "7.9"
+      ],
+      "groups": [
+        "pam",
+        "syslog"
+      ],
+      "hipaa": [
+        "164.312.b"
+      ],
+      "id": "5502",
+      "level": 3,
+      "mail": false,
+      "nist_800_53": [
+        "AU.14",
+        "AC.7"
+      ],
+      "pci_dss": [
+        "10.2.5"
+      ],
+      "tsc": [
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "timestamp": "2026-12-08T16:09:21.913+0000"
+  }
+]

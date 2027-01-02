@@ -61,6 +61,7 @@ events = [
   { at = 7200, do = "file", path = "/etc/crontab", action = "append", text = "#", label = "ssh" },
 ]
 """
+CHANGED_AGAIN = CHANGED.replace("k01", "n01").replace("2026-11-05", "2026-11-06")
 MACHINES = {
     "mail-01": reader.Machine("mail-01", "10.20.30.11", "001"),
     "files-02": reader.Machine("files-02", "10.20.30.12", "002"),
@@ -110,7 +111,8 @@ def lines(found: object) -> list[str]:
 @pytest.fixture
 def cases_folder(tmp_path: Path) -> Path:
     (tmp_path / "assets.csv").write_text(ASSETS, encoding="utf-8")
-    for part, text in (("building", GUESSED), ("kept-aside", CHANGED)):
+    texts = {"building": GUESSED, "kept-aside": CHANGED, "kept-aside-2": CHANGED_AGAIN}
+    for part, text in texts.items():
         (tmp_path / part).mkdir()
         (tmp_path / part / "cases.toml").write_text(text, encoding="utf-8")
     return tmp_path
@@ -169,10 +171,14 @@ def make(folder: Path, servers: FakeServers) -> tuple[list, dict]:
     return cases, maker.make_all(cases, machines, servers)
 
 
-def test_reads_both_parts_and_the_machines(cases_folder: Path) -> None:
+def test_reads_every_part_and_the_machines(cases_folder: Path) -> None:
     cases = reader.read_cases(cases_folder)
 
-    assert [(case.id, case.part) for case in cases] == [("b01", "building"), ("k01", "kept-aside")]
+    assert [(case.id, case.part) for case in cases] == [
+        ("b01", "building"),
+        ("k01", "kept-aside"),
+        ("n01", "kept-aside-2"),
+    ]
     assert reader.read_machines(cases_folder / "assets.csv") == MACHINES
 
 
@@ -221,7 +227,7 @@ def test_refuses_a_bad_event_and_names_it(event: dict[str, object], problem: str
         read(event)
 
 
-def test_refuses_the_same_id_in_both_parts(cases_folder: Path) -> None:
+def test_refuses_the_same_id_in_two_parts(cases_folder: Path) -> None:
     path = cases_folder / "kept-aside" / "cases.toml"
     path.write_text(CHANGED.replace("k01", "b01"), encoding="utf-8")
 
@@ -354,7 +360,7 @@ def test_a_label_covers_all_alerts_of_its_event(cases_folder: Path) -> None:
     assert made["b01"].start_id == made["b01"].ids_by_label["in"][0]
 
 
-def test_saves_both_parts_without_a_verdict_in_the_index(cases_folder: Path) -> None:
+def test_saves_every_part_without_a_verdict_in_the_index(cases_folder: Path) -> None:
     cases, made = make(cases_folder, FakeServers())
     (cases_folder / "building" / "alerts").mkdir()
     (cases_folder / "building" / "alerts" / "old.json").write_text("[]", encoding="utf-8")
@@ -376,7 +382,7 @@ def test_saves_both_parts_without_a_verdict_in_the_index(cases_folder: Path) -> 
 
 
 def run(folder: Path, servers: FakeServers) -> int:
-    arguments = maker.argparse.Namespace(case=None, check=False)
+    arguments = maker.argparse.Namespace(case=None, part=None, check=False)
     return maker.run(arguments, folder, servers)
 
 
@@ -434,10 +440,10 @@ def test_refuses_a_label_or_start_without_an_alert(cases_folder: Path) -> None:
 def test_check_reads_the_cases_without_a_server(
     cases_folder: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    arguments = maker.argparse.Namespace(case=None, check=True)
+    arguments = maker.argparse.Namespace(case=None, part=None, check=True)
 
     assert maker.run(arguments, cases_folder, FakeServers(add_an_unknown_line)) == 0
-    assert "2 cases are correct" in capsys.readouterr().out
+    assert "3 cases are correct" in capsys.readouterr().out
 
 
 def test_a_stopped_run_starts_no_new_container() -> None:
@@ -509,7 +515,7 @@ def on_replace(monkeypatch: pytest.MonkeyPatch, number: int, act: Callable[[], N
     monkeypatch.setattr(Path, "replace", replace)
 
 
-@pytest.mark.parametrize("number", range(1, 13))
+@pytest.mark.parametrize("number", range(1, 19))
 def test_a_failed_save_puts_the_old_alerts_back(
     saved_folder: Path, monkeypatch: pytest.MonkeyPatch, number: int
 ) -> None:
@@ -526,7 +532,7 @@ def test_a_failed_save_puts_the_old_alerts_back(
     assert saved_files(saved_folder) == before
 
 
-@pytest.mark.parametrize("number", range(1, 13))
+@pytest.mark.parametrize("number", range(1, 19))
 def test_a_stop_request_does_not_cut_a_save_in_half(
     saved_folder: Path, monkeypatch: pytest.MonkeyPatch, number: int
 ) -> None:
@@ -542,7 +548,55 @@ def test_a_stop_request_does_not_cut_a_save_in_half(
         "kept-aside/alerts/k01.json",
         "kept-aside/index.json",
         "kept-aside/evidence.json",
+        "kept-aside-2/alerts/n01.json",
+        "kept-aside-2/index.json",
+        "kept-aside-2/evidence.json",
     }
+
+
+def test_one_part_keeps_the_alerts_of_the_others(
+    saved_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = saved_files(saved_folder)
+    arguments = ["make_alerts.py", "--part", "kept-aside-2", "--folder", str(saved_folder)]
+    monkeypatch.setattr(maker, "Servers", FakeServers)
+    monkeypatch.setattr(sys, "argv", arguments)
+
+    with keep_signals():
+        assert maker.main() == 0
+
+    after = saved_files(saved_folder)
+    others = {name for name in before if not name.startswith("kept-aside-2/")}
+    assert {name: after[name] for name in others} == {name: before[name] for name in others}
+    assert after.keys() - others == {
+        "kept-aside-2/alerts/n01.json",
+        "kept-aside-2/index.json",
+        "kept-aside-2/evidence.json",
+    }
+    assert json.loads(after["kept-aside-2/index.json"]).keys() == {"n01"}
+    output = capsys.readouterr().out
+    assert "n01: files-02 is done" in output
+    assert "b01" not in output
+    assert "of 1 cases" in output
+
+
+def test_refuses_a_part_that_does_not_exist(
+    cases_folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = ["make_alerts.py", "--part", "kept-aside-3", "--folder", str(cases_folder)]
+    monkeypatch.setattr(sys, "argv", arguments)
+
+    with pytest.raises(SystemExit):
+        maker.main()
+
+    assert "invalid choice: 'kept-aside-3'" in capsys.readouterr().err
+
+
+def test_refuses_a_case_of_another_part(cases_folder: Path) -> None:
+    arguments = maker.argparse.Namespace(case="b01", part="kept-aside-2", check=True)
+
+    with pytest.raises(ValueError, match="there is no case b01 in kept-aside-2"):
+        maker.run(arguments, cases_folder, FakeServers())
 
 
 def test_says_so_when_the_old_alerts_cannot_be_put_back(
@@ -656,6 +710,9 @@ def test_an_incomplete_answer_of_the_server_names_the_case(
     cases_folder: Path, missing: str
 ) -> None:
     def leave_out(alert: dict) -> dict:
+        # Only in one case, because the cases end in any order.
+        if "mail-01" not in alert["full_log"]:
+            return alert
         return {name: value for name, value in alert.items() if name != missing}
 
     with pytest.raises(RuntimeError, match=f"case b01: .*{missing}"):

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-PARTS = ("building", "kept-aside")
+PARTS = ("building", "kept-aside", "kept-aside-2")
 KINDS = (
     "changed-file",
     "failed-logins",
@@ -143,7 +143,7 @@ def read_machines(path: Path) -> dict[str, Machine]:
 
 
 def read_cases(folder: Path) -> list[Case]:
-    """Reads the cases of both parts."""
+    """Reads the cases of every part."""
     machines = read_machines(folder / "assets.csv")
     cases = []
     for part in PARTS:
