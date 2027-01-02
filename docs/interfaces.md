@@ -466,7 +466,7 @@ A `Check` has a question and a planner: a function that takes a `CheckInput` and
 
 | `CheckPlan` part | Example |
 | --- | --- |
-| `facts`: read from the record itself, without a search | "The address is inside our network" |
+| `facts`: read from the record itself or from `earlier`, without a search | "The address is inside our network" |
 | `searches`: a `RecordQuery` or a `RecordCount` | Alerts from the same address in the last 30 days |
 
 - **A check that lacks its fields returns an empty plan**, and `plan.applies` is false. The result says the check did not apply. It is never left out without a word.

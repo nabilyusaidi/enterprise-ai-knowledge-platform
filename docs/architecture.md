@@ -150,7 +150,7 @@ The Wazuh checklist, in its usual order:
 | 7 | Seen before | What did people decide on earlier alerts of this rule on this machine? | Shown as evidence only, and never changes the suggested verdict (decided on 2027-01-02). Proposed: approved decisions with the same `rule_id` and `machine`, by exact match. See [Earlier decisions](#earlier-decisions-check-7) | No |
 | 8 | What to do | What does the runbook say for this kind of alert? | Runbooks, read from their files and looked up by [rule number](interfaces.md#runbooks-by-rule-number), not by meaning. Shown as the conclusion, after the checks and the verdict, with a link to each file when its base address is set | Yes, in the result. No page shows it yet |
 
-Ten more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, and the last five look for reasons against "noise":
+Twelve more checks run after check 6. Some alerts do not name who acted, the first six did not find everything that the test alerts needed, five look for reasons against "noise" (`serious_alerts` to `on_source_attempts`), and the last two only inform a person:
 
 | Check | Question | How it is answered |
 | --- | --- | --- |
@@ -164,6 +164,8 @@ Ten more checks run after check 6. Some alerts do not name who acted, the first 
 | `takeover_signs` | Was a password or crontab changed, did someone become root with `su`, or did the rootkit check find something? | On the machine, 60 minutes before and after. One search for alerts of rules 5555, 2832, 5303, 510 and 5305, and one for opened sessions (5501) of the account `root` |
 | `on_source` | What happened on our machine that the activity came from? | The 3 hours before: commands, new accounts, files and failures. Sign-ins go back 4 hours. When the alert has no address, the machines that the people who acted signed in from, up to 2 hours before |
 | `on_source_attempts` | Did the sign-ins on that machine follow failures? | Failures of every source that signed in there |
+| `who_acted` | Who made the change? | Only for a new account, a new service, an added, changed or deleted file, and changed software. Read from the alert and from what the earlier checks found. See [Who made a change](#who-made-a-change-and-was-it-planned) |
+| `was_planned` | Was the change planned? | For the same alerts: the planned work in `surroundings.toml` |
 
 - **For an alert about signing in, `did_it_work` runs first**, because whether the attacker got in is the most urgent question. The order is then `did_it_work`, `source_ip`, `rule`, `usual`, `target`, `what_next`, and the rest as above. An alert is about signing in when its `activity` is `login_failed`, `repeated_login_failures` or `login_succeeded`. Every other alert keeps the usual order.
 - **The pack chooses the order for each alert, and the engine follows it.** The order changes no search: `did_it_work` uses nothing from the other checks, and the checks that use its result come later in both orders.
@@ -189,6 +191,22 @@ The result is a suggested verdict with the alerts that prove it, or what was mis
 Checks 4 and 8 need data Wazuh does not provide: an asset list (which machines and accounts matter) and runbooks. For now, runbooks are Markdown files in the repository, which are read when the checklist is built with their folder, and the asset list is a small CSV file, loaded as records without a time. An asset has a `name` as it appears in the alerts, an `importance` (`high`, `medium` or `low`), a `description`, and an `address` when it is a machine.
 
 An investigation needs several searches and model calls, which can take longer than a person should wait on one request. It therefore runs as a job (proposed): the API adds an investigation job, the worker runs the checklist and saves the draft report, and the person sees it in the approval queue when it is ready.
+
+### Who made a change, and was it planned
+
+The checks `who_acted` and `was_planned` give facts to a person. They apply to alerts with the `activity` `account_created`, `service_added`, `file_added`, `file_changed`, `file_deleted` or `software_changed`. For every other alert they did not apply.
+
+| Check | Fields it uses |
+| --- | --- |
+| `who_acted` | `activity`, `acting_account` and `machine` of the alert. Of earlier commands: `activity`, `machine`, `acting_account`, `command`. Of earlier sign-ins: `activity`, `machine`, `account`, `source_ip` |
+| `was_planned` | `activity`, `machine` and `log` of the alert, and its time |
+
+- **A person is named only when the alert itself names one**, in `acting_account`. None of the saved alerts about a change does, and file alerts never do.
+- **Otherwise the result says that it is not known.** It then shows administrator commands and sign-ins on that machine as possible leads, not as proof. The time range is that of `just_before`: 60 minutes for commands and 2 hours for sign-ins. For each account, and for each address it signed in from, the newest one is shown, up to three of each kind. The others are counted.
+- **Planned work comes from `surroundings.toml`.** That file has a kind for software updates only. For a new account, a new service or a file, the result always says that planned work could not be checked. It says the same for software when no update is listed for that machine.
+- **The result never says that a change was not planned.** A time that does not fit is shown as that, because the list can be incomplete. An update that fits does not show that the change is harmless.
+- **No verdict depends on them.** The rules look at every alert that a check finds, and what was missing for a verdict names every failed check. So these two checks send no request to Wazuh, and a crash becomes the text of their result. Its status is then still "found".
+- **The price of that:** `who_acted` cannot see whether `just_before` failed. Its text always says that there can be more leads if that check failed or is incomplete.
 
 ### How the verdict is suggested
 

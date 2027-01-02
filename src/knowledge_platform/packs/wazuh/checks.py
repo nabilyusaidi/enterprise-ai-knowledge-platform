@@ -1,5 +1,6 @@
 """The searches of the Wazuh checklist: what each check asks about one alert."""
 
+import logging
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from functools import partial
@@ -16,15 +17,23 @@ from knowledge_platform.core import (
     Record,
     RecordCount,
     RecordQuery,
+    describe_crash,
 )
-from knowledge_platform.packs.wazuh.alert_text import ROOT
+from knowledge_platform.packs.wazuh.alert_text import ROOT, adds_package
 from knowledge_platform.packs.wazuh.mapping import (
     ACTIVITIES,
     ALERT_KIND,
     ALERTS,
     UNKNOWN_ACCOUNT_RULES,
 )
-from knowledge_platform.packs.wazuh.surroundings import Account, Machine, Surroundings
+from knowledge_platform.packs.wazuh.surroundings import (
+    Account,
+    Machine,
+    PlannedKind,
+    Surroundings,
+)
+
+logger = logging.getLogger(__name__)
 
 HISTORY = timedelta(days=30)
 NEAR = timedelta(minutes=60)
@@ -41,7 +50,7 @@ _MOMENT = timedelta(milliseconds=1)
 # The most that the search contract allows: results, and values in one filter.
 _LIMIT = 100
 _MOST_VALUES = 100
-# A text names this many sign-ins. The result of the check holds all that were found.
+# A text names this many sign-ins or people. The result of the check holds all that were found.
 _MOST_NAMED = 3
 # Someone else can choose a name in an alert, so a long one is cut off.
 _LONGEST_NAME = 64
@@ -84,6 +93,17 @@ NEW_ACCOUNT = "account_created"
 SOFTWARE = "software_changed"
 NEW_SERVICE = "service_added"
 FILE_ACTIVITIES = frozenset({"file_added", "file_changed", "file_deleted", NEW_SERVICE})
+# The alerts about a change, which can be normal work. Who did it and why decides.
+_CHANGES = MappingProxyType(
+    {
+        NEW_ACCOUNT: "a new account",
+        NEW_SERVICE: "a new service",
+        "file_added": "an added file",
+        "file_changed": "a changed file",
+        "file_deleted": "a deleted file",
+        SOFTWARE: "changed software",
+    }
+)
 # One search for each, so that many alerts of one kind never push out another kind.
 _KINDS_NEARBY = (
     frozenset({COMMAND}),
@@ -161,6 +181,8 @@ def alert_checks(surroundings: Surroundings) -> tuple[Check, ...]:
             "Did the sign-ins on the source machine follow failures?",
             _on_source_attempts,
         ),
+        check("who_acted", "Who made the change?", _only_informs(_who_acted)),
+        check("was_planned", "Was the change planned?", _only_informs(_was_planned)),
     )
 
 
@@ -374,14 +396,17 @@ def _say_who(records: tuple[Record, ...], *, is_cut_off: bool) -> str:
 
 def _named(item: Record) -> str:
     account, machine = item.fields.get("account"), item.fields.get("machine")
-    who = f"account {_quoted(account)}" if account else "an account without a name"
     where = _quoted(machine) if machine else "a machine without a name"
-    return f"{who} on {where} at {_time(item.occurred_at)}"
+    return f"{_account(account)} on {where} at {_time(item.occurred_at)}"
 
 
-def _quoted(name: str) -> str:
-    shown = repr(name[:_LONGEST_NAME]).translate(_ESCAPED)
-    return shown if len(name) <= _LONGEST_NAME else f"{shown} (name cut off)"
+def _account(name: str | None) -> str:
+    return f"account {_quoted(name)}" if name else "an account without a name"
+
+
+def _quoted(text: str, what: str = "name") -> str:
+    shown = repr(text[:_LONGEST_NAME]).translate(_ESCAPED)
+    return shown if len(text) <= _LONGEST_NAME else f"{shown} ({what} cut off)"
 
 
 def _time(moment: datetime) -> str:
@@ -395,11 +420,15 @@ def _what_next(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
 
 
 def _just_before(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
-    moment = given.record.occurred_at
-    # The rules also judge what happened an hour ago, by the sign-ins in the hour before that.
-    return CheckPlan(
-        searches=_nearby(given, moment - NEAR, moment + _MOMENT, signed_in_from=moment - 2 * NEAR)
-    )
+    start, signed_in_from = _shortly_before(given.record)
+    end = given.record.occurred_at + _MOMENT
+    return CheckPlan(searches=_nearby(given, start, end, signed_in_from=signed_in_from))
+
+
+def _shortly_before(record: Record) -> tuple[datetime, datetime]:
+    """From when activity counts, and from when sign-ins do. The rules also judge what happened an
+    hour ago, by the sign-ins in the hour before that."""
+    return record.occurred_at - NEAR, record.occurred_at - 2 * NEAR
 
 
 def _nearby(
@@ -583,6 +612,125 @@ def _on_source_attempts(surroundings: Surroundings, given: CheckInput) -> CheckP
             for some in batched(sorted(sources), _MOST_VALUES, strict=False)
         )
     )
+
+
+def _only_informs(
+    planner: Callable[[Surroundings, CheckInput], CheckPlan],
+) -> Callable[[Surroundings, CheckInput], CheckPlan]:
+    """For a check that no verdict may depend on. It must not search, because the rules look at
+    every alert that a check finds. It must not fail either, because what is missing for a verdict
+    names every failed check. So a crash becomes the text of its result."""
+
+    def plan(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+        try:
+            return planner(surroundings, given)
+        except Exception as error:  # noqa: BLE001
+            crash = describe_crash(error)
+            logger.warning("Check without a verdict failed error=%s", crash)
+            return CheckPlan(facts=(f"This could not be worked out. The check failed: {crash}",))
+
+    return plan
+
+
+def _who_acted(_surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    record = given.record
+    if record.fields.get("activity") not in _CHANGES:
+        return CheckPlan()
+    if person := record.fields.get("acting_account"):
+        return CheckPlan(
+            facts=(
+                f"The alert names {_account(person)} as the one that made the change. Someone else"
+                " can have used that account",
+            )
+        )
+    start, signed_in_from = _shortly_before(record)
+    return CheckPlan(
+        facts=(
+            "Who made the change is not known: the alert names nobody",
+            _say_leads(given, "administrator command", start, COMMAND, _ran),
+            _say_leads(given, "sign-in", signed_in_from, SIGN_IN, _signed_in),
+            "Leads are taken from what the other checks found, mainly just_before. If that check"
+            " failed or is incomplete, there can be more",
+        )
+    )
+
+
+def _say_leads(
+    given: CheckInput,
+    what: str,
+    start: datetime,
+    activity: str,
+    describe: Callable[[Record], tuple[str, str]],
+) -> str:
+    """The newest alert of each person, so that a busy one does not hide another."""
+    machine, moment = given.record.fields["machine"], given.record.occurred_at
+    leads: dict[str, list[Record]] = {}
+    for item in sorted(given.earlier, key=lambda item: item.occurred_at, reverse=True):
+        if (
+            item.fields.get("activity") == activity
+            and item.fields["machine"] == machine
+            and start <= item.occurred_at < moment + _MOMENT
+        ):
+            leads.setdefault(describe(item)[0], []).append(item)
+    where = f"on {_quoted(machine)} from {_time(start)} until {_time(moment)}"
+    if not leads:
+        return f"The other checks gave no {what} {where}"
+    shown = []
+    for who, items in tuple(leads.items())[:_MOST_NAMED]:
+        number = f" (the newest of {len(items)})" if len(items) > 1 else ""
+        shown.append(f"{who}{describe(items[0])[1]} at {_time(items[0].occurred_at)}{number}")
+    more = len(leads) - len(shown)
+    named = "; ".join(shown) + (f"; and {more} more" if more else "")
+    return f"Possible leads, not proof. {what.capitalize()}s {where}: {named}"
+
+
+def _ran(item: Record) -> tuple[str, str]:
+    command = item.fields.get("command")
+    shown = _quoted(command, "command") if command else "a command that the alert does not show"
+    return _account(item.fields.get("acting_account")), f" ran {shown}"
+
+
+def _signed_in(item: Record) -> tuple[str, str]:
+    """The address is part of who it was, because a stolen account comes from another one."""
+    source = item.fields.get("source_ip", "an address that the alert does not show")
+    return f"{_account(item.fields.get('account'))} from {source}", ""
+
+
+def _was_planned(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
+    """Never says that a change was not planned: the file need not hold all planned work."""
+    fields = given.record.fields
+    activity = fields.get("activity")
+    if activity not in _CHANGES:
+        return CheckPlan()
+    if activity != SOFTWARE:
+        why = f"the file with planned work has no kind for {_CHANGES[activity]}"
+        return CheckPlan(facts=(f"Planned work could not be checked: {why}",))
+    updates = [
+        work
+        for work in surroundings.planned
+        if work.kind is PlannedKind.SOFTWARE_UPDATE and fields["machine"] in work.machines
+    ]
+    if not updates:
+        why = f"no software update is listed for {_quoted(fields['machine'])}"
+        return CheckPlan(facts=(f"Planned work could not be checked: {why}",))
+    now = [work for work in updates if surroundings.is_in_hours(work, given.record.occurred_at)]
+    names = ", ".join(_quoted(work.name) for work in now or updates)
+    if not now:
+        fact = (
+            f"The change does not fit the times of {names}, the planned work listed for this"
+            " machine. It can still have been planned, because the list can be incomplete"
+        )
+    elif adds_package(fields.get("log", "")):
+        fact = (
+            f"The change fits the planned work {names}. That does not show that the change is"
+            " harmless"
+        )
+    else:
+        fact = (
+            f"The change is at the time of {names}, but the alert shows no installed or upgraded"
+            " package, so it is not known whether it belongs to that work"
+        )
+    return CheckPlan(facts=(fact,))
 
 
 def _history_start(given: CheckInput) -> datetime:
