@@ -207,7 +207,7 @@ The checks `who_acted` and `was_planned` give facts to a person. They apply to a
 - **The result never says that a change was not planned.** A time that does not fit is shown as that, because the list can be incomplete. An update that fits does not show that the change is harmless.
 - **No verdict depends on them.** The rules look at every alert that a check finds, and what was missing for a verdict names every failed check. So these two checks send no request to Wazuh, and a crash becomes a fact in their result. Its status is then still "found". The pattern `automatic_update` was there before and reads the planned work itself.
 - **The price of that:** `who_acted` cannot see whether `just_before` failed. Its text always says that there can be more leads if that check failed or is incomplete.
-- **A lead is not checked as proof by the claim check.** A claim such as "the change was made by 'tomas'" can pass when it cites `who_acted`, because the name is in the facts. This is the limit under [What code cannot check](#citations). No model is connected yet.
+- **The claim check does not know that a lead is no proof.** A claim such as "the change was made by 'tomas'" can pass when it cites `who_acted`, because the name is a whole value in the facts. This is the limit under [What code cannot check](#citations). The single words of a command or a longer name in the facts prove nothing: after `echo approved by ines 500 times`, the claim "There were 500 failures" is removed. No model is connected yet.
 
 ### How the verdict is suggested
 
@@ -352,7 +352,7 @@ These three checks and the count of removed claims are built. No model is connec
   - **What a number counts.** An alert of level 5 makes "5 failures" pass, also when there was one failure.
   - **What kind of value it is.** Whoever signs in chooses the username. The username `198.51.100.7` makes that address pass, also when nothing came from it.
 - **Names must be in quotes.** A name in quotes is always checked. Without quotes, code cannot tell an invented name such as bob from an ordinary word. It then finds only names that are a one-word value of an alert in this investigation, and that are not ordinary words such as "user". The instructions for the model must ask for the quotes.
-- **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does.
+- **A part of an alert's text proves nothing.** A number or an address inside a longer username does not count. Only the whole value does. This is also true for a text that a check quotes in its facts, and a longer text that was cut off there is not a whole value.
 
 ### Evidence that changes
 

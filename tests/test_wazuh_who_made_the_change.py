@@ -29,7 +29,12 @@ from wazuh_investigation import (
 )
 from wazuh_samples import SAMPLES_FOLDER
 
-from knowledge_platform.agent import investigate
+from knowledge_platform.agent import (
+    Claim,
+    Explanation,
+    investigate,
+    remove_unsupported_claims,
+)
 from knowledge_platform.core import (
     Checklist,
     CheckResult,
@@ -245,6 +250,26 @@ def test_names_and_commands_from_alerts_are_quoted_and_cut_off() -> None:
     assert "(command cut off)" in text_of(WHO, record, *others)
 
 
+@pytest.mark.parametrize(
+    "end", ["", " " + "y" * 99, "\n'x' \"y\""], ids=["short", "cut", "escaped"]
+)
+def test_the_words_of_a_command_support_no_claim(end: str) -> None:
+    login = sign_in(after(NOON, -120), MAIL, WS_TOMAS, "tomas")
+    echo = command(
+        after(NOON, -60), MAIL, "tomas", f"/usr/bin/echo approved by ines 500 times{end}"
+    )
+    found = investigate_alerts(CHANGES["changed file"], [login, echo])
+
+    def is_kept(text: str, check: str) -> bool:
+        explanation = Explanation(claims=(Claim(text=text, checks=(check,)),))
+        return not remove_unsupported_claims(explanation, found).removed
+
+    for check in (WHO, "just_before"):
+        assert not is_kept("There were 500 failures.", check)
+        assert not is_kept("It was approved by 'ines'.", check)
+        assert is_kept(f"The account 'tomas' signed in from {WS_TOMAS}.", check)
+
+
 # Was it planned
 
 
@@ -278,13 +303,26 @@ def test_a_software_change_without_a_listed_update_could_not_be_checked(
 
 def test_a_software_change_in_a_planned_update_names_it_and_does_not_call_it_harmless() -> None:
     text = text_of(PLANNED, installed(UPDATE_TIME, MAIL, "mosquitto"))
-    assert "fits the planned work 'daily software update'" in text
+    assert "fits the planned work listed for this machine (daily software update)" in text
     assert "does not show that the change is harmless" in text
+
+
+def test_a_claim_may_name_the_planned_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    planned = tuple(
+        work.model_copy(update={"name": "Patch window 2"})
+        for work in SURROUNDINGS.planned
+        if work.name == "daily software update"
+    )
+    surroundings = SURROUNDINGS.model_copy(update={"planned": planned})
+    monkeypatch.setattr("wazuh_investigation.CHECKLIST", alert_checklist(surroundings))
+    found = investigate_alerts(installed(UPDATE_TIME, MAIL, "mosquitto"), ())
+    claim = Claim(text="It fits the planned work Patch window 2.", checks=(PLANNED,))
+    assert not remove_unsupported_claims(Explanation(claims=(claim,)), found).removed
 
 
 def test_a_software_change_at_another_time_does_not_fit_and_is_not_called_unplanned() -> None:
     text = text_of(PLANNED, installed(NOON, MAIL, "mosquitto"))
-    assert "does not fit the times of 'daily software update'" in text
+    assert "does not fit the times of the planned work listed for this machine (daily" in text
     assert "can still have been planned" in text
 
 

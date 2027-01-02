@@ -717,20 +717,19 @@ def _was_planned(surroundings: Surroundings, given: CheckInput) -> CheckPlan:
         why = f"no software update is listed for {_quoted(fields['machine'])}"
         return CheckPlan(facts=(f"Planned work could not be checked: {why}",))
     now = [work for work in updates if surroundings.is_in_hours(work, given.record.occurred_at)]
-    names = ", ".join(_quoted(work.name) for work in now or updates)
+    # Not in quotes, because these names come from our own file.
+    names = ", ".join(work.name for work in now or updates)
+    listed = f"the planned work listed for this machine ({names})"
     if not now:
         fact = (
-            f"The change does not fit the times of {names}, the planned work listed for this"
-            " machine. It can still have been planned, because the list can be incomplete"
+            f"The change does not fit the times of {listed}. It can still have been planned,"
+            " because the list can be incomplete"
         )
     elif adds_package(fields.get("log", "")):
-        fact = (
-            f"The change fits the planned work {names}. That does not show that the change is"
-            " harmless"
-        )
+        fact = f"The change fits {listed}. That does not show that the change is harmless"
     else:
         fact = (
-            f"The change is at the time of {names}, but an installed or upgraded package could"
+            f"The change is at the time of {listed}, but an installed or upgraded package could"
             " not be read from the alert. So it is not known whether it belongs to that work"
         )
     return CheckPlan(facts=(fact,))
