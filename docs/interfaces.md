@@ -262,7 +262,7 @@ store.end(session_id)  # sign-out, or when Wazuh refuses the login
 | `API_SESSION_LIMIT` | Sessions at the same time. 1 to 1,000, 100 by default |
 
 - **The store does not check the login.** Call `start` only after Wazuh has accepted it.
-- **A person has at most 3 sessions**, decided by the project owner on 2027-01-02. A fourth `start` with the same name ends the one that started first.
+- **A person has at most 3 sessions**, decided by the project owner on 2027-01-02. A fourth `start` with the same name ends the one that started first. The name counts exactly as it is written, because Wazuh can have `anna` and `Anna` as two people. Wazuh refused another spelling of a name that it has, so nobody gets more sessions that way.
 - **`find` counts as use**, unless it is called with `counts_as_use=False`. It raises `NoSessionError` for a session that has ended and for one that never existed, without saying which.
 - **`start` raises `TooManySessionsError` when no place is free.** No other person is signed out.
 - **`end` accepts a session that has already ended**, so signing out twice is no error.
@@ -283,6 +283,7 @@ Both answer 204 without a body when they worked. The other answers of the sign-i
 | --- | --- |
 | 401 `Wazuh did not accept this name and password.` | Wazuh refused the login |
 | 429 `Too many sign-in attempts. Try again later.` | A limit is reached. `Retry-After` has the seconds to wait |
+| 503 `The sign-in is busy. Try again in a moment.` | Other attempts for the same name or from the same address still wait for Wazuh. `Retry-After` is 1 |
 | 503 `Wazuh does not answer. Try again in a few minutes.` | No connection, no answer in time, or a fault in Wazuh |
 | 502 `The platform could not check the login with Wazuh. Its log says more.` | Trying again does not help: no Wazuh is set up, its certificate is not the expected one, or its answer is not understood |
 | 503 `Too many people are signed in. Try again later.` | The login is right, but all places are taken |
@@ -301,9 +302,9 @@ Both answer 204 without a body when they worked. The other answers of the sign-i
 | An address | 5 wrong passwords within 5 minutes | 5 minutes after the last one |
 
 - **Only a password that Wazuh refused counts.** A Wazuh that is down counts for nobody.
-- **An attempt that waits for Wazuh takes a place**, so many attempts at the same time cannot pass a limit. When all places wait, one more attempt gets the 429 with one second to wait.
+- **An attempt that waits for Wazuh takes a place**, so many attempts at the same time cannot pass a limit. When the attempts that still wait take the last places, one more gets the 503 `The sign-in is busy`. It does not count as an attempt.
 - **A right password does not clear the count.** Otherwise a person could sign in with their own name between guesses at other names.
-- **Upper and lower case, and spaces around a name, make no new name** for the limit.
+- **Another spelling makes no new name** for the limit: upper or lower case, more spaces, wide letters, or characters that nobody sees.
 - **An IPv6 address counts together with its network of 64 bits**, because one customer usually has all of it.
 - **At most 10,000 names and 10,000 addresses are counted.** When a list is full, a new name or address is refused. Dropping an old one would open a way around the limit.
 - **Somebody can block the name of another person** with three wrong passwords, each time for 15 minutes. A session that is already open goes on.
@@ -311,7 +312,7 @@ Both answer 204 without a body when they worked. The other answers of the sign-i
 
 **The address that counts** is the one that connects:
 
-- **A forwarded address counts only from a proxy named in `API_TRUSTED_PROXIES`**: IP addresses with commas between them. Networks and `*` are refused. The same setting decides who may say that the outside address is `https`. Without it, no forwarded address is trusted.
+- **A forwarded address counts only from a proxy named in `API_TRUSTED_PROXIES`**: IP addresses with commas between them. An IPv4 address is also recognised in the form `::ffff:10.0.0.1`. Networks and `*` are refused. The same setting decides who may say that the outside address is `https`. Without it, no forwarded address is trusted.
 - **Start uvicorn with `--no-proxy-headers`**, as the image does. Without this option uvicorn trusts `127.0.0.1` and `FORWARDED_ALLOW_IPS` by itself, before the platform sees the request.
 - **A request whose own address is in `X-Forwarded-For` is refused with a 400**, because the server may have taken the address from there. Behind a named proxy only the last entry is compared.
 - **Behind Docker everybody can have the same address**, see the [guide for the image](setup/image.md#the-address-that-the-limits-count).
@@ -323,9 +324,9 @@ Both answer 204 without a body when they worked. The other answers of the sign-i
 async def example(indexer: Annotated[Indexer, Depends(person_indexer)]) -> ...:
 ```
 
-- **`person_indexer` in `api/person_wazuh.py` opens the connection** with the login of the session, and closes it after the request. Always use it, and never open an `Indexer` in a route.
+- **`person_indexer` in `api/person_wazuh.py` opens the connection** with the login of the session, and closes it after the request. Always use it. `tests/api/test_api_opens_wazuh.py` fails when other code in `api/` opens a connection. Only the sign-in may check a login without it, because it has no session yet.
 - **The session ends at the moment that Wazuh refuses the login**, also when the route catches the error, as the checks on an alert do.
-- **A route that does not catch `LoginRefusedError`** answers 401 `Wazuh no longer accepts this login. Sign in again.` and removes the cookie.
+- **A route that does not catch `LoginRefusedError`** answers 401 `Wazuh no longer accepts this login. Sign in again.` The cookie stays, because a slow answer to an old request could remove the cookie of a newer sign-in. The old session has ended already, so its cookie opens nothing, and the sign-out removes it.
 - **Another session of the same person ends at its own next question to Wazuh.**
 
 ### What every request must pass
@@ -365,7 +366,12 @@ Two checks in `api/request_checks.py` are around the whole app, so a new route, 
 
 **Without HTTPS:** the [guide for the image](setup/image.md) opens the platform at `http://127.0.0.1:8000`. Chromium treats `127.0.0.1` and `localhost` as safe and keeps a `Secure` cookie there. This was tried. It did not keep the cookie at another address of the same machine over `http`. Safari is reported to refuse it on `localhost` as well. Firefox and Safari were not tried. Any address other than these two needs HTTPS.
 
-**Other programs on the same machine:** a browser does not separate cookies by port. A cookie for `localhost` also goes to the Wazuh dashboard at `localhost:8443`. To keep the two apart, open the platform at `127.0.0.1` and the dashboard at `localhost`.
+**Other programs at the same host name:** a browser does not separate cookies by port. So a program on another port of the same host name can do two things:
+
+- **It receives the session cookie** when the person opens one of its pages, and can then use the session as that person until it ends. `HttpOnly` does not help, because the server of that program reads the cookie.
+- **It can set its own session cookie**, or remove ours. The person could then work in the session of somebody else without noticing it.
+
+Both were tried in Chromium. The platform cannot prevent either. Open it at a host name that no other program on the machine uses. In the lab, open the platform at `127.0.0.1` and the Wazuh dashboard at `localhost`, because a cookie for `localhost` also goes to `localhost:8443`.
 
 ### Invalid requests
 

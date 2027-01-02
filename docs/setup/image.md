@@ -27,7 +27,10 @@ Do not use uvicorn's `--log-level trace` on a running system: it writes the head
 
 ### Connect it to Wazuh
 
-People sign in with their Wazuh name and password, so the API must reach the Wazuh indexer. Without these settings it starts, and every sign-in answers 502.
+People sign in with their Wazuh name and password, so the API must reach the Wazuh indexer. The first three settings belong together:
+
+- **None of the settings below that start with `PACK_WAZUH__INDEXER_`:** the API starts, and every sign-in answers 502.
+- **Only some of them:** when one of the first three is missing, the API does not start. The last line of the output names the missing setting.
 
 | Setting | Meaning |
 | --- | --- |
@@ -38,21 +41,31 @@ People sign in with their Wazuh name and password, so the API must reach the Waz
 | `PACK_WAZUH__INDEXER_TIMEOUT_SECONDS` | Limit for one request, 1 to 60. 10 when left out |
 | `API_TRUSTED_PROXIES` | Addresses of the proxies in front of the API, with commas between them. Leave it out when there is none |
 
-The [Wazuh lab](wazuh.md) listens on this machine only, and a container cannot reach that address. So the API joins the network of the lab. From the root of the repository:
+The [Wazuh lab](wazuh.md) listens on this machine only, and a container cannot reach that address. So the API joins the network of the lab. Run both steps from the root of the repository.
+
+First make a copy of the lab's public certificate that the API may read. The API runs as the user with the number 10001, and `setup.sh` leaves the certificate readable only for its owner:
+
+```bash
+install -m 644 deploy/wazuh/local/certs/root-ca.pem deploy/wazuh/local/root-ca-copy.pem
+```
+
+Never do this with a file whose name ends in `-key.pem` or `.key`: these are private keys. Git ignores the copy. Make it again after the certificates of the lab have changed.
+
+Then start the API with the copy:
 
 ```bash
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
   --publish 127.0.0.1:8000:8000 --network wazuh_default \
-  --volume "$PWD/deploy/wazuh/local/certs/root-ca.pem:/certs/wazuh-ca.pem:ro" \
+  --volume "$PWD/deploy/wazuh/local/root-ca-copy.pem:/certs/wazuh-ca.pem:ro" \
   --env PACK_WAZUH__INDEXER_URL=https://wazuh.indexer:9200 \
   --env PACK_WAZUH__INDEXER_INSTANCE=lab \
   --env PACK_WAZUH__INDEXER_CERTIFICATE_AUTHORITY=/certs/wazuh-ca.pem \
   knowledge-platform
 ```
 
-The user in the container has the number 10001 and must be able to read the certificate file. When it cannot, every sign-in answers 502 and the log says that the file cannot be read.
+When every sign-in answers 502 and the log says that the file with the certificate authority cannot be read, the copy is missing or not readable for everybody.
 
-Sign in from a second terminal. The command asks for the password:
+Sign in from a second terminal, with your own name in the place of `anna`. The command asks for the password:
 
 ```bash
 read -rsp "Password: " password && printf '%s' "$password" |
@@ -72,6 +85,8 @@ After 5 wrong passwords from one address within 5 minutes, that address is refus
 - **With a port that is open to the network**, a request to the machine's own network address kept its address in a trial on Linux. A request from a second machine was not tried. Docker Desktop was not tried either, and it can show one address for everybody.
 
 The image starts uvicorn with `--no-proxy-headers`. Keep this option when you write your own start command: without it, uvicorn uses a forwarded address from this machine by itself.
+
+`FORWARDED_ALLOW_IPS`, uvicorn's own setting for trusted proxies, has no effect with the image. Put the addresses of your proxies in `API_TRUSTED_PROXIES`. It takes single addresses, without networks or `*`.
 
 ### Turn on the API docs pages
 
