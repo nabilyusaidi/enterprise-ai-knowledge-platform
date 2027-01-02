@@ -30,11 +30,12 @@ Phase 5: AI agent. Earlier versions are described in the [changelog](CHANGELOG.m
 
 - A worker reads the saved Wazuh alerts and the asset list, and stores them in the database.
 - Code can search the stored alerts by exact filters, or ask Wazuh directly with the login of the person who asks.
+- A person can sign in to the API with their Wazuh name and password, and sign out.
 - Code can run a checklist on one alert and suggest a verdict by fixed rules: real, noise, or needs a person. No language model is used. The result ends with the runbooks for the rule of the alert, when their folder is given.
 
 **Not built yet**
 
-- A screen, a sign-in and API routes. By default the API answers only `/health`, so the searches and the checklist run from code and tests only.
+- A screen, and API routes for alerts. The API has only the health check, the sign-in and the sign-out, so the searches and the checklist run from code and tests only.
 - Written reports, and a language model that explains the result.
 - Earlier investigations in the checklist. It does not use them yet.
 

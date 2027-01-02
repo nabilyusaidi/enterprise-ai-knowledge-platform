@@ -25,6 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 from knowledge_platform.api.app import create_app
 
 HEALTH = Address("GET", "/health")
+OPEN = {HEALTH, Address("POST", "/sign-in"), Address("POST", "/sign-out")}
 
 
 @pytest.fixture(params=["off", "on"])
@@ -128,8 +129,8 @@ WAYS_TO_ADD = [
 ]
 
 
-def test_only_the_health_check_answers_without_a_session(app: ASGIApp) -> None:
-    assert open_without_session(app) == {HEALTH}
+def test_only_the_health_check_and_signing_in_and_out_need_no_session(app: ASGIApp) -> None:
+    assert open_without_session(app) == OPEN
 
 
 def test_the_health_check_is_open_for_reading_only(app: ASGIApp) -> None:
@@ -137,11 +138,19 @@ def test_the_health_check_is_open_for_reading_only(app: ASGIApp) -> None:
     assert TestClient(app).post("/health", headers={"Origin": WEBSITE}).status_code == 401
 
 
+@pytest.mark.parametrize("path", ["/sign-in", "/sign-out"])
+def test_signing_in_and_out_are_open_for_changes_only(app: ASGIApp, path: str) -> None:
+    client = TestClient(app, follow_redirects=False)
+
+    assert client.get(path).status_code == 401
+    assert client.post(f"{path}/", headers={"Origin": WEBSITE}).status_code == 401
+
+
 @pytest.mark.parametrize("add", WAYS_TO_ADD)
 def test_a_new_route_is_closed_by_itself(app: ASGIApp, add: Callable[[FastAPI], Address]) -> None:
     add(fastapi_of(app))
 
-    assert open_without_session(app) == {HEALTH}
+    assert open_without_session(app) == OPEN
 
 
 @pytest.mark.parametrize("add", WAYS_TO_ADD)
@@ -159,7 +168,7 @@ def test_the_check_above_finds_a_route_put_around_the_protection(app: ASGIApp) -
     address = add_route(around)
     around.mount("/", app)
 
-    assert open_without_session(around) == {HEALTH, address}
+    assert open_without_session(around) == OPEN | {address}
 
 
 def test_the_check_above_stops_at_a_kind_of_route_that_it_does_not_know(tmp_path: Path) -> None:

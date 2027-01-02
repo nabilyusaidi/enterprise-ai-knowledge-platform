@@ -27,4 +27,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
     CMD ["python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3)"]
 # All interfaces of the container. Which addresses of the host can reach it is set when it starts.
-CMD ["uvicorn", "--factory", "knowledge_platform.api.app:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+# --no-proxy-headers: uvicorn would trust a forwarded address from this machine by itself. The
+# platform has its own setting for that, API_TRUSTED_PROXIES.
+CMD ["uvicorn", "--factory", "knowledge_platform.api.app:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header", "--no-proxy-headers"]
