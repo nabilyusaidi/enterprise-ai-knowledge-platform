@@ -17,7 +17,7 @@ Then create or update the tables, from the root of the repository:
 uv run --env-file deploy/platform/.env python -m knowledge_platform.storage.migrate
 ```
 
-Run this command again after every update. It does nothing when the tables are up to date.
+Run this command again after every update. It does nothing when the tables are up to date. If an older version stored runbooks in this database, the update deletes those stored documents, so make a backup and read the [upgrade note](worker.md#from-a-version-that-read-runbooks) first.
 
 Before each later run, make a backup with `deploy/platform/backup.sh`. The first run needs none, because there are no tables yet. Migrations have no undo step, so a backup is the only way back. See [Back up and restore the database](backups.md).
 
