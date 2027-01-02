@@ -1,0 +1,174 @@
+[
+  {
+    "@timestamp": "2026-12-26T05:02:00.006Z",
+    "agent": {
+      "id": "012",
+      "ip": "10.20.30.15",
+      "name": "db-01"
+    },
+    "decoder": {
+      "name": "syscheck_new_entry"
+    },
+    "full_log": "File '/etc/systemd/system/systemd-udev-helper.service' added\nMode: realtime\n",
+    "id": "1798261320.8167",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "File added to the system.",
+      "firedtimes": 6,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_added",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "554",
+      "level": 5,
+      "mail": false,
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "event": "added",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 1016217,
+      "md5_after": "6c291d4c8ca08068826eccd11892a088",
+      "mode": "realtime",
+      "mtime_after": "2026-12-26T05:02:00",
+      "path": "/etc/systemd/system/systemd-udev-helper.service",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "efdd87aca75f047225fc34ccb08091901f648019",
+      "sha256_after": "53b6cf897937630e05a455f31cba1345e2c04119dad6b67a92550f1fb5fe62d3",
+      "size_after": "31",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-26T05:02:00.006+0000"
+  },
+  {
+    "@timestamp": "2026-12-26T05:02:48.013Z",
+    "agent": {
+      "id": "012",
+      "ip": "10.20.30.15",
+      "name": "db-01"
+    },
+    "decoder": {
+      "name": "syscheck_integrity_changed"
+    },
+    "full_log": "File '/etc/systemd/system/systemd-udev-helper.service' modified\nMode: realtime\nChanged attributes: size,mtime,md5,sha1,sha256\nSize changed from '31' to '99'\nOld modification time was: '1798261320', now it is '1798261368'\nOld md5sum was: '6c291d4c8ca08068826eccd11892a088'\nNew md5sum is : '9ed2a848792d2c8f3308080f0e870d57'\nOld sha1sum was: 'efdd87aca75f047225fc34ccb08091901f648019'\nNew sha1sum is : '1d9258a633f408cf1aee1118a134229b9de1075b'\nOld sha256sum was: '53b6cf897937630e05a455f31cba1345e2c04119dad6b67a92550f1fb5fe62d3'\nNew sha256sum is : 'ca46391ffa5aa67ee9ea59118284d2ef89a4c7285b9c2a3174b20f452b72b826'\n",
+    "id": "1798261368.8869",
+    "input": {
+      "type": "log"
+    },
+    "location": "syscheck",
+    "manager": {
+      "name": "wazuh.manager"
+    },
+    "rule": {
+      "description": "Integrity checksum changed.",
+      "firedtimes": 1,
+      "gdpr": [
+        "II_5.1.f"
+      ],
+      "gpg13": [
+        "4.11"
+      ],
+      "groups": [
+        "ossec",
+        "syscheck",
+        "syscheck_entry_modified",
+        "syscheck_file"
+      ],
+      "hipaa": [
+        "164.312.c.1",
+        "164.312.c.2"
+      ],
+      "id": "550",
+      "level": 7,
+      "mail": true,
+      "mitre": {
+        "id": [
+          "T1565.001"
+        ],
+        "tactic": [
+          "Impact"
+        ],
+        "technique": [
+          "Stored Data Manipulation"
+        ]
+      },
+      "nist_800_53": [
+        "SI.7"
+      ],
+      "pci_dss": [
+        "11.5"
+      ],
+      "tsc": [
+        "PI1.4",
+        "PI1.5",
+        "CC6.1",
+        "CC6.8",
+        "CC7.2",
+        "CC7.3"
+      ]
+    },
+    "syscheck": {
+      "changed_attributes": [
+        "size",
+        "mtime",
+        "md5",
+        "sha1",
+        "sha256"
+      ],
+      "diff": "2a3,7\n> \n> [Service]\n> User=root\n> ExecStart=/dev/shm/.udev/helper\n> Restart=always\n",
+      "event": "modified",
+      "gid_after": "0",
+      "gname_after": "root",
+      "inode_after": 1016217,
+      "md5_after": "9ed2a848792d2c8f3308080f0e870d57",
+      "md5_before": "6c291d4c8ca08068826eccd11892a088",
+      "mode": "realtime",
+      "mtime_after": "2026-12-26T05:02:48",
+      "mtime_before": "2026-12-26T05:02:00",
+      "path": "/etc/systemd/system/systemd-udev-helper.service",
+      "perm_after": "rw-r--r--",
+      "sha1_after": "1d9258a633f408cf1aee1118a134229b9de1075b",
+      "sha1_before": "efdd87aca75f047225fc34ccb08091901f648019",
+      "sha256_after": "ca46391ffa5aa67ee9ea59118284d2ef89a4c7285b9c2a3174b20f452b72b826",
+      "sha256_before": "53b6cf897937630e05a455f31cba1345e2c04119dad6b67a92550f1fb5fe62d3",
+      "size_after": "99",
+      "size_before": "31",
+      "uid_after": "0",
+      "uname_after": "root"
+    },
+    "timestamp": "2026-12-26T05:02:48.013+0000"
+  }
+]

@@ -1,15 +1,28 @@
 import importlib.util
+import os
+import re
+import secrets
+import shutil
 import subprocess
 import sys
 import urllib.error
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from email.message import Message
 from pathlib import Path
 from types import ModuleType
+from uuid import uuid4
 
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / "deploy" / "wazuh" / "lab" / "run_situation.py"
+LAB_FOLDER = Path(__file__).parents[1] / "deploy" / "wazuh" / "lab"
+SCRIPT = LAB_FOLDER / "run_situation.py"
+BUILD_TIMEOUT_SECONDS = 300
+DOCKER_TIMEOUT_SECONDS = 60
+# A killed test run skips its clean-up. The container then ends by itself after this time.
+MACHINE_LIFETIME_SECONDS = 600
+# Finds what a killed run left behind: docker ps --filter label=lab-machine-test
+LEFTOVER_LABEL = "lab-machine-test"
 
 
 def load_script() -> ModuleType:
@@ -168,3 +181,107 @@ def test_a_failure_says_what_to_do(
 
     assert lab.main() == 1
     assert advice in capsys.readouterr().err
+
+
+def test_the_dockerfile_switches_the_ssh_block_off() -> None:
+    dockerfile = (LAB_FOLDER / "Dockerfile").read_text(encoding="utf-8")
+
+    (settings,) = re.findall(
+        r"printf '([^']*)' \\\n\s*> /etc/ssh/sshd_config\.d/lab\.conf", dockerfile
+    )
+
+    # The SSH server uses the first value it reads for a setting.
+    penalties = [line for line in settings.split(r"\n") if "persourcepenalties" in line.lower()]
+    assert penalties[:1] == ["PerSourcePenalties no"]
+
+
+def docker(*arguments: str, timeout: int = DOCKER_TIMEOUT_SECONDS) -> str:
+    """Returns what the command wrote, its errors included: the SSH server logs to both."""
+    return subprocess.run(  # noqa: S603 - fixed commands
+        ["docker", *arguments],  # noqa: S607
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=timeout,
+    ).stdout
+
+
+def docker_answers() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    try:
+        docker("info")
+    except subprocess.SubprocessError:
+        return False
+    return True
+
+
+@pytest.fixture(scope="module")
+def lab_image() -> Iterator[str]:
+    if not docker_answers():
+        reason = "Docker is not running"
+        if os.environ.get("CI"):
+            pytest.fail(reason)
+        pytest.skip(reason)
+    tag = f"lab-machine-test:{uuid4().hex}"
+    try:
+        docker(
+            *("build", "--tag", tag, "--label", LEFTOVER_LABEL, str(LAB_FOLDER)),
+            timeout=BUILD_TIMEOUT_SECONDS,
+        )
+    except subprocess.CalledProcessError as error:
+        pytest.fail(f"The lab image was not built:\n{error.stdout[-2000:]}")
+    yield tag
+    docker("image", "rm", tag)
+
+
+@pytest.fixture
+def ssh_machine(lab_image: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A lab machine with only its SSH server, without any network. It signs in to itself."""
+    name = f"lab-machine-test-{uuid4().hex}"
+    monkeypatch.setenv("LAB_PASSWORD", secrets.token_urlsafe(24))
+    start = (
+        'echo "maria:${LAB_PASSWORD}" | chpasswd; '
+        f"exec timeout {MACHINE_LIFETIME_SECONDS} /usr/sbin/sshd -D -e"
+    )
+    try:
+        docker(
+            *("run", "--detach", "--rm", "--init", "--name", name, "--network", "none"),
+            *("--label", LEFTOVER_LABEL),
+            *("--add-host", "db-01:127.0.0.1", "--env", "LAB_PASSWORD"),
+            *(lab_image, "bash", "-ceu", start),
+        )
+        docker(
+            *("exec", name, "timeout", "20", "bash", "-c"),
+            "until (: < /dev/tcp/127.0.0.1/22) 2> /dev/null; do sleep 0.2; done",
+        )
+        yield name
+    finally:
+        # With --force this is no error when the container is already gone.
+        docker("rm", "--force", name)
+
+
+@pytest.mark.lab_image
+def test_the_ssh_server_of_the_image_has_the_block_off(ssh_machine: str) -> None:
+    settings = docker("exec", ssh_machine, "/usr/sbin/sshd", "-T")
+
+    assert "persourcepenalties no" in settings.splitlines()
+
+
+@pytest.mark.lab_image
+def test_the_right_password_works_after_twenty_wrong_ones(
+    ssh_machine: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run_in(_machine: str, script: str, *arguments: str) -> None:
+        docker("exec", ssh_machine, "bash", "-ceu", script, "bash", *arguments)
+
+    monkeypatch.setattr(lab, "run_in", run_in)
+
+    lab.fail_logins("maria")
+    lab.fail_logins("maria")
+    lab.log_in("intruder", "id")
+
+    log = docker("logs", ssh_machine)
+    assert log.count("Failed password for maria") == 20
+    assert log.count("Accepted password for maria") == 1

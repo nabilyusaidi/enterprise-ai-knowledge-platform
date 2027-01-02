@@ -82,7 +82,7 @@ jobs:
       - name: Run tests
         if: steps.change.outputs.documents_only != 'true'
         run: >
-          uv run --env-file deploy/platform/.env pytest -m "not wazuh_indexer"
+          uv run --env-file deploy/platform/.env pytest -m "not wazuh_indexer and not lab_image"
           --numprocesses auto --dist loadfile
 
       # Finds the test files that name a document in their code. No match is an error.
@@ -91,7 +91,7 @@ jobs:
         run: |
           files=$(grep --recursive --files-with-matches --include='test_*.py' \
             --extended-regexp '"docs["/]|"\.github["/]|"(\*|README|CHANGELOG)\.md"' tests)
-          xargs uv run pytest -m "not wazuh_indexer" <<<"$files"
+          xargs uv run pytest -m "not wazuh_indexer and not lab_image" <<<"$files"
 
       - name: Show the database log
         if: failure() && steps.database.outcome != 'skipped'
@@ -139,6 +139,44 @@ jobs:
       - name: Show the indexer log
         if: failure() && steps.indexer.outcome == 'success'
         run: docker logs --tail 50 "$(cat "$RUNNER_TEMP/indexer/container")"
+
+  # Not a required check, because it needs the servers of Docker Hub, Ubuntu and Wazuh. When one of
+  # them is down, other pull requests can still be merged.
+  lab-image:
+    name: Build the lab image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its parents, to see what the pull request changes.
+          fetch-depth: 2
+
+      # Without rename detection, a file moved out of the folder also counts.
+      - name: Find out whether the lab image changed
+        id: change
+        run: |
+          files=$(git diff --name-only --no-renames "HEAD^1" HEAD -- \
+            deploy/wazuh/lab tests/test_wazuh_lab.py .github/workflows/ci.yml)
+          echo "Changed: ${files:-nothing of the lab}"
+          echo "lab=$([[ -n "$files" ]] && echo true || echo false)" | tee --append "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.change.outputs.lab == 'true'
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        if: steps.change.outputs.lab == 'true'
+        run: uv sync --locked
+
+      # In CI these tests fail, and do not skip, when Docker is missing or the build fails.
+      - name: Build the image and run the tests that use it
+        if: steps.change.outputs.lab == 'true'
+        run: uv run pytest -m lab_image --verbose
 
   build-image:
     name: Build image
