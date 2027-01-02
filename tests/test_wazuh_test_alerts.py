@@ -5,11 +5,12 @@ import importlib
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -144,7 +145,8 @@ def test_each_kind_of_the_closed_part_has_a_harmless_and_a_harmful_case(kind: st
 def test_the_file_says_by_role_who_checked_the_verdicts(part: str) -> None:
     accepted = {"project owner", NOT_CHECKED} if part == CLOSED else {"project owner"}
 
-    assert read_file(part)["checked_by"] in accepted
+    with name_only(part):
+        assert read_file(part)["checked_by"] in accepted
 
 
 def test_a_failure_in_the_closed_part_names_only_the_case(tmp_path: Path) -> None:
@@ -173,6 +175,116 @@ def test_a_failure_in_the_closed_part_names_only_the_case(tmp_path: Path) -> Non
     assert result.returncode == 1
     assert f"something is wrong with case x01 in {CLOSED}" in result.stdout
     assert "thestory" not in result.stdout + result.stderr
+
+
+def add_a_key_to_the_index(closed: Path) -> None:
+    index = json.loads((closed / "index.json").read_text(encoding="utf-8"))
+    changed = {name: entry | {entry["start_alert_id"]: 1} for name, entry in index.items()}
+    (closed / "index.json").write_text(json.dumps(changed), encoding="utf-8")
+
+
+def repeat_an_alert(closed: Path) -> None:
+    first, second = sorted((closed / "alerts").iterdir())[:2]
+    alerts = [json.loads(path.read_text(encoding="utf-8")) for path in (first, second)]
+    second.write_text(json.dumps([*alerts[1], alerts[0][0]]), encoding="utf-8")
+
+
+def remove_a_case(closed: Path) -> None:
+    text = (closed / "cases.toml").read_text(encoding="utf-8")
+    (closed / "cases.toml").write_text(text[: text.rindex("[[case]]")], encoding="utf-8")
+
+
+def remove_a_value(closed: Path) -> None:
+    text = (closed / "cases.toml").read_text(encoding="utf-8")
+    (closed / "cases.toml").write_text(
+        text.replace("account = ", "acount = ", 1), encoding="utf-8"
+    )
+
+
+def break_the_cases(closed: Path) -> None:
+    with (closed / "cases.toml").open("a", encoding="utf-8") as file:
+        file.write("x = = 1\n")
+
+
+def break_an_alert(closed: Path) -> None:
+    path = min((closed / "alerts").iterdir())
+    path.write_text(path.read_text(encoding="utf-8")[:-9], encoding="utf-8")
+
+
+def copy_project(folder: Path) -> Path:
+    """Copies what this file reads. Returns the closed part, which may then be damaged."""
+    shutil.copytree(SAMPLES_FOLDER, folder / "samples" / "wazuh")
+    for name in ("deploy", "src"):
+        (folder / name).symlink_to(ROOT / name)
+    (folder / "tests").mkdir()
+    for name in ("test_wazuh_test_alerts.py", "wazuh_samples.py"):
+        shutil.copy(ROOT / "tests" / name, folder / "tests" / name)
+    return folder / "samples" / "wazuh" / "test-alerts" / CLOSED
+
+
+def closed_texts() -> set[str]:
+    """What nobody may see: ids, times, commands, addresses and everything that was written."""
+    alerts = [alert for case in CASE_ALERTS[CLOSED].values() for alert in case]
+    written = [
+        text
+        for case in CASES[CLOSED]
+        for text in (
+            case["reason"],
+            *case.get("nothing_found", []),
+            *case.get("misleading", []),
+            *(item["fact"] for item in case["must_find"]),
+            *(event.get("command", "") for event in case["events"]),
+            *(event.get("from", "") for event in case["events"]),
+        )
+    ]
+    found = [alert[name] for alert in alerts for name in ("id", "timestamp", "full_log")]
+    return {text for text in (*written, *found) if text}
+
+
+@pytest.mark.parametrize(
+    ("damage", "failing"),
+    [
+        (add_a_key_to_the_index, "test_the_index_gives_no_answer_away[kept-aside-2]"),
+        (repeat_an_alert, "test_no_alert_is_used_twice_or_is_one_of_the_older_samples"),
+        (remove_a_case, "test_the_part_has_its_size_and_every_kind[kept-aside-2]"),
+        (remove_a_value, "test_the_pack_reads_the_asset_list"),
+        (break_the_cases, None),
+        (break_an_alert, None),
+    ],
+)
+def test_no_failure_of_this_file_shows_a_closed_case(
+    tmp_path: Path, damage: Callable[[Path], None], failing: str | None
+) -> None:
+    """Runs this file on a damaged copy, so a new test that fails on it is checked too."""
+    with name_only(CLOSED):
+        damage(copy_project(tmp_path))
+        result = subprocess.run(  # noqa: S603 - fixed arguments
+            [
+                *(sys.executable, "-m", "pytest", "-vv", "--tb=long", "--showlocals"),
+                *("-p", "no:cacheprovider", "--rootdir", str(tmp_path)),
+                *("-k", "not shows_a_closed_case and not names_only_the_case"),
+                str(tmp_path / "tests" / "test_wazuh_test_alerts.py"),
+            ],
+            env={"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path / "tests")},
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        output = result.stdout + result.stderr
+        leaks = sum(text in output for text in closed_texts()) + output.count("'kind': ")
+
+        ended = "FAILED" if failing else "ERROR"
+        is_found = any(
+            line.startswith(ended) and (failing or "") in line for line in output.splitlines()
+        )
+        is_guarded = "something is wrong with" in output
+
+    # Only a number and two answers stay here, because this test must not show a case either.
+    del output, result
+    assert leaks == 0
+    assert is_found
+    assert is_guarded
 
 
 def test_a_failure_in_another_part_shows_the_problem() -> None:
@@ -223,10 +335,14 @@ def test_the_pack_reads_the_asset_list_with_every_account_that_exists() -> None:
 
 
 def test_no_alert_is_used_twice_or_is_one_of_the_older_samples() -> None:
-    ids = [a["id"] for part in PARTS for case in CASE_ALERTS[part].values() for a in case]
-
-    assert len(ids) == len(set(ids))
-    assert not set(ids) & {alert["id"] for alert in RAW_ALERTS}
+    used = {alert["id"] for alert in RAW_ALERTS}
+    # The closed part is the last one, so it is never in `used` while another part is checked.
+    for part in PARTS:
+        with name_only(part):
+            ids = [alert["id"] for case in CASE_ALERTS[part].values() for alert in case]
+            assert len(ids) == len(set(ids))
+            assert used.isdisjoint(ids)
+            used |= set(ids)
 
 
 @pytest.mark.parametrize(("part", "case"), ALL_CASES, ids=CASE_IDS)
@@ -269,10 +385,9 @@ def test_the_saved_alerts_belong_to_the_case_as_it_is_written_now(part: str, cas
 
 @pytest.mark.parametrize("part", PARTS)
 def test_the_index_gives_no_answer_away(part: str) -> None:
-    assert {key for entry in read_index(part).values() for key in entry} == {
-        "kind",
-        "start_alert_id",
-    }
+    with name_only(part):
+        keys = {key for entry in read_index(part).values() for key in entry}
+        assert keys == {"kind", "start_alert_id"}
 
 
 @pytest.mark.parametrize("part", PARTS)

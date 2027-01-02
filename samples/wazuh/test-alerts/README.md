@@ -8,7 +8,7 @@
 | `kept-aside/` | 30 | 10 | 9 | 11 | Used up: scored once |
 | `kept-aside-2/` | 30 | 11 | 10 | 9 | The next score only. Closed until then |
 
-**`kept-aside-2/` stays closed until the next score.** Whoever writes a rule, a pattern or an instruction does not open, search or print it, and copies nothing from it. Leave it out of a search with `git grep <words> -- ':!samples/wazuh/test-alerts/kept-aside*'`. A pull request, a commit message or a comment never describes one of its cases. A test that fails names only the folder, or the number of the case. The script `make_alerts.py` shows more, so do not copy its output either.
+**`kept-aside-2/` stays closed until the next score.** Whoever writes a rule, a pattern or an instruction does not open, search or print it, and copies nothing from it. Leave it out of a search with `git grep <words> -- ':!samples/wazuh/test-alerts/kept-aside*'`. A pull request, a commit message or a comment never describes one of its cases. A test that fails names only the folder, or the number of the case. An error of `make_alerts.py` does the same, unless you ask for the folder with `--part`. Do not copy the other output of the script: it names machines, and `--case` shows a whole case.
 
 `kept-aside/` was scored once, so it no longer gives a fair test. Do not use it for building either: its score is there to compare with.
 
@@ -56,7 +56,7 @@ uv run python deploy/wazuh/test-alerts/make_alerts.py --part kept-aside-2   # ma
 uv run python deploy/wazuh/test-alerts/make_alerts.py              # makes all cases again, about 13 minutes, with four servers of at most 2 GB of memory each
 ```
 
-`--part` leaves the alerts of the other folders as they are. Without it, the alerts of every folder are replaced, also of the folders that were already scored.
+`--part` leaves the alerts of the other folders as they are, also after an error or Ctrl+C. It refuses an alert id that another folder already has. Without it, the alerts of every folder are replaced, also of the folders that were already scored.
 
 It needs Docker and the image `wazuh/wazuh-manager:4.14.12`. All alerts get new ids each time. A new verdict or reason alone does not need a new run.
 
