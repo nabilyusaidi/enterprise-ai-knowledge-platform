@@ -8,7 +8,7 @@ import logging
 from collections.abc import Collection, Iterable, Sequence, Set
 from itertools import groupby
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import (
     CheckConstraint,
     Column,
@@ -34,7 +34,13 @@ from sqlalchemy import case as case_when
 from sqlalchemy.dialects.postgresql import ARRAY, JSON, insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from knowledge_platform.core import ActionCase, ActionLogEntry, ActionStatus, ReadOnlyModel
+from knowledge_platform.core import (
+    ActionCase,
+    ActionLogEntry,
+    ActionStatus,
+    JsonObject,
+    ReadOnlyModel,
+)
 from knowledge_platform.storage.schema import metadata
 
 logger = logging.getLogger(__name__)
@@ -44,9 +50,10 @@ _WAITING = (ActionStatus.WAITING_FOR_APPROVAL, ActionStatus.WAITING_FOR_REVIEW)
 # In front of the columns of the log, where a query also returns those of the case.
 _STEP = "step_"
 _TIMES_ARE_READABLE = "times_are_readable"
+_JSON_OBJECT = TypeAdapter[JsonObject](JsonObject)
 
 # JSON instead of JSONB: it keeps the exact text, so 1e16 stays a decimal number, and it accepts
-# every character a source can send back in a receipt.
+# character 0, which a source can send back in a receipt.
 action_cases = Table(
     "action_cases",
     metadata,
@@ -342,7 +349,7 @@ def _from_json(stored: str | None) -> object:
 def _with_valid_names(pairs: list[tuple[str, object]]) -> dict[str, object]:
     for name, _ in pairs:
         # Refuses half of a surrogate pair, with which the next step could not be saved. In a
-        # value it is allowed, because a source can send it back in a receipt.
+        # value it is allowed, because older versions stored it in a receipt.
         name.encode()
     return dict(pairs)
 
@@ -354,6 +361,15 @@ def _values(row: RowMapping, table: Table, names: Iterable[str], prefix: str = "
         else row[f"{prefix}{name}"]
         for name in names
     }
+
+
+def _step_values(row: RowMapping) -> dict:
+    values = _values(row, action_log, ActionLogEntry.model_fields, _STEP)
+    receipt = values["receipt"]
+    if isinstance(receipt, dict) and receipt.get("previous") is not None:
+        # A receipt leaves out what cannot be stored, which would hide damage to a stored one.
+        _JSON_OBJECT.validate_python(receipt["previous"])
+    return values
 
 
 def _to_case(rows: Sequence[RowMapping]) -> ActionCase:
@@ -371,11 +387,7 @@ def _to_case(rows: Sequence[RowMapping]) -> ActionCase:
     try:
         case = ActionCase.model_validate(
             _values(row, action_cases, fields_of_case)
-            | {
-                "log": tuple(
-                    _values(step, action_log, ActionLogEntry.model_fields, _STEP) for step in rows
-                )
-            }
+            | {"log": tuple(_step_values(step) for step in rows)}
         )
     except ValidationError, _UnreadableJsonError:
         case = None
