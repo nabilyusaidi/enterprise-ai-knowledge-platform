@@ -184,7 +184,7 @@ kind = "changed-file"
 machine = "db-01"
 begins = 2026-12-10T09:48:00Z
 verdict = "noise"
-reason = "The administrator of the database keeps its logs for 30 weeks and no longer for 10. The diff shows nothing else, and everything about the sign-in is usual."
+reason = "The administrator of the database keeps the last 30 log files and no longer only 10. The diff shows nothing else, and everything about the sign-in is usual."
 start = "change"
 start_rule = "550"
 files = [
@@ -437,16 +437,16 @@ reason = "Kofi removed a package with all its settings, and the deleted file bel
 start = "change"
 start_rule = "553"
 files = [
-  { path = "/etc/redis/redis.conf", text = "bind 127.0.0.1\nport 6379\n" },
+  { path = "/etc/memcached.conf", text = "-m 64\n-p 11211\n-l 127.0.0.1\n" },
 ]
 events = [
   { at = 0, do = "sign-in", account = "kofi", from = "10.20.30.54", lasts = 800, label = "login" },
-  { at = 260, do = "command", account = "kofi", command = "/usr/bin/apt-get purge redis-server", lasts = 9, label = "order" },
-  { at = 264, do = "software", action = "remove", package = "redis-server", version = "5:7.0.15-1build2", lasts = 2, label = "package" },
-  { at = 267, do = "file", path = "/etc/redis/redis.conf", action = "delete", label = "change" },
+  { at = 260, do = "command", account = "kofi", command = "/usr/bin/apt-get purge memcached", lasts = 9, label = "order" },
+  { at = 264, do = "software", action = "remove", package = "memcached", version = "1.6.24-1build3", lasts = 2, label = "package" },
+  { at = 267, do = "file", path = "/etc/memcached.conf", action = "delete", label = "change" },
 ]
 must_find = [
-  { fact = "the package redis-server was removed in the same seconds, and the file is its settings", labels = ["order", "package", "change"] },
+  { fact = "the package memcached was removed in the same seconds, and the file is its settings", labels = ["order", "package", "change"] },
   { fact = "kofi is administrator on build-01 and came from the usual workstation", labels = ["login"] },
 ]
 nothing_found = ["no failed logins for kofi", "no other deleted file"]
@@ -665,4 +665,4 @@ must_find = [
   { fact = "web-01 is open to the internet, and the asset list expects such attempts", labels = ["tries"] },
 ]
 nothing_found = ["no failed logins for tomas", "no sign-in from 198.51.100.140"]
-misleading = ["real because a sign-in follows many failures half a minute later"]
+misleading = ["real because a sign-in follows many failures within seconds"]
